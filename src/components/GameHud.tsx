@@ -1762,13 +1762,18 @@ export const GameHud: React.FC<GameHudProps> = ({
             const dashSweepDeg = Math.round(dashFrac * 360);
             const dashFlashing = Boolean(flashActive['dash']);
 
+            const rushActive = (localPlayer.assassinUltTimer || 0) > 0 && (localPlayer.assassinUltCharges || 0) > 0;
+            const dashIsReady = rushActive || localPlayer.dashReady;
+
             return (
               <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
                 {/* Circular Dash Medallion */}
                 <div
                   className="relative pb-1 select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.88)]"
                   title={
-                    localPlayer.dashReady
+                    rushActive
+                      ? `Phantom Rush Active: ${localPlayer.assassinUltCharges}x Dash Charges (${(localPlayer.assassinUltTimer || 0).toFixed(1)}s)`
+                      : localPlayer.dashReady
                       ? localPlayer.dash2Active && localPlayer.dash2Ready
                         ? 'Dodge Dash x2 Ready [SPACE]'
                         : 'Dodge Dash Ready [SPACE]'
@@ -1784,21 +1789,33 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <div
                     className={`${circleSize} relative rounded-full border-2 flex items-center justify-center overflow-hidden transition-all`}
                     style={{
-                      borderColor: dashFlashing ? '#a7f3d0' : localPlayer.dashReady ? '#34d399' : '#4b4550',
-                      background: localPlayer.dashReady
+                      borderColor: rushActive
+                        ? '#e879f9'
+                        : dashFlashing
+                        ? '#a7f3d0'
+                        : dashIsReady
+                        ? '#34d399'
+                        : '#4b4550',
+                      background: rushActive
+                        ? 'radial-gradient(circle at 35% 28%, rgba(217, 70, 239, 0.52), rgba(24, 10, 32, 0.94) 78%)'
+                        : dashIsReady
                         ? 'radial-gradient(circle at 35% 28%, rgba(16, 185, 129, 0.44), rgba(10, 20, 18, 0.92) 78%)'
                         : 'radial-gradient(circle at 50% 45%, rgba(22, 21, 28, 0.92), rgba(9, 8, 12, 0.94) 85%)',
-                      boxShadow: dashFlashing
+                      boxShadow: rushActive
+                        ? '0 0 18px rgba(232, 121, 249, 0.72), inset 0 0 12px rgba(232, 121, 249, 0.32)'
+                        : dashFlashing
                         ? '0 0 22px rgba(110, 231, 183, 0.85), inset 0 0 14px rgba(255, 255, 255, 0.6)'
-                        : localPlayer.dashReady
+                        : dashIsReady
                         ? '0 0 14px rgba(52, 211, 153, 0.4), inset 0 0 10px rgba(52, 211, 153, 0.25)'
                         : 'inset 0 2px 8px rgba(0, 0, 0, 0.85)',
                     }}
                   >
                     <Wind
-                      className={`${iconSize} ${localPlayer.dashReady ? 'text-emerald-200' : 'text-stone-500'}`}
+                      className={`${iconSize} ${
+                        rushActive ? 'text-fuchsia-200' : dashIsReady ? 'text-emerald-200' : 'text-stone-500'
+                      }`}
                     />
-                    {!localPlayer.dashReady && dashSweepDeg > 0 && (
+                    {!dashIsReady && dashSweepDeg > 0 && (
                       <div
                         className="absolute inset-0 rounded-full pointer-events-none"
                         style={{
@@ -1806,15 +1823,28 @@ export const GameHud: React.FC<GameHudProps> = ({
                         }}
                       />
                     )}
-                    {!localPlayer.dashReady && dashExact > 0 && (
+                    {!dashIsReady && dashExact > 0 && (
                       <span className="relative z-10 font-mono-num text-xs font-extrabold text-white tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
                         {dashExact < 1 ? dashExact.toFixed(1) : Math.ceil(dashExact)}
                       </span>
                     )}
-                    {localPlayer.dashReady && localPlayer.dash2Active && localPlayer.dash2Ready && (
-                      <span className="absolute top-1 right-1.5 font-mono-num text-[8px] font-extrabold text-emerald-300">
-                        x2
-                      </span>
+                    {rushActive ? (
+                      <>
+                        <span className="absolute top-0.5 right-1 font-mono-num text-[9px] font-extrabold text-fuchsia-200 tabular-nums drop-shadow">
+                          {localPlayer.assassinUltCharges}x
+                        </span>
+                        <span className="absolute bottom-1.5 font-mono-num text-[8px] font-extrabold text-amber-200 tabular-nums drop-shadow">
+                          {(localPlayer.assassinUltTimer || 0).toFixed(1)}s
+                        </span>
+                      </>
+                    ) : (
+                      localPlayer.dashReady &&
+                      localPlayer.dash2Active &&
+                      localPlayer.dash2Ready && (
+                        <span className="absolute top-1 right-1.5 font-mono-num text-[8px] font-extrabold text-emerald-300">
+                          x2
+                        </span>
+                      )
                     )}
                     {dashFlashing && (
                       <span
@@ -1825,7 +1855,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </div>
                   <span
                     className={`absolute bottom-0 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-sm border font-mono-num text-[8px] font-bold leading-none whitespace-nowrap ${
-                      localPlayer.dashReady
+                      rushActive
+                        ? 'bg-[#1e0b24] border-fuchsia-400 text-fuchsia-200'
+                        : dashIsReady
                         ? 'bg-[#121916] border-emerald-500/80 text-emerald-200'
                         : 'bg-[#121015] border-stone-600 text-stone-400'
                     }`}

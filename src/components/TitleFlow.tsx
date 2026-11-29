@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Swords, Trophy, Users, User, Flame, Shield, Zap, ChevronRight, ArrowLeft, Crosshair, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone } from 'lucide-react';
+import { Swords, Trophy, Users, User, Flame, Shield, Zap, ChevronRight, ArrowLeft, Crosshair, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone, Film } from 'lucide-react';
 import {
   COLOR_OPTIONS,
   ColorOption,
@@ -25,7 +25,13 @@ import {
   sanitizeRoomCode,
 } from '../game/onlineSync';
 import { PublicRoomInfo } from '../game/roomDirectory';
-import { getCosmeticDef, getSkillEffectDef, SoulsProfile } from '../game/cosmetics';
+import {
+  COSMETICS_CATALOG,
+  getCosmeticDef,
+  getSkillEffectDef,
+  SKILL_EFFECTS_CATALOG,
+  SoulsProfile,
+} from '../game/cosmetics';
 
 interface TitleMenuProps {
   difficulty: DifficultyKey;
@@ -38,6 +44,7 @@ interface TitleMenuProps {
   onOpenSettings?: () => void;
   onOpenUpdates?: () => void;
   onOpenSuggestions?: () => void;
+  onOpenCredits?: () => void;
   onOpenSoulShop?: () => void;
   soulsProfile?: SoulsProfile;
   onBackToSplash?: () => void;
@@ -63,6 +70,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
   onOpenSettings,
   onOpenUpdates,
   onOpenSuggestions,
+  onOpenCredits,
   onOpenSoulShop,
   soulsProfile,
   onBackToSplash,
@@ -378,7 +386,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
               }}
               className="mt-auto w-full py-3.5 px-5 rounded-md bg-red-600 hover:bg-red-500 text-white font-arcade text-xs tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              <span>SELECT COMBAT FRAME</span>
+              <span>SELECT</span>
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
@@ -406,7 +414,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                     </div>
                     <div className="text-xs text-slate-400 mt-0.5 truncate">
                       {soulsProfile
-                        ? `${soulsProfile.souls.toLocaleString()} Souls · ${soulsProfile.unlockedCosmetics.length}/12 Gear · ${soulsProfile.unlockedSkillEffects.length}/10 VFX`
+                        ? `${soulsProfile.souls.toLocaleString()} Souls · ${soulsProfile.unlockedCosmetics.length}/${COSMETICS_CATALOG.length} Gear · ${soulsProfile.unlockedSkillEffects.length}/${SKILL_EFFECTS_CATALOG.length} VFX`
                         : 'Unbox character cosmetics (1,000) & skill effects (10,000)'}
                     </div>
                   </div>
@@ -601,6 +609,20 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
               >
                 <Lightbulb className="w-3 h-3 text-amber-300" />
                 <span>Suggestions</span>
+              </button>
+            )}
+            {onOpenCredits && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onOpenCredits();
+                }}
+                className="px-2.5 py-1 rounded bg-cyan-950/55 hover:bg-cyan-900/65 border border-cyan-500/60 text-cyan-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <Film className="w-3 h-3 text-cyan-300" />
+                <span>Credits</span>
               </button>
             )}
             <span className="text-amber-400/85 font-semibold tracking-wider uppercase">

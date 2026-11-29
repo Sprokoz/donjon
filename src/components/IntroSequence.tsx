@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FastForward, Lightbulb, Maximize2, Minimize2, Play, RotateCcw, SlidersHorizontal, Smartphone, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { FastForward, Film, Lightbulb, Maximize2, Minimize2, Play, RotateCcw, SlidersHorizontal, Smartphone, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { soundEngine } from '../game/soundEngine';
 import { GAME_VERSION } from '../game/types';
 
@@ -560,6 +560,7 @@ interface LandingSplashProps {
   onOpenUpdates?: () => void;
   onOpenSuggestions?: () => void;
   onOpenSettings?: () => void;
+  onOpenCredits?: () => void;
 }
 
 export const LandingSplash: React.FC<LandingSplashProps> = ({
@@ -575,6 +576,7 @@ export const LandingSplash: React.FC<LandingSplashProps> = ({
   onOpenUpdates,
   onOpenSuggestions,
   onOpenSettings,
+  onOpenCredits,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -844,6 +846,20 @@ export const LandingSplash: React.FC<LandingSplashProps> = ({
             >
               <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
               <span>Suggestions</span>
+            </button>
+          )}
+          {onOpenCredits && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playUiClick();
+                onOpenCredits();
+              }}
+              className="min-h-[34px] px-3 py-1 rounded-md bg-cyan-950/55 hover:bg-cyan-900/65 border border-cyan-500/60 text-cyan-200 font-mono-num text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <Film className="w-3.5 h-3.5 text-cyan-300" />
+              <span>Credits</span>
             </button>
           )}
         </div>

@@ -444,6 +444,9 @@ function createPlayer(
     chargeTimer: 0,
     critBuffTimer: 0,
     berserkTimer: 0,
+    assassinUltCharges: 0,
+    assassinUltTimer: 0,
+    assassinUltBladeGranted: false,
     sealed: false,
     sealTimer: 0,
     hasShield: !usesWeapons && heroClass === 'vanguard',
@@ -4250,14 +4253,22 @@ function spawnWaveEnemies(rt: GameRuntime, stage: StageKey, wave: number) {
 
   const loopSpeedBoost = 1 + Math.max(0, rt.loopLevel - 1) * 0.14;
   const enemySpdMult = (rt.difficulty === 'hard' ? 1.32 : rt.difficulty === 'medium' ? 1.24 : 1.1) * loopSpeedBoost;
-  const diffHpScale = rt.difficulty === 'hard' ? 1.25 : rt.difficulty === 'easy' ? 0.75 : 1.0;
-  const loopHpBonus = Math.max(0, rt.loopLevel - 1) * 2;
+  const diffHpScale = rt.difficulty === 'hard' ? 1.25 : rt.difficulty === 'easy' ? 0.78 : 1.0;
+  const activePartyCount = Math.max(
+    1,
+    rt.players.filter((pl) => pl.state !== 'spectator').length || rt.numPlayers || 1
+  );
+  const floorHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.floorNumber - 1) * 0.45;
+  const depthHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.roomDepth - 1) * 0.12;
+  const loopHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.loopLevel - 1) * 0.55;
+  const partyHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, activePartyCount - 1) * 0.45;
+  const combinedHpScale = diffHpScale * floorHpMult * depthHpMult * loopHpMult * partyHpMult;
   const baseMobHpMap: Record<EnemyType, number> = {
-    bouncer: 3,
-    void_stalker: 3,
-    oni_acolyte: 4,
-    splitter: 4,
-    charger: 5,
+    bouncer: 4,
+    void_stalker: 5,
+    oni_acolyte: 6,
+    splitter: 5,
+    charger: 6,
     mini_spark: 2,
   };
 
@@ -4278,8 +4289,8 @@ function spawnWaveEnemies(rt: GameRuntime, stage: StageKey, wave: number) {
         ? 2.1
         : 2.7 + Math.random() * 1.2) * enemySpdMult;
 
-    const rawHp = (baseMobHpMap[type] ?? 3) + loopHpBonus + (isElite ? 3 : 0);
-    const hpMax = Math.max(2, Math.round(rawHp * diffHpScale));
+    const rawHp = (baseMobHpMap[type] ?? 4) + (isElite ? 4 : 0);
+    const hpMax = rt.isTutorial ? Math.max(2, Math.round(rawHp * 0.7)) : Math.max(3, Math.round(rawHp * combinedHpScale));
 
     rt.enemies.push({
       id: rt.nextUid++,
@@ -5055,9 +5066,10 @@ function purgeEnemyEffectsInRadius(
 
   const fxId = p.skillEffectId || null;
   const fxCol = (fallback: string) => resolveFxColor(rt, fxId, fallback);
+  const projAng = p.aimAngle !== undefined && Number.isFinite(p.aimAngle) ? p.aimAngle : p.facingAngle;
 
   if (usesWeaponSystem(rt)) {
-    // === HOLY STAFF (RADIANT CLERIC: HEALING POOL + 3-TARGET HOLLOW BEAM + MIASMA PURIFIER) ===
+    // === HOLY STAFF (RADIANT CLERIC: HEALING POOL + SINGLE-TARGET HOLLOW BEAM + MIASMA PURIFIER) ===
     if (p.weapon === 'holy_staff') {
       if (
         rt.isBossLevel &&
@@ -5103,9 +5115,8 @@ function purgeEnemyEffectsInRadius(
         });
         addFloatingText(rt, cx, p.y - 20, 'SANCTUM POOL (+6 HP)!', '#fde047', 1.18);
       } else if (slot === 3) {
-        // Seraphic Retribution (Rafaela S1 style): auto-targets up to 3 nearest enemies & drops Hollow Light Beams!
+        // Seraphic Retribution: Strictly single-target Hollow Light Beam on nearest foe or boss (non-AoE)
         soundEngine.playShockwave();
-        const beamTargets: { x: number; y: number; isBoss: boolean; enemyId?: number }[] = [];
         const bossActive =
           rt.isBossLevel &&
           rt.boss.health > 0 &&
@@ -5126,66 +5137,46 @@ function purgeEnemyEffectsInRadius(
           if (bd <= 580) candidates.push({ x: bcx, y: bcy, dist: bd, isBoss: true });
         }
         candidates.sort((a, b) => a.dist - b.dist);
-        for (const c of candidates.slice(0, 3)) {
-          beamTargets.push({ x: c.x, y: c.y, isBoss: c.isBoss, enemyId: c.enemyId });
-        }
-        // Fallback forward beam if no target in range
-        if (beamTargets.length === 0) {
-          beamTargets.push({
-            x: Math.max(60, Math.min(rt.arenaWidth - 60, cx + Math.cos(p.facingAngle) * 180)),
-            y: Math.max(60, Math.min(rt.arenaHeight - 60, cy + Math.sin(p.facingAngle) * 180)),
+        const target =
+          candidates[0] || {
+            x: Math.max(60, Math.min(rt.arenaWidth - 60, cx + Math.cos(projAng) * 180)),
+            y: Math.max(60, Math.min(rt.arenaHeight - 60, cy + Math.sin(projAng) * 180)),
+            dist: 180,
             isBoss: false,
-          });
-        }
+          };
 
-        let bossStruck = false;
-        rt.screenShake = Math.max(rt.screenShake, 10);
-        for (const bt of beamTargets) {
-          rt.hollowBeams.push({
-            id: rt.nextUid++,
-            x: bt.x,
-            y: bt.y,
-            radius: 56,
-            timer: 0.62,
-            maxTimer: 0.62,
-            color: fxCol('#fde047'),
-            effectId: fxId,
-          });
-          rt.energyWaves.push({
-            x: bt.x,
-            y: bt.y,
-            radius: 10,
-            maxRadius: 96,
-            alpha: 0.92,
-            speed: 360,
-            color: fxCol('#fef08a'),
-            effectId: fxId,
-          });
-          rt.bossProjectiles = rt.bossProjectiles.filter(
-            (bp) => bp.type === 'phantom_clone' || Math.hypot(bp.x + bp.size / 2 - bt.x, bp.y + bp.size / 2 - bt.y) > 48
-          );
-          for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
-            const e = rt.enemies[ei];
-            if (!e) continue;
-            if (Math.hypot(e.x + e.size / 2 - bt.x, e.y + e.size / 2 - bt.y) <= 68 || e.id === bt.enemyId) {
-              e.stunTimer = Math.max(e.stunTimer || 0, 1.1);
-              damageEnemy(rt, ei, p.id, 3, Math.PI / 2, fxCol('#fde047'));
-            }
+        rt.screenShake = Math.max(rt.screenShake, 7);
+        rt.hollowBeams.push({
+          id: rt.nextUid++,
+          x: target.x,
+          y: target.y,
+          radius: 30,
+          timer: 0.56,
+          maxTimer: 0.56,
+          color: fxCol('#fde047'),
+          effectId: fxId,
+        });
+        rt.energyWaves.push({
+          x: target.x,
+          y: target.y,
+          radius: 8,
+          maxRadius: 48,
+          alpha: 0.85,
+          speed: 260,
+          color: fxCol('#fef08a'),
+          effectId: fxId,
+        });
+        if (target.enemyId !== undefined) {
+          const ei = rt.enemies.findIndex((e) => e.id === target.enemyId);
+          if (ei !== -1) {
+            rt.enemies[ei].stunTimer = Math.max(rt.enemies[ei].stunTimer || 0, 1.1);
+            damageEnemy(rt, ei, p.id, 3, Math.PI / 2, fxCol('#fde047'));
           }
-          if (bt.isBoss && !bossStruck) {
-            bossStruck = true;
-            handleBossHit(rt, p, false, 2);
-            registerBossInterrupt(rt, p, 1);
-          }
+        } else if (target.isBoss) {
+          handleBossHit(rt, p, false, 2);
+          registerBossInterrupt(rt, p, 1);
         }
-        addFloatingText(
-          rt,
-          cx,
-          p.y - 24,
-          `HOLLOW BEAM (${beamTargets.length}x)!`,
-          '#fde047',
-          1.2
-        );
+        addFloatingText(rt, cx, p.y - 24, 'HOLLOW BEAM (SINGLE)!', '#fde047', 1.12);
       } else {
         soundEngine.playCoopResonance();
         rt.energyWaves.push({ x: cx, y: cy, radius: 20, maxRadius: 460, alpha: 0.96, speed: 600, color: fxCol('#fde047'), effectId: fxId });
@@ -5231,20 +5222,17 @@ function purgeEnemyEffectsInRadius(
           1.18
         );
       } else if (slot === 2) {
-        // Albion Online Heavy Mace / Tank Vacuum Pull (0.82s delayed gravity vortex before yank)
-        aimTankAtThreat(rt, p);
+        // Mobile Albion-style Tank Vacuum Pull (follows casting player smoothly for 0.82s before yanking)
         soundEngine.playCloak();
         p.invulnFrames = Math.max(p.invulnFrames, 0.35);
         p.hasShield = true;
-        const pullX = Math.max(80, Math.min(rt.arenaWidth - 80, cx + Math.cos(p.facingAngle) * 115));
-        const pullY = Math.max(80, Math.min(rt.arenaHeight - 80, cy + Math.sin(p.facingAngle) * 115));
-        rt.energyWaves.push({ x: pullX, y: pullY, radius: 18, maxRadius: 285, alpha: 0.72, speed: 520, color: fxCol('#38bdf8'), effectId: fxId });
+        rt.energyWaves.push({ x: cx, y: cy, radius: 18, maxRadius: 285, alpha: 0.72, speed: 520, color: fxCol('#38bdf8'), effectId: fxId });
         rt.skillZones.push({
           id: rt.nextUid++,
           ownerId: p.id,
           kind: 'tank_vacuum',
-          x: pullX,
-          y: pullY,
+          x: cx,
+          y: cy,
           radius: 285,
           timer: 0.82,
           maxTimer: 0.82,
@@ -5253,7 +5241,7 @@ function purgeEnemyEffectsInRadius(
           triggered: false,
           effectId: fxId,
         });
-        addFloatingText(rt, pullX, pullY - 22, 'GRAVITY VORTEX! (0.8s)', '#38bdf8', 1.15);
+        addFloatingText(rt, cx, p.y - 22, 'MOBILE VORTEX! (0.8s)', '#38bdf8', 1.15);
       } else if (slot === 3) {
         soundEngine.playShockwave();
         p.fortifyTimer = 4.5;
@@ -5349,7 +5337,7 @@ function purgeEnemyEffectsInRadius(
       } else if (slot === 2) {
         soundEngine.playCrescentWave();
         for (const off of [-0.34, -0.17, 0, 0.17, 0.34]) {
-          const ang = p.facingAngle + off;
+          const ang = projAng + off;
           rt.playerProjectiles.push({
             uid: rt.nextUid++,
             ownerId: p.id,
@@ -5381,7 +5369,6 @@ function purgeEnemyEffectsInRadius(
         p.dashReady = true;
         p.dashCooldownTimer = 0;
         p.critBuffTimer = Math.max(p.critBuffTimer, 3.2);
-        p.empoweredStrike = true;
         rt.screenShake = Math.max(rt.screenShake, 12);
         rt.skillZones.push({
           id: rt.nextUid++,
@@ -5392,9 +5379,9 @@ function purgeEnemyEffectsInRadius(
           x2: endX,
           y2: endY,
           radius: 76,
-          timer: 2.4,
-          maxTimer: 2.4,
-          tickTimer: 0.08,
+          timer: 2.0,
+          maxTimer: 2.0,
+          tickTimer: 0.14,
           color: fxCol('#e879f9'),
           effectId: fxId,
         });
@@ -5421,36 +5408,19 @@ function purgeEnemyEffectsInRadius(
           const e = rt.enemies[ei];
           if (!e) continue;
           if (pointToSegmentDist(e.x + e.size / 2, e.y + e.size / 2, startX, startY, endX, endY) <= 76 + e.size * 0.4) {
-            damageEnemy(rt, ei, p.id, 3, p.facingAngle, fxCol('#e879f9'), p.critBuffTimer > 0);
+            damageEnemy(rt, ei, p.id, 1, p.facingAngle, fxCol('#e879f9'), false);
           }
         }
         addFloatingText(rt, endX, p.y - 18, 'ALECTO SLASH TRAIL!', '#e879f9', 1.2);
       } else {
         soundEngine.playSurge();
-        p.bloodlustTimer = 4.5;
-        p.critBuffTimer = Math.max(p.critBuffTimer, 3.2);
-        p.empoweredStrike = true;
-        rt.energyWaves.push({ x: cx, y: cy, radius: 14, maxRadius: 175, alpha: 0.95, speed: 520, color: fxCol('#e879f9'), effectId: fxId });
-        for (let k = 0; k < 10; k++) {
-          const ang = (k / 10) * Math.PI * 2;
-          rt.playerProjectiles.push({
-            uid: rt.nextUid++,
-            ownerId: p.id,
-            kind: 'shadow_kunai',
-            x: cx,
-            y: cy,
-            dx: Math.cos(ang) * 14.5,
-            dy: Math.sin(ang) * 14.5,
-            angle: ang,
-            radius: 17,
-            color: fxCol('#e879f9'),
-            lifetime: 1.0,
-            pierce: 3,
-            bossDamage: 3,
-            effectId: fxId,
-          });
-        }
-        addFloatingText(rt, cx, p.y - 20, 'NIGHTMARE BLOSSOM!', '#e879f9', 1.25);
+        p.assassinUltCharges = 10;
+        p.assassinUltTimer = 10.0;
+        p.dashReady = true;
+        p.dashCooldownTimer = 0;
+        p.critBuffTimer = Math.max(p.critBuffTimer, 10.0);
+        rt.energyWaves.push({ x: cx, y: cy, radius: 14, maxRadius: 185, alpha: 0.95, speed: 540, color: fxCol('#e879f9'), effectId: fxId });
+        addFloatingText(rt, cx, p.y - 22, 'PHANTOM RUSH: 10x DASH (10s)!', '#e879f9', 1.25);
       }
       return;
     }
@@ -5465,16 +5435,16 @@ function purgeEnemyEffectsInRadius(
           kind: 'crescent',
           x: cx,
           y: cy,
-          dx: Math.cos(p.facingAngle) * 12,
-          dy: Math.sin(p.facingAngle) * 12,
-          angle: p.facingAngle,
+          dx: Math.cos(projAng) * 12,
+          dy: Math.sin(projAng) * 12,
+          angle: projAng,
           radius: 40,
           color: fxCol(p.color),
           lifetime: 1.25,
           pierce: 99,
           effectId: fxId,
         });
-        addSlashArc(rt, cx, cy, p.facingAngle, fxCol('#ef4444'), 58, fxId);
+        addSlashArc(rt, cx, cy, projAng, fxCol('#ef4444'), 58, fxId);
         addFloatingText(rt, cx, p.y - 14, 'CRESCENT CLEAVE!', '#ef4444', 1.1);
       } else if (slot === 2) {
         soundEngine.playSlash(3);
@@ -5487,7 +5457,7 @@ function purgeEnemyEffectsInRadius(
         p.empoweredStrike = true;
         rt.energyWaves.push({ x: cx, y: cy, radius: 12, maxRadius: 160, alpha: 0.9, speed: 460, color: fxCol('#fb923c'), effectId: fxId });
         for (const off of [-0.26, 0, 0.26]) {
-          const ang = p.facingAngle + off;
+          const ang = projAng + off;
           rt.playerProjectiles.push({
             uid: rt.nextUid++,
             ownerId: p.id,
@@ -5522,9 +5492,9 @@ function purgeEnemyEffectsInRadius(
           kind: 'cataclysm',
           x: cx,
           y: cy,
-          dx: Math.cos(p.facingAngle) * 16.0,
-          dy: Math.sin(p.facingAngle) * 16.0,
-          angle: p.facingAngle,
+          dx: Math.cos(projAng) * 16.0,
+          dy: Math.sin(projAng) * 16.0,
+          angle: projAng,
           radius: 78,
           color: fxCol('#ef4444'),
           lifetime: 1.55,
@@ -5533,7 +5503,7 @@ function purgeEnemyEffectsInRadius(
           effectId: fxId,
         });
         for (const off of [-0.2, 0.2]) {
-          const ang = p.facingAngle + off;
+          const ang = projAng + off;
           rt.playerProjectiles.push({
             uid: rt.nextUid++,
             ownerId: p.id,
@@ -5554,10 +5524,10 @@ function purgeEnemyEffectsInRadius(
         for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
           const e = rt.enemies[ei];
           if (e && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 185) {
-            damageEnemy(rt, ei, p.id, 6, p.facingAngle, fxCol('#ef4444'));
+            damageEnemy(rt, ei, p.id, 6, projAng, fxCol('#ef4444'));
           }
         }
-        addSlashArc(rt, cx, cy, p.facingAngle, fxCol('#fde047'), 92, fxId);
+        addSlashArc(rt, cx, cy, projAng, fxCol('#fde047'), 92, fxId);
         addFloatingText(rt, cx, p.y - 24, 'CATACLYSM · BERSERK MODE (15s)!', '#fde047', 1.28);
       }
       return;
@@ -5569,7 +5539,7 @@ function purgeEnemyEffectsInRadius(
         soundEngine.playSurge();
         p.overdriveTimer = 3.5;
         for (const offset of [-0.24, -0.08, 0.08, 0.24]) {
-          const ang = p.facingAngle + offset;
+          const ang = projAng + offset;
           rt.playerProjectiles.push({
             uid: rt.nextUid++,
             ownerId: p.id,
@@ -5617,9 +5587,9 @@ function purgeEnemyEffectsInRadius(
           kind: 'sniper_arrow',
           x: cx,
           y: cy,
-          dx: Math.cos(p.facingAngle) * 22.0,
-          dy: Math.sin(p.facingAngle) * 22.0,
-          angle: p.facingAngle,
+          dx: Math.cos(projAng) * 22.0,
+          dy: Math.sin(projAng) * 22.0,
+          angle: projAng,
           radius: 26,
           color: fxCol('#fde047'),
           lifetime: 1.05,
@@ -5630,8 +5600,8 @@ function purgeEnemyEffectsInRadius(
         addFloatingText(rt, cx, p.y - 20, 'PIERCING RAILSHOT!', '#fde047', 1.24);
       } else {
         soundEngine.playCrescentWave();
-        const tx = Math.max(120, Math.min(rt.arenaWidth - 120, cx + Math.cos(p.facingAngle) * 165));
-        const ty = Math.max(120, Math.min(rt.arenaHeight - 120, cy + Math.sin(p.facingAngle) * 165));
+        const tx = Math.max(120, Math.min(rt.arenaWidth - 120, cx + Math.cos(projAng) * 165));
+        const ty = Math.max(120, Math.min(rt.arenaHeight - 120, cy + Math.sin(projAng) * 165));
         rt.skillZones.push({
           id: rt.nextUid++,
           ownerId: p.id,
@@ -5661,16 +5631,16 @@ function purgeEnemyEffectsInRadius(
         kind: 'crescent',
         x: cx,
         y: cy,
-        dx: Math.cos(p.facingAngle) * 11.5,
-        dy: Math.sin(p.facingAngle) * 11.5,
-        angle: p.facingAngle,
+        dx: Math.cos(projAng) * 11.5,
+        dy: Math.sin(projAng) * 11.5,
+        angle: projAng,
         radius: 28,
         color: fxCol(p.color),
         lifetime: 1.15,
         pierce: 99,
         effectId: fxId,
       });
-      addSlashArc(rt, cx, cy, p.facingAngle, p.color, 46, fxId);
+      addSlashArc(rt, cx, cy, projAng, p.color, 46, fxId);
       addFloatingText(rt, cx, p.y - 12, 'CRESCENT WAVE!', p.color, 1.0);
     } else if (slot === 2) {
       soundEngine.playSlash(3);
@@ -5679,7 +5649,7 @@ function purgeEnemyEffectsInRadius(
     } else if (slot === 3) {
       soundEngine.playCrescentWave();
       for (const off of [-0.24, 0, 0.24]) {
-        const ang = p.facingAngle + off;
+        const ang = projAng + off;
         rt.playerProjectiles.push({
           uid: rt.nextUid++,
           ownerId: p.id,
@@ -5712,9 +5682,9 @@ function purgeEnemyEffectsInRadius(
         kind: 'cataclysm',
         x: cx,
         y: cy,
-        dx: Math.cos(p.facingAngle) * 16.0,
-        dy: Math.sin(p.facingAngle) * 16.0,
-        angle: p.facingAngle,
+        dx: Math.cos(projAng) * 16.0,
+        dy: Math.sin(projAng) * 16.0,
+        angle: projAng,
         radius: 76,
         color: fxCol('#ef4444'),
         lifetime: 1.5,
@@ -5725,10 +5695,10 @@ function purgeEnemyEffectsInRadius(
       for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
         const e = rt.enemies[ei];
         if (e && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 180) {
-          damageEnemy(rt, ei, p.id, 6, p.facingAngle, fxCol('#ef4444'));
+          damageEnemy(rt, ei, p.id, 6, projAng, fxCol('#ef4444'));
         }
       }
-      addSlashArc(rt, cx, cy, p.facingAngle, fxCol('#fde047'), 90, fxId);
+      addSlashArc(rt, cx, cy, projAng, fxCol('#fde047'), 90, fxId);
       addFloatingText(rt, cx, p.y - 22, 'HEAVENLY SEVER · BERSERK 15s!', '#fde047', 1.26);
     }
   } else if (p.heroClass === 'phantom') {
@@ -5741,7 +5711,7 @@ function purgeEnemyEffectsInRadius(
     } else if (slot === 2) {
       soundEngine.playCrescentWave();
       for (const off of [-0.34, -0.17, 0, 0.17, 0.34]) {
-        const ang = p.facingAngle + off;
+        const ang = projAng + off;
         rt.playerProjectiles.push({
           uid: rt.nextUid++,
           ownerId: p.id,
@@ -5772,7 +5742,6 @@ function purgeEnemyEffectsInRadius(
       p.dashReady = true;
       p.dashCooldownTimer = 0;
       p.critBuffTimer = Math.max(p.critBuffTimer, 3.2);
-      p.empoweredStrike = true;
       rt.skillZones.push({
         id: rt.nextUid++,
         ownerId: p.id,
@@ -5782,44 +5751,28 @@ function purgeEnemyEffectsInRadius(
         x2: endX,
         y2: endY,
         radius: 74,
-        timer: 2.4,
-        maxTimer: 2.4,
-        tickTimer: 0.08,
+        timer: 2.0,
+        maxTimer: 2.0,
+        tickTimer: 0.14,
         color: fxCol('#e879f9'),
         effectId: fxId,
       });
       for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
         const e = rt.enemies[ei];
         if (e && pointToSegmentDist(e.x + e.size / 2, e.y + e.size / 2, startX, startY, endX, endY) <= 74 + e.size * 0.4) {
-          damageEnemy(rt, ei, p.id, 3, p.facingAngle, fxCol('#e879f9'), p.critBuffTimer > 0);
+          damageEnemy(rt, ei, p.id, 1, p.facingAngle, fxCol('#e879f9'), false);
         }
       }
       addFloatingText(rt, endX, p.y - 18, 'ALECTO SLASH TRAIL!', '#e879f9', 1.18);
     } else {
       soundEngine.playSurge();
-      p.bloodlustTimer = 4.5;
-      p.critBuffTimer = Math.max(p.critBuffTimer, 3.2);
-      p.empoweredStrike = true;
-      for (let k = 0; k < 10; k++) {
-        const ang = (k / 10) * Math.PI * 2;
-        rt.playerProjectiles.push({
-          uid: rt.nextUid++,
-          ownerId: p.id,
-          kind: 'shadow_kunai',
-          x: cx,
-          y: cy,
-          dx: Math.cos(ang) * 14,
-          dy: Math.sin(ang) * 14,
-          angle: ang,
-          radius: 17,
-          color: fxCol('#e879f9'),
-          lifetime: 1.0,
-          pierce: 3,
-          bossDamage: 3,
-          effectId: fxId,
-        });
-      }
-      addFloatingText(rt, cx, p.y - 20, 'ECLIPSE LOTUS!', '#e879f9', 1.25);
+      p.assassinUltCharges = 10;
+      p.assassinUltTimer = 10.0;
+      p.dashReady = true;
+      p.dashCooldownTimer = 0;
+      p.critBuffTimer = Math.max(p.critBuffTimer, 10.0);
+      rt.energyWaves.push({ x: cx, y: cy, radius: 14, maxRadius: 185, alpha: 0.95, speed: 540, color: fxCol('#e879f9'), effectId: fxId });
+      addFloatingText(rt, cx, p.y - 22, 'PHANTOM RUSH: 10x DASH (10s)!', '#e879f9', 1.25);
     }
   } else if (p.heroClass === 'vanguard') {
     if (slot === 1) {
@@ -5837,19 +5790,16 @@ function purgeEnemyEffectsInRadius(
       const total = purgedCount + cleansedCount;
       addFloatingText(rt, cx, p.y - 16, total > 0 ? `VANGUARD BULWARK 4s (PURGED ${total})` : 'VANGUARD BULWARK (280px SHIELD)!', '#38bdf8', 1.15);
     } else if (slot === 2) {
-      aimTankAtThreat(rt, p);
       soundEngine.playCloak();
       p.invulnFrames = Math.max(p.invulnFrames, 0.35);
       p.hasShield = true;
-      const pullX = Math.max(80, Math.min(rt.arenaWidth - 80, cx + Math.cos(p.facingAngle) * 115));
-      const pullY = Math.max(80, Math.min(rt.arenaHeight - 80, cy + Math.sin(p.facingAngle) * 115));
-      rt.energyWaves.push({ x: pullX, y: pullY, radius: 18, maxRadius: 285, alpha: 0.72, speed: 520, color: fxCol('#38bdf8'), effectId: fxId });
+      rt.energyWaves.push({ x: cx, y: cy, radius: 18, maxRadius: 285, alpha: 0.72, speed: 520, color: fxCol('#38bdf8'), effectId: fxId });
       rt.skillZones.push({
         id: rt.nextUid++,
         ownerId: p.id,
         kind: 'tank_vacuum',
-        x: pullX,
-        y: pullY,
+        x: cx,
+        y: cy,
         radius: 285,
         timer: 0.82,
         maxTimer: 0.82,
@@ -5858,7 +5808,7 @@ function purgeEnemyEffectsInRadius(
         triggered: false,
         effectId: fxId,
       });
-      addFloatingText(rt, pullX, pullY - 20, 'GRAVITY VORTEX! (0.8s)', '#38bdf8', 1.15);
+      addFloatingText(rt, cx, p.y - 20, 'MOBILE VORTEX! (0.8s)', '#38bdf8', 1.15);
     } else if (slot === 3) {
       soundEngine.playShockwave();
       p.fortifyTimer = 4.5;
@@ -5939,7 +5889,7 @@ function purgeEnemyEffectsInRadius(
     } else if (slot === 2) {
       soundEngine.playCrescentWave();
       for (const off of [-0.32, -0.16, 0, 0.16, 0.32]) {
-        const ang = p.facingAngle + off;
+        const ang = projAng + off;
         rt.playerProjectiles.push({
           uid: rt.nextUid++,
           ownerId: p.id,
@@ -5982,9 +5932,9 @@ function purgeEnemyEffectsInRadius(
         kind: 'sniper_arrow',
         x: cx,
         y: cy,
-        dx: Math.cos(p.facingAngle) * 21,
-        dy: Math.sin(p.facingAngle) * 21,
-        angle: p.facingAngle,
+        dx: Math.cos(projAng) * 21,
+        dy: Math.sin(projAng) * 21,
+        angle: projAng,
         radius: 22,
         color: fxCol('#facc15'),
         lifetime: 1.0,
@@ -6008,6 +5958,7 @@ export interface TouchInputState {
   usePotion?: boolean;
   cycleWeapon?: boolean;
   selectWeaponSlot?: number;
+  aimAngle?: number;
 }
 
 function updatePracticeBot(rt: GameRuntime, bot: Player, dt: number) {
@@ -6241,6 +6192,21 @@ function updatePlayer(
   if (p.chargeTimer > 0) p.chargeTimer = Math.max(0, p.chargeTimer - dt);
   if (p.critBuffTimer > 0) p.critBuffTimer = Math.max(0, p.critBuffTimer - dt);
   if (p.berserkTimer > 0) p.berserkTimer = Math.max(0, p.berserkTimer - dt);
+  if (p.assassinUltTimer > 0) {
+    p.assassinUltTimer = Math.max(0, p.assassinUltTimer - dt);
+    if (p.assassinUltTimer <= 0) {
+      p.assassinUltCharges = 0;
+      if (p.assassinUltBladeGranted) {
+        p.assassinUltBladeGranted = false;
+        if (p.hasKnife && !rt.cheats.alwaysArmed) {
+          p.hasKnife = false;
+          repositionKnifeForPlayer(rt, p);
+        }
+      }
+      addFloatingText(rt, p.x + p.size / 2, p.y - 16, 'PHANTOM RUSH EXPIRED', '#a855f7', 0.95);
+    }
+  }
+  p.aimAngle = touchInput?.aimAngle !== undefined && Number.isFinite(touchInput.aimAngle) ? touchInput.aimAngle : undefined;
   if (p.potionCooldownTimer > 0) p.potionCooldownTimer = Math.max(0, p.potionCooldownTimer - dt);
   if (p.swapCooldownTimer > 0) p.swapCooldownTimer = Math.max(0, p.swapCooldownTimer - dt);
 
@@ -6433,8 +6399,16 @@ function updatePlayer(
 
   // Trigger Dash
   if (dashPressed && !p._lastDashPressed) {
-    const triggerDash = (isSecond: boolean) => {
-      if (isSecond) {
+    const triggerDash = (isSecond: boolean, isUltCharge = false) => {
+      if (isUltCharge) {
+        p.assassinUltCharges = Math.max(0, p.assassinUltCharges - 1);
+        p.hasKnife = true;
+        p.assassinUltBladeGranted = true;
+        p.dashReady = true;
+        p.dashCooldownTimer = 0;
+        soundEngine.playBladePickup();
+        addFloatingText(rt, p.x + p.size / 2, p.y - 28, `BLADE + (${p.assassinUltCharges}x LEFT)`, '#c084fc', 0.95);
+      } else if (isSecond) {
         p.dash2Ready = false;
         p.dash2CooldownTimer = hasBoon(rt, 'phantom_step') ? p.dashCooldown * 0.75 : p.dashCooldown;
       } else {
@@ -6448,9 +6422,10 @@ function updatePlayer(
       soundEngine.playDash();
 
       if ((!usesWeaponSystem(rt) && p.heroClass === 'phantom') || p.weapon === 'assassin_blades') {
-        p.critBuffTimer = 3.2;
-        p.empoweredStrike = true;
-        addFloatingText(rt, p.x + p.size / 2, p.y - 16, '100% CRIT!', '#e879f9', 0.95);
+        p.critBuffTimer = Math.max(p.critBuffTimer, 3.2);
+        if (!isUltCharge) {
+          addFloatingText(rt, p.x + p.size / 2, p.y - 16, 'KUNAI CRIT!', '#e879f9', 0.92);
+        }
         rt.voidDecoys.push({
           x: p.x + p.size / 2,
           y: p.y + p.size / 2,
@@ -6462,7 +6437,7 @@ function updatePlayer(
         });
       }
       if (p.weapon === 'ranger_bow') {
-        const snapAng = p.facingAngle;
+        const snapAng = p.aimAngle !== undefined && Number.isFinite(p.aimAngle) ? p.aimAngle : p.facingAngle;
         rt.playerProjectiles.push({
           uid: rt.nextUid++,
           ownerId: p.id,
@@ -6481,8 +6456,13 @@ function updatePlayer(
       }
     };
 
-    if (p.dashReady) triggerDash(false);
-    else if (p.dash2Active && p.dash2Ready) triggerDash(true);
+    if (p.assassinUltTimer > 0 && p.assassinUltCharges > 0 && !p.dashImmune) {
+      triggerDash(false, true);
+    } else if (p.dashReady) {
+      triggerDash(false, false);
+    } else if (p.dash2Active && p.dash2Ready) {
+      triggerDash(true, false);
+    }
   }
   p._lastDashPressed = dashPressed;
 
@@ -6597,7 +6577,8 @@ function handleBossHit(
   player: Player,
   consumeKnife = true,
   bonusDamage = 0,
-  isBowAttack = false
+  isBowAttack = false,
+  isKunaiAttack = false
 ): 'hit' | 'phase_transition' | 'dead' {
   const b = rt.boss;
   const cx = b.x + b.size / 2;
@@ -6605,16 +6586,23 @@ function handleBossHit(
   const tw = getTeamworkDiffScale(rt);
   const isWeakened = b.state === 'weakened';
   const wasEmpowered = player.empoweredStrike;
-  const isAssassinCrit =
-    player.critBuffTimer > 0 &&
-    (player.weapon === 'assassin_blades' || (!usesWeaponSystem(rt) && player.heroClass === 'phantom'));
-  let baseDmg = (consumeKnife ? 2 : 1) + (hasBoon(rt, 'berserker_blade') ? 1 : 0) + bonusDamage;
+  const isAssassin =
+    player.weapon === 'assassin_blades' || (!usesWeaponSystem(rt) && player.heroClass === 'phantom');
+  const isAssassinCrit = player.critBuffTimer > 0 && isAssassin;
+  let baseDmg =
+    (consumeKnife ? (isAssassin ? 1 : 2) : 1) +
+    (hasBoon(rt, 'berserker_blade') ? 1 : 0) +
+    bonusDamage;
   if (wasEmpowered) {
-    baseDmg += consumeKnife ? 2 : 1;
+    baseDmg += isAssassin && !isKunaiAttack ? 1 : consumeKnife ? 2 : 1;
     player.empoweredStrike = false;
   }
   if (isAssassinCrit) {
-    baseDmg = Math.max(baseDmg + 1, Math.round(baseDmg * 1.75));
+    if (isKunaiAttack) {
+      baseDmg = Math.max(baseDmg + 1, Math.round(baseDmg * 1.75));
+    } else {
+      baseDmg = Math.max(baseDmg, Math.round(baseDmg * 1.2));
+    }
   }
 
   const aliveCoopCount = rt.players.filter((pl) => pl.state === 'alive').length;
@@ -6729,6 +6717,7 @@ function handleBossHit(
     );
     if (!rt.cheats.alwaysArmed) {
       player.hasKnife = false;
+      player.assassinUltBladeGranted = false;
       repositionKnifeForPlayer(rt, player);
     }
   }
@@ -9621,7 +9610,13 @@ function damageEnemy(
   );
 
   if (e.type === 'splitter') {
-    const sparkHp = rt.difficulty === 'easy' ? 1 : 2 + Math.max(0, rt.loopLevel - 1);
+    const activeCnt = Math.max(1, rt.players.filter((pl) => pl.state !== 'spectator').length || rt.numPlayers || 1);
+    const sparkScale = rt.isTutorial
+      ? 1
+      : (1 + Math.max(0, rt.floorNumber - 1) * 0.4) *
+        (1 + Math.max(0, rt.loopLevel - 1) * 0.5) *
+        (1 + Math.max(0, activeCnt - 1) * 0.35);
+    const sparkHp = Math.max(1, Math.round((rt.difficulty === 'easy' ? 1 : 2) * sparkScale));
     for (let s = 0; s < 2; s++) {
       const sAng = Math.random() * Math.PI * 2;
       rt.enemies.push({
@@ -9919,7 +9914,6 @@ export function stepGame(
         const bcy = rt.boss.y + rt.boss.size / 2;
         if (Math.hypot(bcx - d.x, bcy - d.y) <= 175) {
           const owner = rt.players.find((pl) => pl.id === d.ownerId) || rt.players[0];
-          handleBossHit(rt, owner, false);
           registerBossInterrupt(rt, owner, 1);
         }
       }
@@ -9933,8 +9927,13 @@ export function stepGame(
     z.timer -= dt;
     z.tickTimer -= dt;
     if (z.kind === 'tank_vacuum') {
+      const owner = rt.players.find((pl) => pl.id === z.ownerId) || rt.players[0];
+      if (owner && owner.state === 'alive') {
+        z.x = owner.x + owner.size / 2;
+        z.y = owner.y + owner.size / 2;
+      }
       if (z.timer > 0) {
-        // Gentle inward gravity tension during the Albion-style windup telegraph
+        // Gentle inward gravity tension moving with the Tank during windup
         for (let ei = 0; ei < rt.enemies.length; ei++) {
           const e = rt.enemies[ei];
           if (!e) continue;
@@ -9942,7 +9941,7 @@ export function stepGame(
           const ey = e.y + e.size / 2;
           const dist = Math.hypot(z.x - ex, z.y - ey);
           if (dist > 14 && dist <= z.radius) {
-            const tug = Math.min(dist - 12, 42 * dt);
+            const tug = Math.min(dist - 12, 46 * dt);
             const ang = Math.atan2(z.y - ey, z.x - ex);
             e.x = Math.max(12, Math.min(rt.arenaWidth - e.size - 12, e.x + Math.cos(ang) * tug));
             e.y = Math.max(12, Math.min(rt.arenaHeight - e.size - 12, e.y + Math.sin(ang) * tug));
@@ -9951,10 +9950,9 @@ export function stepGame(
         continue;
       }
 
-      // Detonate Albion-style Tank Vacuum Pull!
-      const owner = rt.players.find((pl) => pl.id === z.ownerId) || rt.players[0];
+      // Detonate Mobile Tank Vacuum Pull around casting Tank!
       const vacuumFx = z.effectId || getOwnerSkillEffect(rt, z.ownerId);
-      const dmg = owner && hasBoon(rt, owner.id, 'berserker_blade') ? 3 : 2;
+      const dmg = owner && hasBoon(rt, 'berserker_blade') ? 3 : 2;
       soundEngine.playShockwave();
       rt.screenShake = Math.max(rt.screenShake, 14);
       rt.deathEffects.push({
@@ -9962,8 +9960,10 @@ export function stepGame(
         x: z.x,
         y: z.y,
         radius: 26,
+        maxRadius: z.radius,
         alpha: 0.95,
         color: z.color || '#38bdf8',
+        lifetime: 0.45,
       });
       rt.energyWaves.push({ x: z.x, y: z.y, radius: 16, maxRadius: z.radius, alpha: 0.95, speed: 700, color: z.color, effectId: vacuumFx });
       rt.energyWaves.push({ x: z.x, y: z.y, radius: z.radius * 0.82, maxRadius: z.radius, alpha: 0.85, speed: -580, color: '#ffffff', effectId: vacuumFx });
@@ -9976,7 +9976,7 @@ export function stepGame(
         const ey = e.y + e.size / 2;
         if (Math.hypot(ex - z.x, ey - z.y) <= z.radius) {
           const jitterAng = Math.random() * Math.PI * 2;
-          const jitterDist = 10 + Math.random() * 14;
+          const jitterDist = 20 + Math.random() * 14;
           e.x = Math.max(12, Math.min(rt.arenaWidth - e.size - 12, z.x + Math.cos(jitterAng) * jitterDist - e.size / 2));
           e.y = Math.max(12, Math.min(rt.arenaHeight - e.size - 12, z.y + Math.sin(jitterAng) * jitterDist - e.size / 2));
           e.stunTimer = Math.max(e.stunTimer || 0, 2.6);
@@ -10052,15 +10052,10 @@ export function stepGame(
           }
         }
       } else if (z.kind === 'shadow_slash_trail') {
-        z.tickTimer = 0.22;
+        z.tickTimer = 0.38;
         const x2 = z.x2 ?? z.x;
         const y2 = z.y2 ?? z.y;
         const owner = rt.players.find((pl) => pl.id === z.ownerId) || rt.players[0];
-        const isCrit = Boolean(
-          owner &&
-            owner.critBuffTimer > 0 &&
-            (owner.weapon === 'assassin_blades' || (!usesWeaponSystem(rt) && owner.heroClass === 'phantom'))
-        );
         const segAng = Math.atan2(y2 - z.y, x2 - z.x);
         const midT = Math.random();
         const fxX = z.x + (x2 - z.x) * midT;
@@ -10073,7 +10068,7 @@ export function stepGame(
           const e = rt.enemies[ei];
           if (!e) continue;
           if (pointToSegmentDist(e.x + e.size / 2, e.y + e.size / 2, z.x, z.y, x2, y2) <= z.radius + e.size * 0.35) {
-            damageEnemy(rt, ei, z.ownerId, isCrit ? 3 : 2, segAng, z.color, isCrit);
+            damageEnemy(rt, ei, z.ownerId, 1, segAng, z.color, false);
           }
         }
         if (
@@ -10090,9 +10085,9 @@ export function stepGame(
             (rt.bossProjBurstCooldowns[z.ownerId] || 0) <= 0 &&
             owner
           ) {
-            handleBossHit(rt, owner, false, 1);
-            registerBossInterrupt(rt, owner, 2);
-            rt.bossProjBurstCooldowns[z.ownerId] = 0.28;
+            handleBossHit(rt, owner, false, 0);
+            registerBossInterrupt(rt, owner, 1);
+            rt.bossProjBurstCooldowns[z.ownerId] = 0.55;
           }
         }
       } else if (z.kind === 'frost_trap') {
@@ -10326,7 +10321,14 @@ export function stepGame(
         const isBowCh = rt.boss.channelKind === 'bow_weakpoint' || rt.boss.channelKind === 'sky_battery';
         const allowBurstBypass = pp.kind === 'ranger_arrow' || (isBowCh && isBowShot);
         if ((rt.bossProjBurstCooldowns[pp.ownerId] || 0) <= 0 || allowBurstBypass) {
-          handleBossHit(rt, owner, false, Math.max(0, (pp.bossDamage || 1) - 1), isBowShot);
+          handleBossHit(
+            rt,
+            owner,
+            false,
+            Math.max(0, (pp.bossDamage || 1) - 1),
+            isBowShot,
+            pp.kind === 'shadow_kunai'
+          );
           registerBossInterrupt(
             rt,
             owner,
@@ -10894,18 +10896,26 @@ export function stepGame(
 
       if (overlaps) {
         if (player.hasKnife) {
-          const isBladeCrit =
-            player.critBuffTimer > 0 &&
-            (player.weapon === 'assassin_blades' || (!usesWeaponSystem(rt) && player.heroClass === 'phantom'));
+          const isAssassinBlade =
+            player.weapon === 'assassin_blades' || (!usesWeaponSystem(rt) && player.heroClass === 'phantom');
+          const isBladeCrit = player.critBuffTimer > 0 && isAssassinBlade;
           const baseStrikeDmg =
-            2 +
-            (player.empoweredStrike ? 2 : 0) +
+            (isAssassinBlade ? 1 : 2) +
+            (player.empoweredStrike ? (isAssassinBlade ? 1 : 2) : 0) +
             (hasBoon(rt, 'berserker_blade') ? 1 : 0) +
             (player.weapon === 'warrior_greatsword' || (!usesWeaponSystem(rt) && player.heroClass === 'ronin') ? 1 : 0);
-          const strikeDmg = isBladeCrit ? Math.round(baseStrikeDmg * 1.75) : baseStrikeDmg;
+          // Held Blade strikes cleanly 1-tap normal dungeon enemies regardless of floor/party HP scaling
+          const strikeDmg = !e.isElite
+            ? Math.max(baseStrikeDmg, e.hp || 1)
+            : isAssassinBlade
+            ? Math.max(baseStrikeDmg, Math.ceil((e.maxHp || 6) * (player.empoweredStrike ? 0.6 : 0.38)))
+            : player.empoweredStrike
+            ? Math.max(baseStrikeDmg, e.hp || 1)
+            : Math.max(baseStrikeDmg * 2, Math.ceil((e.maxHp || 6) * 0.6));
           if (player.empoweredStrike) player.empoweredStrike = false;
           if (!rt.cheats.alwaysArmed) {
             player.hasKnife = false;
+            player.assassinUltBladeGranted = false;
             repositionKnifeForPlayer(rt, player);
           }
           player.postDashInvulnerability = Math.max(player.postDashInvulnerability, 0.28);
@@ -11858,6 +11868,8 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
     frontShield: Math.round(pl.frontShieldTimer * 10) / 10,
     berserk: Math.round((pl.berserkTimer || 0) * 10) / 10,
     critBuff: Math.round((pl.critBuffTimer || 0) * 10) / 10,
+    assassinUltCharges: pl.assassinUltCharges || 0,
+    assassinUltTimer: Math.round((pl.assassinUltTimer || 0) * 10) / 10,
     empowered: pl.empoweredStrike,
     overdrive: pl.overdriveTimer,
     cloak: pl.cloakTimer,

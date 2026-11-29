@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { RotateCcw, Home, Play, Sparkles, Trophy, Volume2, VolumeX, Skull, Flame, AlertTriangle, Shield, Swords, Zap, Clock, HeartPulse, X, Maximize2, Minimize2, Gamepad2, CheckCircle2, Briefcase, Coins, FlaskConical, ScrollText, Store, Trash2, Wifi, RefreshCw, SlidersHorizontal, Keyboard, Map as MapIcon, Users, Eye, Lightbulb, Lock, Smartphone } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { RotateCcw, Home, Play, Sparkles, Trophy, Volume2, VolumeX, Skull, Flame, AlertTriangle, Shield, Swords, Zap, Clock, HeartPulse, X, Maximize2, Minimize2, Gamepad2, CheckCircle2, Briefcase, Coins, FlaskConical, ScrollText, Store, Trash2, Wifi, RefreshCw, SlidersHorizontal, Keyboard, Map as MapIcon, Users, Eye, Lightbulb, Lock, Smartphone, Crosshair, Film, Pause } from 'lucide-react';
 import { BoonDef, CheatsConfig, ControlsConfig, DEFAULT_CHEATS, DEFAULT_HUD_SETTINGS, FinalVoteState, GAME_VERSION, HudSettings, PlayerControls, PlayerHudState, PlayerId, RunSummary, ShopItem, StageKey, WEAPONS_CATALOG, WeaponClassId } from '../game/types';
 import { formatDuration } from './PixelHeart';
 import { soundEngine } from '../game/soundEngine';
@@ -159,7 +159,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
             }`}
           >
             <Eye className="w-3.5 h-3.5" />
-            <span>HUD Layout</span>
+            <span>Camera &amp; HUD</span>
           </button>
           <button
             type="button"
@@ -390,6 +390,34 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                 </button>
               </div>
             )}
+
+            {onChangeHudSettings && (
+              <div className="bg-black/75 border border-slate-800 rounded-md p-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-mono-num text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+                    <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                    <span>MOUSE AIM PROJECTILES</span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 leading-snug mt-0.5">
+                    Aim projectile &amp; throwable skills toward the mouse cursor. When OFF, skills use normal movement direction.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    updateHud({ mouseAiming: !Boolean(hudSettings.mouseAiming) });
+                  }}
+                  className={`min-h-[40px] px-3 py-1.5 rounded border font-mono-num text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+                    hudSettings.mouseAiming
+                      ? 'bg-cyan-600 hover:bg-cyan-500 border-cyan-400 text-white'
+                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {hudSettings.mouseAiming ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            )}
             <div className={`grid gap-5 ${numPlayers === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
               {([1, ...(numPlayers === 2 ? [2] : [])] as (1 | 2)[]).map((pid) => {
                 const pCtrl = pid === 1 ? controls.p1 : controls.p2;
@@ -452,6 +480,51 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
               <p className="text-xs text-slate-400">HUD customization saves automatically for all matches.</p>
             ) : (
               <>
+                {/* Camera Follow Mode Selector */}
+                <div className="bg-black/75 border border-slate-800 rounded-md p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-mono-num text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>CAMERA FOLLOW</span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 mt-0.5">
+                        {(hudSettings.cameraMode || 'team') === 'self'
+                          ? 'Camera stays locked onto your character only.'
+                          : 'Camera pans & zooms to frame your whole team and objectives.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'team', label: 'Team Follow', sub: 'Frame party & boss' },
+                        { id: 'self', label: 'Focus On You', sub: 'Follow only your hero' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = (hudSettings.cameraMode || 'team') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            updateHud({ cameraMode: opt.id });
+                          }}
+                          className={`min-h-[42px] px-3 py-2 rounded border text-left cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-cyan-950/75 border-cyan-400 text-cyan-100'
+                              : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <div className="font-mono-num text-xs font-bold">{opt.label}</div>
+                          <div className="text-[10px] opacity-80">{opt.sub}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Scale & Opacity Sliders */}
                 <div className="bg-black/70 border border-slate-800 rounded-md p-3.5 space-y-3 text-xs font-mono-num">
                   <div className="flex items-center justify-between gap-3">
@@ -2227,22 +2300,20 @@ interface VersionUpdateEntry {
 const VERSION_UPDATES_LOG: VersionUpdateEntry[] = [
   {
     version: 'beta test 0.2.2',
-    title: 'Class Reworks, Delayed Tank Vacuum [Q], Boss HP Buff, Expanded Settings & 8 New Cosmetics',
+    title: 'Assassin Balance, x1.8 Slayer/Nightmare Boss HP, Cursor Weapon Aim & Expanded Soul Armory',
     tag: 'LATEST',
     changes: [
-      'Buffed all Bosses’ HP (~1.85–2.1x across Recruit, Slayer & Nightmare, plus steeper multiplayer scaling) to keep boss battles tense against the revamped weapon kits.',
-      'Reworked Tank & Vanguard [Q] into an Albion-style delayed Gravity Vortex: plants a shrinking 0.82s telegraph ring before detonating into a 285px pull, 2.6s stun, and projectile shatter.',
-      'Expanded Settings with a dedicated Audio & VFX tab (persistent Music/SFX volume sliders, Master Mute, Test SFX, Fullscreen toggle, Particle Density Full/Balanced/Low, Hide Damage Numbers, Auto-Skip Boss Intro) plus Reset Default Keybinds.',
-      'Added 8 new sleek non-chunky Character Cosmetics (20 total in the 1,000-Soul Crate): Valkyrie Winglet Crest, Shogun Crescent Crest, Kitsune Foxfire Ears, Glacial Needle Orbit, Oni Third-Eye Sigil, Astral Blade Pinions, Abyssal Sovereign Horns, and Celestial Astrolabe.',
-      'Revamped Weapon Kits & Modes: Assassin dash grants 100% Crit + Benedetta-style Slash Trail Blink, Greatsword [F] activates 15s Berserk CDR mode (50s CD), Holy Staff [E] drops triple Rafaela-style Hollow Beams + buffed Holy Ground heal, Tank [E] extends to 280px, plus modern Offline Campaign and full-kit 1–5P Boss Rush.',
-      'Optimized browser RAM with object/array caps, cached sprite buffers, and unified version badges + patch history.',
+      'Multiplied all Slayer & Nightmare Boss HP by 1.80x across every boss and scaled dungeon enemy HP dynamically by Floor depth and party size.',
+      'Rebalanced Assassin damage: nerfed non-Kunai skills, dashes, and Void Decoys while keeping Fan of Knives (Kunai) at full 1.75x Crit burst.',
+      'Buffed basic Blade Orb strikes (`hasKnife`) to cleanly 1-tap regular dungeon enemies on contact.',
+      'Reworked Tank & Vanguard [Q] into a mobile delayed Gravity Vortex that follows the Tank for 0.82s before detonating; nerfed Holy Staff [R] to single-target only; revamped Assassin [F] into 10x Dash Rush (10s, 60s CD).',
+      'Added Mouse Aim Projectiles in Settings -> Controls: rotates your equipped weapon & visor directly toward the cursor (projectile/throwable skills aim toward cursor; no distracting crosshair).',
+      'Rebalanced Soul Armory rarities so MIL-SPEC commons are clean starter trims/tints while higher tiers shine, and expanded the catalog to 30 Cosmetics and 19 Skill Effects with live animated previews and names-only scrolling Credits.',
     ],
     simpleChanges: [
-      'Buffed all Boss HP (~2x) so bosses stay challenging against the stronger revamped skills.',
-      'Tank [Q] now drops an Albion-style shrinking vortex ring for 0.8s before yanking enemies into the center.',
-      'Expanded Settings with Music & SFX volume sliders, Particle Density (Low/Medium/Full), Auto-Skip Boss Intro, Hide Damage Numbers, and Keybind Reset.',
-      'Added 8 new sleek character cosmetics to the 1,000-Soul crate (wings, fox ears, frost orbit, astrolabe, third eye & more).',
-      'Revamped Assassin, Greatsword, Holy Staff, Tank, Offline Campaign, and full-skill Boss Rush, plus reduced RAM usage.',
+      'Slayer & Nightmare bosses now have 1.80x HP, and Assassin damage was nerfed everywhere except Kunai.',
+      'Basic Blade Orbs now 1-tap normal enemies, Assassin [F] gives 10x dashes in 10s, Tank [Q] follows you, and Holy Staff [R] is single-target.',
+      'Added cursor-tracking weapon aiming in Settings, cleaned up Soul Shop rarity tiers + added many more Cosmetics & Skill Effects, and added Movie-Style Credits.',
     ],
   },
   {
@@ -2966,5 +3037,206 @@ export const SuggestionsModal: React.FC<{ onClose: () => void }> = ({ onClose })
     </div>
   );
 };
+
+interface CreditEntry {
+  name: string;
+  accent?: string;
+}
+
+const SPECIAL_CREDITS: CreditEntry[] = [
+  { name: 'Creator', accent: 'text-amber-300' },
+  { name: 'TeachMeNot', accent: 'text-sky-300' },
+  { name: 'Jawnnn', accent: 'text-emerald-300' },
+  { name: 'Kuro', accent: 'text-fuchsia-300' },
+  { name: 'Floresence', accent: 'text-amber-200' },
+  { name: 'Ed', accent: 'text-rose-300' },
+];
+
+export const CreditsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const offsetRef = useRef<number>(0);
+  const [paused, setPaused] = useState(false);
+  const [fast, setFast] = useState(false);
+  const [replaySeed, setReplaySeed] = useState(0);
+
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  useEffect(() => {
+    if (prefersReducedMotion) return;
+    const viewport = viewportRef.current;
+    const content = contentRef.current;
+    if (!viewport || !content) return;
+
+    const resetToBottom = () => {
+      offsetRef.current = viewport.clientHeight + 24;
+      content.style.transform = `translate3d(0, ${offsetRef.current}px, 0)`;
+    };
+    resetToBottom();
+  }, [prefersReducedMotion, replaySeed]);
+
+  useEffect(() => {
+    if (prefersReducedMotion) return;
+    const viewport = viewportRef.current;
+    const content = contentRef.current;
+    if (!viewport || !content) return;
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    const speedPxPerSec = fast ? 92 : 46;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      if (!paused) {
+        offsetRef.current -= speedPxPerSec * dt;
+        const totalH = content.scrollHeight || 680;
+        if (offsetRef.current < -totalH - 36) {
+          offsetRef.current = viewport.clientHeight + 24;
+        }
+        content.style.transform = `translate3d(0, ${offsetRef.current}px, 0)`;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [paused, fast, prefersReducedMotion, replaySeed]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/88 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-xl bg-[#05060b] border border-amber-500/40 rounded-xl shadow-2xl overflow-hidden flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top Bar */}
+        <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#0a0c14] border-b border-slate-800/90">
+          <div className="flex items-center gap-2">
+            <Film className="w-4 h-4 text-amber-400" />
+            <h2 className="font-arcade text-xs sm:text-sm text-amber-200 tracking-wider">CREDITS</h2>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {!prefersReducedMotion && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setPaused((v) => !v);
+                  }}
+                  className="px-2.5 py-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                  <span>{paused ? 'Resume' : 'Pause'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setFast((v) => !v);
+                  }}
+                  className={`px-2.5 py-1.5 rounded border text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+                    fast
+                      ? 'bg-amber-600/30 border-amber-400 text-amber-200'
+                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {fast ? '2x Speed' : '1x Speed'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setPaused(false);
+                    setReplaySeed((n) => n + 1);
+                  }}
+                  className="px-2.5 py-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-300 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Replay</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                onClose();
+              }}
+              className="p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+              aria-label="Close Credits"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Cinema Roll Viewport */}
+        <div
+          ref={viewportRef}
+          className={`relative h-[62dvh] max-h-[500px] bg-gradient-to-b from-[#030408] via-[#070912] to-[#030408] select-none ${
+            prefersReducedMotion ? 'overflow-y-auto py-8 px-6' : 'overflow-hidden px-6'
+          }`}
+        >
+          {/* Top & Bottom Cinema Fade Vignettes */}
+          {!prefersReducedMotion && (
+            <>
+              <div className="pointer-events-none absolute top-0 left-0 right-0 h-14 bg-gradient-to-b from-[#030408] to-transparent z-10" />
+              <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-14 bg-gradient-to-t from-[#030408] to-transparent z-10" />
+            </>
+          )}
+
+          <div
+            ref={contentRef}
+            className="text-center space-y-10 will-change-transform pb-10"
+          >
+            <div className="space-y-2 pt-2">
+              <div className="font-arcade text-xl sm:text-2xl text-white tracking-wider">
+                DUNGEON BOUNCER
+              </div>
+              <div className="font-mono-num text-[11px] text-slate-400 uppercase tracking-widest">
+                {GAME_VERSION}
+              </div>
+            </div>
+
+            <div className="w-24 h-px bg-gradient-to-r from-transparent via-amber-500/60 to-transparent mx-auto" />
+
+            <div className="space-y-5 py-2">
+              <div className="font-mono-num text-[11px] tracking-[0.28em] text-cyan-300/90 uppercase">
+                Special Thanks To...
+              </div>
+              <div className="space-y-5">
+                {SPECIAL_CREDITS.map((person) => (
+                  <div
+                    key={person.name}
+                    className={`text-xl sm:text-2xl font-extrabold tracking-wide ${person.accent || 'text-white'}`}
+                  >
+                    {person.name}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="w-24 h-px bg-gradient-to-r from-transparent via-amber-500/50 to-transparent mx-auto" />
+
+            <div className="space-y-2 pt-4 pb-6">
+              <div className="text-sm font-bold text-slate-200 tracking-wide">
+                Thank You For Playing &amp; Defending The Realm!
+              </div>
+              <div className="font-mono-num text-[11px] text-slate-500">
+                See you in the deepest floors of the dungeon.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 
 

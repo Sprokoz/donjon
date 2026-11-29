@@ -194,6 +194,8 @@ export interface SyncedPlayer {
   animTime: number;
   critBuffTimer: number;
   berserkTimer: number;
+  assassinUltCharges: number;
+  assassinUltTimer: number;
 }
 
 export interface SyncedRuntimeSnapshot {
@@ -572,6 +574,8 @@ export function serializeRuntimeForSync(
       animTime: r2(p.animTime),
       critBuffTimer: r2(p.critBuffTimer || 0),
       berserkTimer: r2(p.berserkTimer || 0),
+      assassinUltCharges: p.assassinUltCharges || 0,
+      assassinUltTimer: r2(p.assassinUltTimer || 0),
     })),
     playerProjectiles: (heavyBossLoad ? rt.playerProjectiles.slice(-18) : rt.playerProjectiles).map((pp) => ({
       ...pp,
@@ -880,6 +884,9 @@ function hydratePlayer(sp: SyncedPlayer, prev?: Player): Player {
     frontShieldTimer: sp.frontShieldTimer ?? 0,
     critBuffTimer: sp.critBuffTimer ?? 0,
     berserkTimer: sp.berserkTimer ?? 0,
+    assassinUltCharges: sp.assassinUltCharges ?? 0,
+    assassinUltTimer: sp.assassinUltTimer ?? 0,
+    assassinUltBladeGranted: false,
     swapCooldownTimer: 0,
     learnedSkills: learnedCopy,
     grazedIds: prev ? prev.grazedIds : new Set<number>(),
@@ -1006,14 +1013,23 @@ function stepLocalPredictedMovement(
   // Instant local dash prediction so non-host players feel crisp zero-delay dashes
   const dashPressed = Boolean(input.dash);
   if (dashPressed && !p._lastDashPressed && p.dashTimeLeft <= 0 && p.chargeTimer <= 0) {
-    if (p.dashReady || (p.dash2Active && p.dash2Ready)) {
-      const usingSecond = !p.dashReady;
-      if (usingSecond) {
-        p.dash2Ready = false;
+    const usingUltCharge = p.assassinUltTimer > 0 && p.assassinUltCharges > 0;
+    if (usingUltCharge || p.dashReady || (p.dash2Active && p.dash2Ready)) {
+      if (usingUltCharge) {
+        p.assassinUltCharges = Math.max(0, p.assassinUltCharges - 1);
+        p.hasKnife = true;
+        p.assassinUltBladeGranted = true;
+        p.empoweredStrike = true;
+        p.usingDash2 = false;
       } else {
-        p.dashReady = false;
+        const usingSecond = !p.dashReady;
+        if (usingSecond) {
+          p.dash2Ready = false;
+        } else {
+          p.dashReady = false;
+        }
+        p.usingDash2 = usingSecond;
       }
-      p.usingDash2 = usingSecond;
       p.dashImmune = true;
       p.dashTimeLeft = p.dashTime || 0.16;
     }
@@ -1230,6 +1246,13 @@ export function advanceGuestDisplayRuntime(
   rt.skillZones.forEach((sz) => {
     if (sz.kind === 'tank_vacuum' || sz.kind === 'shadow_slash_trail') {
       sz.timer = Math.max(0, sz.timer - clampedDt);
+      if (sz.kind === 'tank_vacuum' && sz.timer > 0) {
+        const owner = rt.players.find((pl) => pl.id === sz.ownerId);
+        if (owner && owner.state === 'alive') {
+          sz.x = owner.x + owner.size / 2;
+          sz.y = owner.y + owner.size / 2;
+        }
+      }
     }
   });
 

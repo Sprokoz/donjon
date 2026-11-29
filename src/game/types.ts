@@ -16,28 +16,41 @@ export type WeaponId = 'none' | WeaponClassId;
 export const GAME_VERSION = 'beta test 0.2.2';
 
 export type CosmeticId =
+  | 'steel_headband'
+  | 'cobalt_studs'
+  | 'amber_trim'
+  | 'slate_visor_bar'
   | 'ember_halo'
   | 'frost_diadem'
   | 'jade_charm'
   | 'cyber_rings'
   | 'oni_mini_horns'
   | 'phantom_scarf'
+  | 'valkyrie_plume'
+  | 'samurai_crest'
   | 'void_motes'
   | 'crimson_visor'
   | 'seraph_winglets'
+  | 'kitsune_spirit'
+  | 'frost_orbitals'
+  | 'chrono_gears'
+  | 'phantom_horns'
   | 'eclipse_crown'
   | 'thunder_crest'
-  | 'sovereign_prism'
-  | 'valkyrie_plume'
-  | 'kitsune_spirit'
-  | 'samurai_crest'
-  | 'frost_orbitals'
   | 'demon_third_eye'
   | 'astral_wings'
+  | 'dragon_horncrown'
+  | 'cyber_mech_wings'
+  | 'sovereign_prism'
   | 'abyss_crown'
-  | 'celestial_astrolabe';
+  | 'celestial_astrolabe'
+  | 'eclipse_wings'
+  | 'void_ouroboros';
 
 export type SkillEffectId =
+  | 'iron_mist'
+  | 'cobalt_wash'
+  | 'ash_smoke'
   | 'ember_forge'
   | 'glacial_frost'
   | 'venom_jade'
@@ -45,9 +58,15 @@ export type SkillEffectId =
   | 'cyber_neon'
   | 'storm_sakura'
   | 'void_riftfire'
+  | 'thunder_tempest'
+  | 'phantom_iris'
   | 'celestial_gold'
   | 'eclipse_duality'
-  | 'cosmic_prismatic';
+  | 'infernal_supernova'
+  | 'glacial_aurora'
+  | 'cosmic_prismatic'
+  | 'chronos_astral'
+  | 'hellfire_eclipse';
 
 export type RoomKind = 'start' | 'combat' | 'shop' | 'treasure' | 'boss';
 
@@ -268,6 +287,10 @@ export interface Player {
   chargeTimer: number;
   critBuffTimer: number;
   berserkTimer: number;
+  assassinUltCharges: number;
+  assassinUltTimer: number;
+  assassinUltBladeGranted?: boolean;
+  aimAngle?: number;
   // Status & buffs
   sealed: boolean;
   sealTimer: number;
@@ -1273,6 +1296,8 @@ export interface PlayerHudState {
   frontShield?: number;
   berserk?: number;
   critBuff?: number;
+  assassinUltCharges?: number;
+  assassinUltTimer?: number;
   nearMerchant?: boolean;
 }
 
@@ -1476,9 +1501,9 @@ export const HERO_CLASSES: HeroClassDef[] = [
     codename: 'VOID STALKER',
     role: 'Evasive Assassin',
     passiveName: 'Shadow Precision',
-    passiveDesc: 'Fastest Dash (7.2s). Every Dash grants 100% Crit Rate for 3.2s (+ void decoy).',
+    passiveDesc: 'Fastest Dash (7.2s). Grants Kunai 100% Crit Rate for 3.2s (+ bullet-clearing decoy).',
     skillName: 'Shadow Cloak',
-    skillDesc: '1.25s stealth cloak + empower next strike + decoy bomb.',
+    skillDesc: '1.4s stealth cloak + +1 next strike + bullet-clearing decoy.',
     skillCooldown: 14.0,
     dashCooldown: 7.2,
     baseSpeed: 5.4,
@@ -1489,7 +1514,7 @@ export const HERO_CLASSES: HeroClassDef[] = [
         slot: 1,
         name: 'Shadow Cloak',
         shortName: 'CLOAK',
-        desc: '1.25s stealth cloak + empower next strike + decoy bomb.',
+        desc: '1.4s stealth cloak + +1 next strike + bullet-clearing decoy.',
         cooldown: 14.0,
         keyLabel: 'E',
       },
@@ -1497,7 +1522,7 @@ export const HERO_CLASSES: HeroClassDef[] = [
         slot: 2,
         name: 'Fan of Knives',
         shortName: 'KUNAI',
-        desc: 'Hurls 5 high-damage piercing shadow kunai (scales with Dash Crit).',
+        desc: 'Signature burst: hurls 5 full-power piercing shadow kunai (1.75x Dash Crit).',
         cooldown: 12.0,
         keyLabel: 'Q',
       },
@@ -1505,16 +1530,16 @@ export const HERO_CLASSES: HeroClassDef[] = [
         slot: 3,
         name: 'Phantom Blink',
         shortName: 'SLASHDASH',
-        desc: 'Long invulnerable sword-intent dash leaving a rapid-slicing slash trail behind.',
+        desc: 'Long invulnerable blink slicing bullets and leaving a light chip-damage trail.',
         cooldown: 15.5,
         keyLabel: 'R',
       },
       {
         slot: 4,
-        name: 'Nightmare Blossom',
-        shortName: 'BLOSSOM',
-        desc: '170px whirlwind of 10 buffed kunai & shadow slashes cutting foes & orbs.',
-        cooldown: 23.5,
+        name: 'Phantom Rush',
+        shortName: '10x RUSH',
+        desc: '10s Surge granting 10x Dash charges — every dash grants a Blade Orb (expires in 10s, 60s CD).',
+        cooldown: 60.0,
         keyLabel: 'F',
       },
     ],
@@ -1546,7 +1571,7 @@ export const HERO_CLASSES: HeroClassDef[] = [
         slot: 2,
         name: 'Aegis Vacuum Pull',
         shortName: 'PULL',
-        desc: 'Plants a 0.8s gravity vortex (285px) that detonates to yank & stun foes 2.6s and wipe bullets.',
+        desc: 'Channels a 0.8s mobile gravity vortex following you before yanking foes in, stunning 2.6s & wiping bullets.',
         cooldown: 13.5,
         keyLabel: 'Q',
       },
@@ -1656,14 +1681,14 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     label: 'SLAYER',
     baseMaxHp: 100,
     damageMultiplier: 1.2,
-    mechaHP: 230,
-    mechaPhase2HP: 115,
-    bossHP: 268,
-    phase2HP: 134,
-    oniHP: 312,
-    oniPhase2HP: 156,
-    eclipseHP: 360,
-    eclipsePhase2HP: 180,
+    mechaHP: 414,
+    mechaPhase2HP: 207,
+    bossHP: 482,
+    phase2HP: 241,
+    oniHP: 562,
+    oniPhase2HP: 281,
+    eclipseHP: 648,
+    eclipsePhase2HP: 324,
     scoreMultiplier: 1.5,
     bulletSpeedMult: 1.24,
     cadenceMult: 1.26,
@@ -1676,14 +1701,14 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     label: 'NIGHTMARE',
     baseMaxHp: 100,
     damageMultiplier: 1.4,
-    mechaHP: 310,
-    mechaPhase2HP: 155,
-    bossHP: 356,
-    phase2HP: 178,
-    oniHP: 410,
-    oniPhase2HP: 205,
-    eclipseHP: 480,
-    eclipsePhase2HP: 240,
+    mechaHP: 558,
+    mechaPhase2HP: 279,
+    bossHP: 641,
+    phase2HP: 320,
+    oniHP: 738,
+    oniPhase2HP: 369,
+    eclipseHP: 864,
+    eclipsePhase2HP: 432,
     scoreMultiplier: 2.5,
     bulletSpeedMult: 1.0,
     cadenceMult: 1.0,
@@ -1779,7 +1804,7 @@ export const WEAPONS_CATALOG: WeaponDef[] = [
         slot: 3,
         name: 'Seraphic Retribution',
         shortName: 'HOLLOW',
-        desc: 'Auto-targets up to 3 nearest foes, dropping Hollow Light Beams for heavy AoE DMG.',
+        desc: 'Locks onto the single nearest foe or boss, dropping 1 focused Hollow Light Beam (single-target, non-AoE).',
         cooldown: 11.5,
         keyLabel: 'R',
       },
@@ -1819,7 +1844,7 @@ export const WEAPONS_CATALOG: WeaponDef[] = [
         slot: 2,
         name: 'Aegis Vacuum Pull',
         shortName: 'PULL',
-        desc: 'Plants a 0.8s gravity vortex (285px) that detonates to yank foes in, stun 2.6s & wipe bullets.',
+        desc: 'Channels a 0.8s mobile gravity vortex following you before yanking foes in, stunning 2.6s & wiping bullets.',
         cooldown: 13.5,
         keyLabel: 'Q',
       },
@@ -1844,10 +1869,10 @@ export const WEAPONS_CATALOG: WeaponDef[] = [
   {
     id: 'assassin_blades',
     name: 'NIGHTBLADE TWINS',
-    roleLabel: 'CRIT ASSASSIN',
+    roleLabel: 'KUNAI ASSASSIN',
     skillName: 'Shadow Execution',
-    skillDesc: '1.3s Shadow Cloak + empowers strike + drops Void Decoy bomb.',
-    passiveDesc: 'Every Dash grants 100% Crit Rate (3.2s) · 7.2s Dash · +10% Speed.',
+    skillDesc: '1.3s Shadow Cloak + +1 next strike + bullet-clearing decoy.',
+    passiveDesc: 'Dash empowers Kunai to 1.75x Crit (3.2s) · 7.2s Dash · +10% Speed.',
     skillCooldown: 12.5,
     dashCooldown: 7.2,
     speedMult: 1.1,
@@ -1859,7 +1884,7 @@ export const WEAPONS_CATALOG: WeaponDef[] = [
         slot: 1,
         name: 'Shadow Execution',
         shortName: 'CLOAK',
-        desc: '1.3s Shadow Cloak + 100% Crit + shaves 3s Dash CD + Void Decoy.',
+        desc: '1.3s Shadow Cloak + Crit buff + shaves 3s Dash CD + Void Decoy.',
         cooldown: 12.5,
         keyLabel: 'E',
       },
@@ -1867,7 +1892,7 @@ export const WEAPONS_CATALOG: WeaponDef[] = [
         slot: 2,
         name: 'Fan of Knives',
         shortName: 'KUNAI',
-        desc: 'Hurls 5 high-damage piercing shadow kunai (scales with Dash Crit).',
+        desc: 'Signature burst: hurls 5 full-power piercing shadow kunai (1.75x Dash Crit).',
         cooldown: 11.5,
         keyLabel: 'Q',
       },
@@ -1875,16 +1900,16 @@ export const WEAPONS_CATALOG: WeaponDef[] = [
         slot: 3,
         name: 'Phantom Blink',
         shortName: 'SLASHDASH',
-        desc: 'Long invulnerable sword-intent dash leaving a rapid-slicing slash trail behind.',
+        desc: 'Long invulnerable blink slicing bullets and leaving a light chip-damage trail.',
         cooldown: 15.5,
         keyLabel: 'R',
       },
       {
         slot: 4,
-        name: 'Nightmare Blossom',
-        shortName: 'BLOSSOM',
-        desc: '4.5s Bloodlust + 10-kunai storm & 100% Crit burst dealing lethal boss damage.',
-        cooldown: 23.0,
+        name: 'Phantom Rush',
+        shortName: '10x RUSH',
+        desc: '10s Surge granting 10x Dash charges — every dash grants a Blade Orb (expires in 10s, 60s CD).',
+        cooldown: 60.0,
         keyLabel: 'F',
       },
     ],
@@ -2004,6 +2029,8 @@ export interface HudSettings {
   particleDensity: 'full' | 'medium' | 'low';
   hideFloatingText: boolean;
   autoSkipBossIntro: boolean;
+  mouseAiming: boolean;
+  cameraMode: 'team' | 'self';
 }
 
 export const DEFAULT_HUD_SETTINGS: HudSettings = {
@@ -2023,6 +2050,8 @@ export const DEFAULT_HUD_SETTINGS: HudSettings = {
   particleDensity: 'full',
   hideFloatingText: false,
   autoSkipBossIntro: false,
+  mouseAiming: false,
+  cameraMode: 'team',
 };
 
 export const DEFAULT_CONTROLS: ControlsConfig = {

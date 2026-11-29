@@ -86,12 +86,51 @@ export interface SkillEffectDef {
 }
 
 export const COSMETICS_CATALOG: CosmeticDef[] = [
+  // === COMMON (MIL-SPEC): Simple, subtle starter trims ===
+  {
+    id: 'steel_headband',
+    name: 'Tactical Brow Band',
+    subtitle: 'Simple slate-steel strip',
+    description: 'Clean understated matte-steel trim band worn cleanly across your visor brow.',
+    rarity: 'common',
+    primary: '#94a3b8',
+    secondary: '#cbd5e1',
+  },
+  {
+    id: 'cobalt_studs',
+    name: 'Cobalt Rivet Studs',
+    subtitle: 'Minimal twin shoulder pins',
+    description: 'Compact matte-cobalt metallic studs resting lightly on both shoulders.',
+    rarity: 'common',
+    primary: '#60a5fa',
+    secondary: '#bfdbfe',
+  },
+  {
+    id: 'amber_trim',
+    name: 'Copper Frame Trim',
+    subtitle: 'Subtle bronze edge arc',
+    description: 'Thin brushed-bronze trim line hugging the crown of your combat chassis.',
+    rarity: 'common',
+    primary: '#d97706',
+    secondary: '#fde68a',
+  },
+  {
+    id: 'slate_visor_bar',
+    name: 'Monochrome Slit',
+    subtitle: 'Minimalist dark visor bar',
+    description: 'Low-profile matte iron visor bar for a clean tactical silhouette.',
+    rarity: 'common',
+    primary: '#64748b',
+    secondary: '#e2e8f0',
+  },
+
+  // === RARE (RESTRICTED): Crisp single-motif elemental & cyber accents ===
   {
     id: 'ember_halo',
     name: 'Ashen Halo Ring',
     subtitle: 'Sleek overhead ember ring',
     description: 'Thin tilted ring of glowing ash hovering above your silhouette.',
-    rarity: 'common',
+    rarity: 'rare',
     primary: '#f97316',
     secondary: '#fde047',
   },
@@ -100,7 +139,7 @@ export const COSMETICS_CATALOG: CosmeticDef[] = [
     name: 'Cryo Crest',
     subtitle: 'Minimalist ice brow sigil',
     description: 'Sharp frosted diamond sigil resting cleanly on your visor brow.',
-    rarity: 'common',
+    rarity: 'rare',
     primary: '#38bdf8',
     secondary: '#e0f2fe',
   },
@@ -109,7 +148,7 @@ export const COSMETICS_CATALOG: CosmeticDef[] = [
     name: 'Jade Orbit Rune',
     subtitle: 'Compact shoulder talisman',
     description: 'Single crisp glowing jade sigil gliding cleanly around your frame.',
-    rarity: 'common',
+    rarity: 'rare',
     primary: '#34d399',
     secondary: '#a7f3d0',
   },
@@ -141,60 +180,6 @@ export const COSMETICS_CATALOG: CosmeticDef[] = [
     secondary: '#f0abfc',
   },
   {
-    id: 'void_motes',
-    name: 'Abyssal Twin Stars',
-    subtitle: '2 orbiting void motes',
-    description: 'Twin compact dark-matter stars circling on a hairline orbit.',
-    rarity: 'epic',
-    primary: '#a855f7',
-    secondary: '#e879f9',
-  },
-  {
-    id: 'crimson_visor',
-    name: 'Bloodmoon Optics',
-    subtitle: 'Piercing crimson eye trail',
-    description: 'Razor-sharp glowing crimson optics with crisp corner light glints.',
-    rarity: 'epic',
-    primary: '#f43f5e',
-    secondary: '#fecdd3',
-  },
-  {
-    id: 'seraph_winglets',
-    name: 'Seraph Pinions',
-    subtitle: 'Compact crystalline wings',
-    description: 'Lightweight geometric shoulder pinions that flare gently in motion.',
-    rarity: 'epic',
-    primary: '#fde047',
-    secondary: '#fef9c3',
-  },
-  {
-    id: 'eclipse_crown',
-    name: 'Twin Eclipse Crown',
-    subtitle: 'Solar-Lunar filigree crown',
-    description: 'Minimalist split gold-and-cyan crown floating lightly above your head.',
-    rarity: 'legendary',
-    primary: '#fbbf24',
-    secondary: '#38bdf8',
-  },
-  {
-    id: 'thunder_crest',
-    name: 'Raijin Arc Aura',
-    subtitle: 'Crackling perimeter arcs',
-    description: 'Crisp miniature lightning filaments dancing cleanly along your armor trim.',
-    rarity: 'legendary',
-    primary: '#facc15',
-    secondary: '#38bdf8',
-  },
-  {
-    id: 'sovereign_prism',
-    name: 'Sovereign Prism Core',
-    subtitle: 'Iridescent diamond halo',
-    description: 'Sleek shifting prismatic halo & micro-sparks radiating Sovereign light.',
-    rarity: 'mythic',
-    primary: '#fbbf24',
-    secondary: '#22d3ee',
-  },
-  {
     id: 'valkyrie_plume',
     name: 'Valkyrie Winglet Crest',
     subtitle: 'Swept silver-cyan helm feathers',
@@ -212,11 +197,40 @@ export const COSMETICS_CATALOG: CosmeticDef[] = [
     primary: '#fbbf24',
     secondary: '#fef3c7',
   },
+
+  // === EPIC (CLASSIFIED): Multi-element animated gear & luminous sigils ===
+  {
+    id: 'void_motes',
+    name: 'Abyssal Twin Stars',
+    subtitle: 'Orbiting void stars & arc',
+    description: 'Twin glowing dark-matter stars circling on a luminous violet orbit ring.',
+    rarity: 'epic',
+    primary: '#a855f7',
+    secondary: '#e879f9',
+  },
+  {
+    id: 'crimson_visor',
+    name: 'Bloodmoon Optics',
+    subtitle: 'Piercing crimson eye-sweep',
+    description: 'Razor-sharp glowing crimson optics with sweeping corner light trails.',
+    rarity: 'epic',
+    primary: '#f43f5e',
+    secondary: '#fecdd3',
+  },
+  {
+    id: 'seraph_winglets',
+    name: 'Seraph Pinions',
+    subtitle: 'Layered crystalline wings',
+    description: 'Twin multi-feathered radiant pinions that flare gracefully in motion.',
+    rarity: 'epic',
+    primary: '#fde047',
+    secondary: '#fef9c3',
+  },
   {
     id: 'kitsune_spirit',
     name: 'Kitsune Foxfire Ears',
-    subtitle: 'Spirit ears + foxfire wisp',
-    description: 'Sleek spirit fox ears paired with a tiny circling azure foxfire flame.',
+    subtitle: 'Spirit ears + twin foxfire wisps',
+    description: 'Sleek spirit fox ears paired with circling azure & rose foxfire flames.',
     rarity: 'epic',
     primary: '#38bdf8',
     secondary: '#f472b6',
@@ -231,10 +245,48 @@ export const COSMETICS_CATALOG: CosmeticDef[] = [
     secondary: '#e0f2fe',
   },
   {
+    id: 'chrono_gears',
+    name: 'Chrono Clockwork Halo',
+    subtitle: 'Rotating twin gear sigils',
+    description: 'Counter-rotating gold & cyan clockwork rings ticking around your frame.',
+    rarity: 'epic',
+    primary: '#fbbf24',
+    secondary: '#22d3ee',
+  },
+  {
+    id: 'phantom_horns',
+    name: 'Spectral Moth Crest',
+    subtitle: 'Luminous teal-violet feelers',
+    description: 'Sweeping bioluminescent moth antennae and glowing dusk-wing arcs.',
+    rarity: 'epic',
+    primary: '#2dd4bf',
+    secondary: '#c084fc',
+  },
+
+  // === LEGENDARY (COVERT): Dramatic animated crowns, wings & lightning ===
+  {
+    id: 'eclipse_crown',
+    name: 'Twin Eclipse Crown',
+    subtitle: 'Solar-Lunar filigree + orbs',
+    description: 'Split gold-and-cyan crown with orbiting Sun and Moon pearls.',
+    rarity: 'legendary',
+    primary: '#fbbf24',
+    secondary: '#38bdf8',
+  },
+  {
+    id: 'thunder_crest',
+    name: 'Raijin Arc Aura',
+    subtitle: 'Crackling storm crown & arcs',
+    description: 'Dancing golden lightning filaments and storm-arc nodes orbiting your helm.',
+    rarity: 'legendary',
+    primary: '#facc15',
+    secondary: '#38bdf8',
+  },
+  {
     id: 'demon_third_eye',
     name: 'Oni Third-Eye Sigil',
-    subtitle: 'Awakened demon brow eye',
-    description: 'Piercing crimson-gold third eye hovering above your helm with dark trim.',
+    subtitle: 'Awakened demon brow eye + aura',
+    description: 'Piercing crimson-gold third eye hovering above your helm with ember sparks.',
     rarity: 'legendary',
     primary: '#f43f5e',
     secondary: '#fde047',
@@ -242,17 +294,46 @@ export const COSMETICS_CATALOG: CosmeticDef[] = [
   {
     id: 'astral_wings',
     name: 'Astral Blade Pinions',
-    subtitle: 'Sleek energy blade wings',
-    description: 'Weightless geometric light-blade wings fanning cleanly without blocking view.',
+    subtitle: 'Sweeping energy blade wings',
+    description: 'Layered geometric light-blade wings fanning cleanly in astral violet & cyan.',
     rarity: 'legendary',
     primary: '#a855f7',
     secondary: '#38bdf8',
   },
   {
+    id: 'dragon_horncrown',
+    name: 'Crimson Wyrm Crown',
+    subtitle: 'Sweeping dragon horns + ember core',
+    description: 'Sweeping molten-crimson wyrm horns cradling an orbiting golden dragon pearl.',
+    rarity: 'legendary',
+    primary: '#ef4444',
+    secondary: '#fbbf24',
+  },
+  {
+    id: 'cyber_mech_wings',
+    name: 'Valkyrie Thruster Fins',
+    subtitle: 'Articulated plasma wing fins',
+    description: 'Sleek twin cyber-thruster wings venting crisp electric cyan light plumes.',
+    rarity: 'legendary',
+    primary: '#22d3ee',
+    secondary: '#f472b6',
+  },
+
+  // === MYTHIC (EXCEEDINGLY RARE): Showstopping cosmic & prismatic centerpieces ===
+  {
+    id: 'sovereign_prism',
+    name: 'Sovereign Prism Core',
+    subtitle: 'Iridescent shifting halo + prisms',
+    description: 'Continuously color-shifting prismatic halo with 4 orbiting crystal diamonds.',
+    rarity: 'mythic',
+    primary: '#fbbf24',
+    secondary: '#22d3ee',
+  },
+  {
     id: 'abyss_crown',
     name: 'Abyssal Sovereign Horns',
-    subtitle: 'Obsidian-violet horns + halo',
-    description: 'Sweeping void-forged horns cradling a razor-thin fractured rift halo.',
+    subtitle: 'Obsidian horns + fractured rift ring',
+    description: 'Grand void-forged horns cradling a rotating crimson-violet rift ring.',
     rarity: 'mythic',
     primary: '#c084fc',
     secondary: '#f43f5e',
@@ -261,20 +342,71 @@ export const COSMETICS_CATALOG: CosmeticDef[] = [
     id: 'celestial_astrolabe',
     name: 'Celestial Astrolabe',
     subtitle: 'Spinning star-chart rings',
-    description: 'Twin counter-rotating golden hairline star rings with 4 twinkling motes.',
+    description: 'Twin counter-rotating golden star-chart rings with 4 twinkling constellation motes.',
     rarity: 'mythic',
     primary: '#fde047',
     secondary: '#f8fafc',
   },
+  {
+    id: 'eclipse_wings',
+    name: 'Eclipse Seraph Wings',
+    subtitle: 'Asymmetrical Solar & Lunar wings',
+    description: 'Radiant Solar-Gold left wing and Lunar-Cyan right wing with floating eclipse halo.',
+    rarity: 'mythic',
+    primary: '#fbbf24',
+    secondary: '#38bdf8',
+  },
+  {
+    id: 'void_ouroboros',
+    name: 'Abyssal Ouroboros',
+    subtitle: 'Twin spiraling cosmic serpents',
+    description: 'Counter-spiraling cosmic violet and crimson light trails orbiting your soul core.',
+    rarity: 'mythic',
+    primary: '#e879f9',
+    secondary: '#fb7185',
+  },
 ];
 
 export const SKILL_EFFECTS_CATALOG: SkillEffectDef[] = [
+  // === COMMON (MIL-SPEC): Subtle muted monochrome & steel tints ===
+  {
+    id: 'iron_mist',
+    name: 'Tempered Steel',
+    subtitle: 'Muted slate-silver skill tint',
+    description: 'Applies a clean brushed-steel monochrome tone to slashes and projectiles.',
+    rarity: 'common',
+    primary: '#94a3b8',
+    secondary: '#cbd5e1',
+    core: '#f1f5f9',
+  },
+  {
+    id: 'cobalt_wash',
+    name: 'Muted Cobalt',
+    subtitle: 'Flat tactical navy-blue tint',
+    description: 'Recolors skill arcs and trails in understated tactical cobalt blue.',
+    rarity: 'common',
+    primary: '#3b82f6',
+    secondary: '#93c5fd',
+    core: '#eff6ff',
+  },
+  {
+    id: 'ash_smoke',
+    name: 'Charcoal Ash',
+    subtitle: 'Smoky neutral grey edge',
+    description: 'Minimalist muted charcoal-ash streaks across dashes and melee sweeps.',
+    rarity: 'common',
+    primary: '#78716c',
+    secondary: '#d6d3d1',
+    core: '#fafaf9',
+  },
+
+  // === RARE (RESTRICTED): Vivid elemental & neon combat themes ===
   {
     id: 'ember_forge',
     name: 'Cinder Forge',
     subtitle: 'Molten orange skill flames',
     description: 'Recolors slash arcs, dash trails, projectiles & waves in molten forge fire.',
-    rarity: 'common',
+    rarity: 'rare',
     primary: '#f97316',
     secondary: '#fde047',
     core: '#fff7ed',
@@ -284,7 +416,7 @@ export const SKILL_EFFECTS_CATALOG: SkillEffectDef[] = [
     name: 'Glacial Shatter',
     subtitle: 'Crystalline frost trails',
     description: 'Turns skills and dash streams into sharp glacial frostlight.',
-    rarity: 'common',
+    rarity: 'rare',
     primary: '#38bdf8',
     secondary: '#bae6fd',
     core: '#f0f9ff',
@@ -294,7 +426,7 @@ export const SKILL_EFFECTS_CATALOG: SkillEffectDef[] = [
     name: 'Venom Viper',
     subtitle: 'Emerald-acid skill essence',
     description: 'Infuses weapon waves, zones and dashes with luminous jade energy.',
-    rarity: 'common',
+    rarity: 'rare',
     primary: '#22c55e',
     secondary: '#bef264',
     core: '#ecfccb',
@@ -319,6 +451,8 @@ export const SKILL_EFFECTS_CATALOG: SkillEffectDef[] = [
     secondary: '#f472b6',
     core: '#ecfeff',
   },
+
+  // === EPIC (CLASSIFIED): Stylized dual-tone signature themes ===
   {
     id: 'storm_sakura',
     name: 'Sakura Tempest',
@@ -340,6 +474,28 @@ export const SKILL_EFFECTS_CATALOG: SkillEffectDef[] = [
     core: '#fae8ff',
   },
   {
+    id: 'thunder_tempest',
+    name: 'Raijin Stormgold',
+    subtitle: 'Electric gold & sky-blue arcs',
+    description: 'Charges every slash, dash & bolt with blazing thunder-gold and cyan lightning.',
+    rarity: 'epic',
+    primary: '#eab308',
+    secondary: '#38bdf8',
+    core: '#fef9c3',
+  },
+  {
+    id: 'phantom_iris',
+    name: 'Obsidian Phantasm',
+    subtitle: 'Ultraviolet & ghost-mint flare',
+    description: 'Haunting spectral violet trails edged with luminous ghostly mint cores.',
+    rarity: 'epic',
+    primary: '#6366f1',
+    secondary: '#5eead4',
+    core: '#f0fdfa',
+  },
+
+  // === LEGENDARY (COVERT): High-contrast divine & elemental power themes ===
+  {
     id: 'celestial_gold',
     name: 'Celestial Seraph',
     subtitle: 'Radiant golden divine flare',
@@ -360,6 +516,28 @@ export const SKILL_EFFECTS_CATALOG: SkillEffectDef[] = [
     core: '#ffffff',
   },
   {
+    id: 'infernal_supernova',
+    name: 'Solar Supernova',
+    subtitle: 'Blazing crimson-gold flare',
+    description: 'Explodes every slash and shockwave in molten crimson rimmed by white-gold fire.',
+    rarity: 'legendary',
+    primary: '#dc2626',
+    secondary: '#fbbf24',
+    core: '#fffbeb',
+  },
+  {
+    id: 'glacial_aurora',
+    name: 'Boreal Aurora',
+    subtitle: 'Emerald-cyan northern lights',
+    description: 'Streams iridescent boreal emerald and arctic cyan ribbons across every attack.',
+    rarity: 'legendary',
+    primary: '#10b981',
+    secondary: '#67e8f9',
+    core: '#ecfeff',
+  },
+
+  // === MYTHIC (EXCEEDINGLY RARE): Animated shifting spectrum VFX ===
+  {
     id: 'cosmic_prismatic',
     name: 'Sovereign Prismatic',
     subtitle: 'Spectrum-shifting mythic FX',
@@ -367,6 +545,28 @@ export const SKILL_EFFECTS_CATALOG: SkillEffectDef[] = [
     rarity: 'mythic',
     primary: '#fbbf24',
     secondary: '#22d3ee',
+    core: '#ffffff',
+    prismatic: true,
+  },
+  {
+    id: 'chronos_astral',
+    name: 'Astral Nebula',
+    subtitle: 'Cosmic galaxy-shifting FX',
+    description: 'Cycles all skills across starlight violet, nebula rose, astral cyan & star-gold.',
+    rarity: 'mythic',
+    primary: '#a855f7',
+    secondary: '#f472b6',
+    core: '#f8fafc',
+    prismatic: true,
+  },
+  {
+    id: 'hellfire_eclipse',
+    name: 'Cataclysmic Eclipse',
+    subtitle: 'Shifting Solar-Blood-Void FX',
+    description: 'Cycles slashes and waves through blazing solar gold, blood scarlet, void indigo & lunar cyan.',
+    rarity: 'mythic',
+    primary: '#ef4444',
+    secondary: '#fde047',
     core: '#ffffff',
     prismatic: true,
   },
@@ -463,6 +663,20 @@ const PRISM_PALETTES: readonly SkillEffectPalette[] = [
   { primary: '#34d399', secondary: '#38bdf8', core: '#ffffff', prismatic: true },
 ];
 
+const ASTRAL_PALETTES: readonly SkillEffectPalette[] = [
+  { primary: '#a855f7', secondary: '#f472b6', core: '#f8fafc', prismatic: true },
+  { primary: '#38bdf8', secondary: '#c084fc', core: '#f8fafc', prismatic: true },
+  { primary: '#f472b6', secondary: '#fde047', core: '#ffffff', prismatic: true },
+  { primary: '#818cf8', secondary: '#2dd4bf', core: '#f8fafc', prismatic: true },
+];
+
+const HELLFIRE_ECLIPSE_PALETTES: readonly SkillEffectPalette[] = [
+  { primary: '#ef4444', secondary: '#fbbf24', core: '#ffffff', prismatic: true },
+  { primary: '#fbbf24', secondary: '#38bdf8', core: '#ffffff', prismatic: true },
+  { primary: '#7c3aed', secondary: '#f43f5e', core: '#fae8ff', prismatic: true },
+  { primary: '#38bdf8', secondary: '#fde047', core: '#ffffff', prismatic: true },
+];
+
 const STATIC_EFFECT_PALETTES: Partial<Record<SkillEffectId, SkillEffectPalette>> = {};
 for (const def of SKILL_EFFECTS_CATALOG) {
   if (!def.prismatic) {
@@ -485,8 +699,14 @@ export function getSkillEffectPalette(
   const def = getSkillEffectDef(effectId);
   if (!def) return null;
   if (def.prismatic) {
-    const idx = Math.floor(nowMs / 180) % PRISM_PALETTES.length;
-    return PRISM_PALETTES[idx < 0 ? 0 : idx];
+    const bank =
+      effectId === 'chronos_astral'
+        ? ASTRAL_PALETTES
+        : effectId === 'hellfire_eclipse'
+        ? HELLFIRE_ECLIPSE_PALETTES
+        : PRISM_PALETTES;
+    const idx = Math.floor(nowMs / 180) % bank.length;
+    return bank[idx < 0 ? 0 : idx];
   }
   return null;
 }

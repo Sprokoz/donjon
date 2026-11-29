@@ -4,6 +4,7 @@ import {
   BoonDraftModal,
   CheatsModal,
   ControlsModal,
+  CreditsModal,
   EndScreenModal,
   FinalBossVoteModal,
   InventoryModal,
@@ -75,7 +76,7 @@ import {
   serializeRuntimeForSync,
   SyncedRuntimeSnapshot,
 } from './game/onlineSync';
-import { clearRendererCaches, renderGame } from './game/renderer';
+import { clearRendererCaches, getEffectiveCamera, renderGame } from './game/renderer';
 import { SfxSyncEvent, soundEngine } from './game/soundEngine';
 import { computeRunSoulsAward, loadSoulsProfile, saveSoulsProfile, SoulsProfile } from './game/cosmetics';
 import {
@@ -220,6 +221,27 @@ function readLocalGuestInput(
   };
 }
 
+function computeMouseAimAngle(
+  canvas: HTMLCanvasElement | null,
+  rt: GameRuntime | null | undefined,
+  playerId: PlayerId,
+  mousePos: { x: number; y: number } | null,
+  hudSettings?: HudSettings
+): number | undefined {
+  if (!canvas || !rt || !mousePos) return undefined;
+  const p = rt.players.find((pl) => pl.id === playerId && pl.state === 'alive');
+  if (!p) return undefined;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return undefined;
+  const cam = getEffectiveCamera(rt, playerId, hudSettings);
+  const zoom = cam.zoom > 0 ? cam.zoom : 1;
+  const canvasX = ((mousePos.x - rect.left) / rect.width) * canvas.width;
+  const canvasY = ((mousePos.y - rect.top) / rect.height) * canvas.height;
+  const worldX = cam.x + (canvasX - canvas.width / 2) / zoom;
+  const worldY = cam.y + (canvasY - canvas.height / 2) / zoom;
+  return Math.atan2(worldY - (p.y + p.size / 2), worldX - (p.x + p.size / 2));
+}
+
 export default function App() {
   const initialRoomFromUrl = useRef<string | null>(getInitialRoomCodeFromUrl());
 
@@ -318,6 +340,7 @@ export default function App() {
   const [showShopModal, setShowShopModal] = useState(false);
   const [showUpdatesModal, setShowUpdatesModal] = useState(false);
   const [showSuggestionsModal, setShowSuggestionsModal] = useState(false);
+  const [showCreditsModal, setShowCreditsModal] = useState(false);
   const [publicRooms, setPublicRooms] = useState<PublicRoomInfo[]>([]);
   const [isPublicRoom, setIsPublicRoom] = useState(true);
   const roomDirectoryRef = useRef<RoomDirectoryClient | null>(null);
@@ -413,12 +436,26 @@ export default function App() {
   const transitionTargetRef = useRef(transitionTarget);
   const pausedByRef = useRef(pausedBy);
   const hudSettingsRef = useRef<HudSettings>(hudSettings);
+  const mouseClientRef = useRef<{ x: number; y: number } | null>(null);
   const soulsProfileRef = useRef<SoulsProfile>(soulsProfile);
   const runRewardedRef = useRef<boolean>(false);
 
   useEffect(() => {
     hudSettingsRef.current = hudSettings;
   }, [hudSettings]);
+
+  useEffect(() => {
+    if (screen !== 'PLAYING') return;
+    const updatePos = (e: MouseEvent) => {
+      mouseClientRef.current = { x: e.clientX, y: e.clientY };
+    };
+    window.addEventListener('mousemove', updatePos, { passive: true });
+    window.addEventListener('mousedown', updatePos, { passive: true });
+    return () => {
+      window.removeEventListener('mousemove', updatePos);
+      window.removeEventListener('mousedown', updatePos);
+    };
+  }, [screen]);
 
   useEffect(() => {
     soulsProfileRef.current = soulsProfile;
@@ -2245,10 +2282,23 @@ export default function App() {
       if (role === 'guest') {
         // Guest thin-client: stream inputs immediately & run 60/120fps client prediction + interpolation
         const uiModalOpen = showControlsModal || showCheatsModal || showInventoryModalRef.current || showShopModalRef.current;
+        const guestAimAngle =
+          screenRef.current === 'PLAYING' && !uiModalOpen && hudSettingsRef.current.mouseAiming
+            ? computeMouseAimAngle(
+                canvas,
+                guestDisplayRtRef.current,
+                localPlayerIdRef.current,
+                mouseClientRef.current,
+                hudSettingsRef.current
+              )
+            : undefined;
         const curInput: TouchInputState =
           screenRef.current !== 'PLAYING' || uiModalOpen
             ? { x: 0, y: 0, dash: false, ability: false, skill2: false, skill3: false, skill4: false, usePotion: false }
-            : readLocalGuestInput(keysRef.current, controlsRef.current, touchInputRef.current);
+            : {
+                ...readLocalGuestInput(keysRef.current, controlsRef.current, touchInputRef.current),
+                aimAngle: guestAimAngle,
+              };
 
         if (screenRef.current === 'PLAYING') {
           const actionRising =
@@ -2258,8 +2308,14 @@ export default function App() {
             (Boolean(curInput.skill3) && !Boolean(lastSentGuestInput.skill3)) ||
             (Boolean(curInput.skill4) && !Boolean(lastSentGuestInput.skill4)) ||
             (Boolean(curInput.usePotion) && !Boolean(lastSentGuestInput.usePotion));
+          const aimChanged =
+            (curInput.aimAngle !== undefined) !== (lastSentGuestInput.aimAngle !== undefined) ||
+            (curInput.aimAngle !== undefined &&
+              lastSentGuestInput.aimAngle !== undefined &&
+              Math.abs(curInput.aimAngle - lastSentGuestInput.aimAngle) > 0.05);
           const changed =
             actionRising ||
+            aimChanged ||
             Math.abs(curInput.x - lastSentGuestInput.x) > 0.02 ||
             Math.abs(curInput.y - lastSentGuestInput.y) > 0.02 ||
             curInput.dash !== lastSentGuestInput.dash ||
@@ -2299,6 +2355,8 @@ export default function App() {
 
           if (displayRt) {
             if (ctx) {
+              const localGuestP = displayRt.players.find((pl) => pl.id === localPlayerIdRef.current);
+              if (localGuestP) localGuestP.aimAngle = guestAimAngle;
               renderGame(ctx, displayRt, localPlayerIdRef.current, hudSettingsRef.current);
             }
             hudSyncAccum += dt;
@@ -2339,12 +2397,18 @@ export default function App() {
               }
               hostRemoteInputs = merged;
             }
+            const localAimAngle =
+              !hostModalOpen && hudSettingsRef.current.mouseAiming
+                ? computeMouseAimAngle(canvas, rt, 1 as PlayerId, mouseClientRef.current, hudSettingsRef.current)
+                : undefined;
             stepGame(
               rt,
               dt,
               hostModalOpen ? {} : keysRef.current,
               controlsRef.current,
-              hostModalOpen ? { x: 0, y: 0, dash: false, ability: false } : touchInputRef.current,
+              hostModalOpen
+                ? { x: 0, y: 0, dash: false, ability: false }
+                : { ...touchInputRef.current, aimAngle: localAimAngle },
               hostRemoteInputs
             );
             if (rt.isBossLevel && rt.boss.state === 'comic_intro' && hudSettingsRef.current.autoSkipBossIntro) {
@@ -2719,6 +2783,7 @@ export default function App() {
           onOpenUpdates={() => setShowUpdatesModal(true)}
           onOpenSuggestions={() => setShowSuggestionsModal(true)}
           onOpenSettings={() => setShowControlsModal(true)}
+          onOpenCredits={() => setShowCreditsModal(true)}
         />
         {fullscreenToast}
         {showControlsModal && (
@@ -2747,6 +2812,7 @@ export default function App() {
         )}
         {showUpdatesModal && <UpdatesModal onClose={() => setShowUpdatesModal(false)} />}
         {showSuggestionsModal && <SuggestionsModal onClose={() => setShowSuggestionsModal(false)} />}
+        {showCreditsModal && <CreditsModal onClose={() => setShowCreditsModal(false)} />}
       </>
     );
   }
@@ -2765,6 +2831,7 @@ export default function App() {
           onOpenSettings={() => setShowControlsModal(true)}
           onOpenUpdates={() => setShowUpdatesModal(true)}
           onOpenSuggestions={() => setShowSuggestionsModal(true)}
+          onOpenCredits={() => setShowCreditsModal(true)}
           onOpenSoulShop={() => setShowSoulShopModal(true)}
           soulsProfile={soulsProfile}
           onBackToSplash={() => setScreen('LANDING')}
@@ -2827,6 +2894,7 @@ export default function App() {
         )}
         {showUpdatesModal && <UpdatesModal onClose={() => setShowUpdatesModal(false)} />}
         {showSuggestionsModal && <SuggestionsModal onClose={() => setShowSuggestionsModal(false)} />}
+        {showCreditsModal && <CreditsModal onClose={() => setShowCreditsModal(false)} />}
       </>
     );
   }

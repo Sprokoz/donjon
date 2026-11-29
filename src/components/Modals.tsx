@@ -97,104 +97,66 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-xl bg-[#09090e] border border-slate-700 rounded-lg p-5 sm:p-6 space-y-4 max-h-[92dvh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal className="w-4 h-4 text-emerald-400" />
-            <h2 className="font-arcade text-sm text-white">SETTINGS &amp; PREFERENCES</h2>
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-xl bg-[#0c0d14] border border-white/15 rounded-xl p-5 sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto shadow-2xl">
+        <div className="flex items-center justify-between border-b border-white/10 pb-3">
+          <div className="flex items-center gap-2.5">
+            <SlidersHorizontal className="w-4 h-4 text-amber-300" />
+            <h2 className="font-souls text-base font-bold text-stone-100 tracking-wide">Settings</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+            className="p-1.5 rounded-lg text-stone-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
             aria-label="Close Settings"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playUiClick();
-              setActiveTab('audio');
-            }}
-            className={`py-2 px-2.5 rounded border font-mono-num text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-              activeTab === 'audio'
-                ? 'bg-amber-950/70 border-amber-500 text-amber-100'
-                : 'bg-black/70 border-slate-800 text-slate-400 hover:text-white'
-            }`}
-          >
-            <Volume2 className="w-3.5 h-3.5" />
-            <span>Audio &amp; VFX</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playUiClick();
-              setActiveTab('controls');
-            }}
-            className={`py-2 px-2.5 rounded border font-mono-num text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-              activeTab === 'controls'
-                ? 'bg-red-950/70 border-red-500 text-white'
-                : 'bg-black/70 border-slate-800 text-slate-400 hover:text-white'
-            }`}
-          >
-            <Keyboard className="w-3.5 h-3.5" />
-            <span>Controls</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playUiClick();
-              setActiveTab('hud');
-            }}
-            className={`py-2 px-2.5 rounded border font-mono-num text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-              activeTab === 'hud'
-                ? 'bg-cyan-950/70 border-cyan-500 text-cyan-100'
-                : 'bg-black/70 border-slate-800 text-slate-400 hover:text-white'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>Camera &amp; HUD</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playUiClick();
-              setActiveTab('network');
-            }}
-            className={`py-2 px-2.5 rounded border font-mono-num text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-              activeTab === 'network'
-                ? 'bg-emerald-950/70 border-emerald-500 text-emerald-100'
-                : 'bg-black/70 border-slate-800 text-slate-400 hover:text-white'
-            }`}
-          >
-            <Wifi className="w-3.5 h-3.5" />
-            <span>Network</span>
-          </button>
+        {/* Clean 4-Tab Bar */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-lg bg-white/[0.03] border border-white/10">
+          {(
+            [
+              { id: 'audio', label: 'Audio & VFX', icon: <Volume2 className="w-3.5 h-3.5" /> },
+              { id: 'controls', label: 'Controls', icon: <Keyboard className="w-3.5 h-3.5" /> },
+              { id: 'hud', label: 'Camera & HUD', icon: <Eye className="w-3.5 h-3.5" /> },
+              { id: 'network', label: 'Online', icon: <Wifi className="w-3.5 h-3.5" /> },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                setActiveTab(tab.id);
+              }}
+              className={`py-2 px-2.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                activeTab === tab.id
+                  ? 'bg-white/12 text-white'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+            </button>
+          ))}
         </div>
 
         {activeTab === 'audio' && (
-          <div className="space-y-3.5 pt-1">
-            {/* Audio Sliders & Mute */}
-            <div className="bg-black/75 border border-slate-800 rounded-md p-3.5 space-y-3 font-mono-num text-xs">
-              <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-800/80">
-                <span className="font-bold text-amber-300 flex items-center gap-1.5">
-                  {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-amber-300" />}
-                  <span>AUDIO MIXER (SAVES AUTOMATICALLY)</span>
-                </span>
-                <div className="flex items-center gap-1.5">
+          <div className="space-y-4">
+            {/* Audio */}
+            <div className="bg-white/[0.03] border border-white/10 rounded-lg p-4 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <span className="font-semibold text-stone-200">Sound Levels</span>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       soundEngine.unlock();
                       soundEngine.playBoonSelect();
                     }}
-                    className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 text-[10px] font-bold cursor-pointer"
+                    className="px-2.5 py-1 rounded-md border border-white/10 hover:border-white/25 text-stone-300 text-[11px] cursor-pointer"
                   >
                     Test SFX
                   </button>
@@ -205,21 +167,21 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                         soundEngine.unlock();
                         onToggleMute();
                       }}
-                      className={`px-2.5 py-1 rounded border text-[10px] font-bold cursor-pointer transition-colors ${
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
                         isMuted
-                          ? 'bg-rose-950/75 border-rose-500 text-rose-200'
-                          : 'bg-emerald-950/60 border-emerald-500/70 text-emerald-200'
+                          ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40'
+                          : 'bg-emerald-500/15 text-emerald-200 border border-emerald-500/35'
                       }`}
                     >
-                      {isMuted ? 'MUTED' : 'SOUND ON'}
+                      {isMuted ? 'Muted' : 'Sound On'}
                     </button>
                   )}
                 </div>
               </div>
 
               <div className="flex items-center justify-between gap-3">
-                <span className="text-slate-300 shrink-0">Music Volume</span>
-                <div className="flex items-center gap-2 flex-1 max-w-[260px]">
+                <span className="text-stone-300 shrink-0">Music</span>
+                <div className="flex items-center gap-2.5 flex-1 max-w-[260px]">
                   <input
                     type="range"
                     min={0}
@@ -229,15 +191,15 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     onChange={(e) => onMusicChange?.(Number(e.target.value) / 100)}
                     className="flex-1 accent-amber-400 cursor-pointer"
                   />
-                  <span className="w-10 text-right text-amber-300 font-bold">
+                  <span className="w-10 text-right font-mono-num text-stone-200 tabular-nums">
                     {isMuted ? '0%' : `${Math.round(musicVol * 100)}%`}
                   </span>
                 </div>
               </div>
 
               <div className="flex items-center justify-between gap-3">
-                <span className="text-slate-300 shrink-0">SFX Volume</span>
-                <div className="flex items-center gap-2 flex-1 max-w-[260px]">
+                <span className="text-stone-300 shrink-0">Effects (SFX)</span>
+                <div className="flex items-center gap-2.5 flex-1 max-w-[260px]">
                   <input
                     type="range"
                     min={0}
@@ -247,31 +209,24 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     onChange={(e) => onSfxChange?.(Number(e.target.value) / 100)}
                     className="flex-1 accent-cyan-400 cursor-pointer"
                   />
-                  <span className="w-10 text-right text-cyan-300 font-bold">
+                  <span className="w-10 text-right font-mono-num text-stone-200 tabular-nums">
                     {isMuted ? '0%' : `${Math.round(sfxVol * 100)}%`}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Particle Density & Visual Performance */}
+            {/* Effects & Display */}
             {onChangeHudSettings && (
               <>
-                <div className="bg-black/75 border border-slate-800 rounded-md p-3.5 space-y-2.5 font-mono-num">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-cyan-300">PARTICLE &amp; VFX DENSITY</div>
-                      <p className="text-[10px] text-slate-400 mt-0.5">
-                        Lower particle density reduces GPU/RAM load in chaotic co-op fights.
-                      </p>
-                    </div>
-                  </div>
+                <div className="bg-white/[0.03] border border-white/10 rounded-lg p-4 space-y-2.5">
+                  <div className="text-xs font-semibold text-stone-200">Effects Density</div>
                   <div className="grid grid-cols-3 gap-2">
                     {(
                       [
-                        { id: 'full', label: 'Full VFX' },
+                        { id: 'full', label: 'Full' },
                         { id: 'medium', label: 'Balanced' },
-                        { id: 'low', label: 'Low (Performance)' },
+                        { id: 'low', label: 'Low' },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -281,10 +236,10 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                           soundEngine.playUiClick();
                           updateHud({ particleDensity: opt.id });
                         }}
-                        className={`py-2 px-2 rounded border text-[11px] font-bold cursor-pointer transition-colors ${
+                        className={`py-2 px-2 rounded-md border text-xs font-medium cursor-pointer transition-colors ${
                           (hudSettings.particleDensity || 'full') === opt.id
-                            ? 'bg-cyan-950/80 border-cyan-400 text-cyan-100'
-                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                            ? 'bg-white/12 border-white/30 text-white'
+                            : 'bg-transparent border-white/10 text-stone-400 hover:text-stone-200'
                         }`}
                       >
                         {opt.label}
@@ -293,8 +248,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Display & Combat Comfort Toggles */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono-num text-[11px]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   {onToggleFullscreen && (
                     <button
                       type="button"
@@ -302,17 +256,13 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                         soundEngine.playUiClick();
                         onToggleFullscreen();
                       }}
-                      className={`px-3 py-2.5 rounded border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                        isFullscreen
-                          ? 'bg-cyan-950/45 border-cyan-500/75 text-cyan-100'
-                          : 'bg-black/65 border-slate-800 text-slate-300 hover:border-slate-600'
-                      }`}
+                      className="px-3.5 py-2.5 rounded-lg border border-white/10 bg-white/[0.025] hover:border-white/25 flex items-center justify-between gap-2 cursor-pointer transition-colors text-stone-200"
                     >
-                      <span className="flex items-center gap-1.5">
+                      <span className="flex items-center gap-2">
                         {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                        <span>Fullscreen Display</span>
+                        <span>Fullscreen</span>
                       </span>
-                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${isFullscreen ? 'bg-cyan-500 text-black' : 'bg-slate-800 text-slate-400'}`}>
+                      <span className={`font-mono-num text-[11px] font-semibold ${isFullscreen ? 'text-emerald-300' : 'text-stone-500'}`}>
                         {isFullscreen ? 'ON' : 'OFF'}
                       </span>
                     </button>
@@ -320,10 +270,10 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
 
                   {(
                     [
-                      { key: 'disableScreenShake', label: 'No Screen Shake', icon: <AlertTriangle className="w-3.5 h-3.5" /> },
-                      { key: 'disableHitFlashes', label: 'No Hit Flashes', icon: <Eye className="w-3.5 h-3.5" /> },
-                      { key: 'hideFloatingText', label: 'Hide Damage Numbers', icon: <Sparkles className="w-3.5 h-3.5" /> },
-                      { key: 'autoSkipBossIntro', label: 'Auto-Skip Boss Intro', icon: <Play className="w-3.5 h-3.5" /> },
+                      { key: 'disableScreenShake', label: 'Disable Screen Shake' },
+                      { key: 'disableHitFlashes', label: 'Disable Hit Flashes' },
+                      { key: 'hideFloatingText', label: 'Hide Damage Numbers' },
+                      { key: 'autoSkipBossIntro', label: 'Skip Boss Intros' },
                     ] as const
                   ).map((tog) => {
                     const active = Boolean(hudSettings[tog.key]);
@@ -335,21 +285,10 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                           soundEngine.playUiClick();
                           updateHud({ [tog.key]: !active });
                         }}
-                        className={`px-3 py-2.5 rounded border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-emerald-950/45 border-emerald-500/75 text-emerald-100'
-                            : 'bg-black/65 border-slate-800 text-slate-300 hover:border-slate-600'
-                        }`}
+                        className="px-3.5 py-2.5 rounded-lg border border-white/10 bg-white/[0.025] hover:border-white/25 flex items-center justify-between gap-2 cursor-pointer transition-colors text-stone-200"
                       >
-                        <span className="flex items-center gap-1.5 truncate">
-                          {tog.icon}
-                          <span className="truncate">{tog.label}</span>
-                        </span>
-                        <span
-                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                            active ? 'bg-emerald-500 text-black' : 'bg-slate-800 text-slate-400'
-                          }`}
-                        >
+                        <span className="truncate">{tog.label}</span>
+                        <span className={`font-mono-num text-[11px] font-semibold ${active ? 'text-emerald-300' : 'text-stone-500'}`}>
                           {active ? 'ON' : 'OFF'}
                         </span>
                       </button>
@@ -362,83 +301,80 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
         )}
 
         {activeTab === 'controls' && (
-          <div className="space-y-4 pt-1">
-            {onToggleTouchControls && (
-              <div className="bg-black/75 border border-slate-800 rounded-md p-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="font-mono-num text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                    <Smartphone className="w-3.5 h-3.5 shrink-0" />
-                    <span>MOBILE MODE &amp; FLOATING JOYSTICK</span>
-                  </div>
-                  <p className="text-[10px] text-slate-400 leading-snug mt-0.5">
-                    Touch anywhere on the left half of the screen to move/dodge with oversized touch buttons.
-                  </p>
-                </div>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              {onToggleTouchControls && (
                 <button
                   type="button"
                   onClick={() => {
                     soundEngine.playUiClick();
                     onToggleTouchControls();
                   }}
-                  className={`min-h-[40px] px-3 py-1.5 rounded border font-mono-num text-xs font-bold shrink-0 cursor-pointer transition-colors ${
-                    showTouchControls
-                      ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400 text-white'
-                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
-                  }`}
+                  className="w-full px-4 py-3 rounded-lg border border-white/10 bg-white/[0.03] hover:border-white/25 flex items-center justify-between gap-3 cursor-pointer transition-colors text-left"
                 >
-                  {showTouchControls ? 'ON' : 'OFF'}
-                </button>
-              </div>
-            )}
-
-            {onChangeHudSettings && (
-              <div className="bg-black/75 border border-slate-800 rounded-md p-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="font-mono-num text-xs font-bold text-cyan-300 flex items-center gap-1.5">
-                    <Crosshair className="w-3.5 h-3.5 shrink-0" />
-                    <span>MOUSE AIM PROJECTILES</span>
+                  <div>
+                    <div className="text-xs font-semibold text-stone-100 flex items-center gap-2">
+                      <Smartphone className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>Mobile Controls</span>
+                    </div>
+                    <p className="text-[11px] text-stone-400 mt-0.5">
+                      Floating joystick &amp; drag-to-aim skill buttons.
+                    </p>
                   </div>
-                  <p className="text-[10px] text-slate-400 leading-snug mt-0.5">
-                    Aim projectile &amp; throwable skills toward the mouse cursor. When OFF, skills use normal movement direction.
-                  </p>
-                </div>
+                  <span className={`font-mono-num text-xs font-semibold ${showTouchControls ? 'text-emerald-300' : 'text-stone-500'}`}>
+                    {showTouchControls ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              )}
+
+              {onChangeHudSettings && (
                 <button
                   type="button"
                   onClick={() => {
                     soundEngine.playUiClick();
                     updateHud({ mouseAiming: !Boolean(hudSettings.mouseAiming) });
                   }}
-                  className={`min-h-[40px] px-3 py-1.5 rounded border font-mono-num text-xs font-bold shrink-0 cursor-pointer transition-colors ${
-                    hudSettings.mouseAiming
-                      ? 'bg-cyan-600 hover:bg-cyan-500 border-cyan-400 text-white'
-                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
-                  }`}
+                  className="w-full px-4 py-3 rounded-lg border border-white/10 bg-white/[0.03] hover:border-white/25 flex items-center justify-between gap-3 cursor-pointer transition-colors text-left"
                 >
-                  {hudSettings.mouseAiming ? 'ON' : 'OFF'}
+                  <div>
+                    <div className="text-xs font-semibold text-stone-100 flex items-center gap-2">
+                      <Crosshair className="w-3.5 h-3.5 text-cyan-300" />
+                      <span>Mouse Aiming</span>
+                    </div>
+                    <p className="text-[11px] text-stone-400 mt-0.5">
+                      Aim throwable skills toward the cursor instead of facing direction.
+                    </p>
+                  </div>
+                  <span className={`font-mono-num text-xs font-semibold ${hudSettings.mouseAiming ? 'text-cyan-300' : 'text-stone-500'}`}>
+                    {hudSettings.mouseAiming ? 'ON' : 'OFF'}
+                  </span>
                 </button>
-              </div>
-            )}
-            <div className={`grid gap-5 ${numPlayers === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              )}
+            </div>
+
+            <div className={`grid gap-4 ${numPlayers === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
               {([1, ...(numPlayers === 2 ? [2] : [])] as (1 | 2)[]).map((pid) => {
                 const pCtrl = pid === 1 ? controls.p1 : controls.p2;
                 return (
-                  <div key={pid} className="space-y-2.5">
-                    <h3 className="font-arcade text-[10px] text-red-400">PLAYER {pid}</h3>
+                  <div key={pid} className="bg-white/[0.03] border border-white/10 rounded-lg p-3.5 space-y-2">
+                    <h3 className="text-xs font-semibold text-stone-300 pb-1 border-b border-white/10">
+                      Player {pid} Keybinds
+                    </h3>
                     {actions.map((act) => {
                       const isL = listening?.player === pid && listening?.action === act.key;
                       return (
-                        <div key={act.key} className="flex items-center justify-between text-xs">
-                          <span className="text-slate-300">{act.label}</span>
+                        <div key={act.key} className="flex items-center justify-between text-xs py-0.5">
+                          <span className="text-stone-300">{act.label}</span>
                           <button
                             type="button"
                             onClick={() => setListening({ player: pid, action: act.key })}
-                            className={`min-w-[74px] py-1.5 px-2.5 rounded border font-mono-num text-xs cursor-pointer ${
+                            className={`min-w-[72px] py-1 px-2.5 rounded-md border font-mono-num text-xs cursor-pointer ${
                               isL
-                                ? 'bg-amber-600 border-amber-400 text-white animate-pulse'
-                                : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-red-400'
+                                ? 'bg-amber-500/25 border-amber-400 text-amber-200 animate-pulse'
+                                : 'bg-black/40 border-white/15 text-stone-200 hover:border-white/35'
                             }`}
                           >
-                            {isL ? 'KEY...' : formatKeyName(pCtrl[act.key])}
+                            {isL ? 'Press...' : formatKeyName(pCtrl[act.key])}
                           </button>
                         </div>
                       );
@@ -448,53 +384,34 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
               })}
             </div>
 
-            <div className="bg-black/75 border border-slate-800 rounded-md p-3 space-y-2 font-mono-num text-[11px]">
-              <div className="text-slate-400 text-[10px] uppercase tracking-wider">Fixed Weapon &amp; Utility Hotkeys</div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-slate-300">
-                <div><span className="text-amber-300 font-bold">[Q / R / F]</span> Skills 2–4</div>
-                <div><span className="text-rose-300 font-bold">[C]</span> Crimson Flask</div>
-                <div><span className="text-cyan-300 font-bold">[I]</span> Skill Bag</div>
-                <div><span className="text-purple-300 font-bold">[TAB]</span> Skip Intro</div>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-400 px-1">
+              <span>Skills 2–4: Q / R / F · Flask: C · Bag: I · Skip: TAB</span>
+              {onResetControls && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onResetControls();
+                  }}
+                  className="text-amber-300 hover:text-amber-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Keys</span>
+                </button>
+              )}
             </div>
-
-            {onResetControls && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  onResetControls();
-                }}
-                className="w-full py-2 px-3 rounded border border-amber-700/70 bg-amber-950/45 hover:bg-amber-900/60 text-amber-200 font-mono-num text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Default Keybinds</span>
-              </button>
-            )}
           </div>
         )}
 
         {activeTab === 'hud' && (
-          <div className="space-y-3.5 pt-1">
+          <div className="space-y-4">
             {!onChangeHudSettings ? (
-              <p className="text-xs text-slate-400">HUD customization saves automatically for all matches.</p>
+              <p className="text-xs text-stone-400">HUD settings save automatically.</p>
             ) : (
               <>
-                {/* Camera Follow Mode Selector */}
-                <div className="bg-black/75 border border-slate-800 rounded-md p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="font-mono-num text-xs font-bold text-cyan-300 flex items-center gap-1.5">
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>CAMERA FOLLOW</span>
-                      </div>
-                      <p className="text-[10px] text-slate-400 mt-0.5">
-                        {(hudSettings.cameraMode || 'team') === 'self'
-                          ? 'Camera stays locked onto your character only.'
-                          : 'Camera pans & zooms to frame your whole team and objectives.'}
-                      </p>
-                    </div>
-                  </div>
+                {/* Camera Follow */}
+                <div className="bg-white/[0.03] border border-white/10 rounded-lg p-4 space-y-2.5">
+                  <div className="text-xs font-semibold text-stone-200">Camera Follow</div>
                   <div className="grid grid-cols-2 gap-2">
                     {(
                       [
@@ -511,25 +428,25 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                             soundEngine.playUiClick();
                             updateHud({ cameraMode: opt.id });
                           }}
-                          className={`min-h-[42px] px-3 py-2 rounded border text-left cursor-pointer transition-colors ${
+                          className={`min-h-[42px] px-3 py-2 rounded-lg border text-left cursor-pointer transition-colors ${
                             active
-                              ? 'bg-cyan-950/75 border-cyan-400 text-cyan-100'
-                              : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:text-white'
+                              ? 'bg-white/10 border-white/30 text-white'
+                              : 'bg-transparent border-white/10 text-stone-400 hover:text-stone-200'
                           }`}
                         >
-                          <div className="font-mono-num text-xs font-bold">{opt.label}</div>
-                          <div className="text-[10px] opacity-80">{opt.sub}</div>
+                          <div className="text-xs font-semibold">{opt.label}</div>
+                          <div className="text-[11px] text-stone-400">{opt.sub}</div>
                         </button>
                       );
                     })}
                   </div>
                 </div>
 
-                {/* Scale & Opacity Sliders */}
-                <div className="bg-black/70 border border-slate-800 rounded-md p-3.5 space-y-3 text-xs font-mono-num">
+                {/* Scale & Opacity */}
+                <div className="bg-white/[0.03] border border-white/10 rounded-lg p-4 space-y-3 text-xs">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-300 shrink-0">HUD Scale</span>
-                    <div className="flex items-center gap-2 flex-1 max-w-[240px]">
+                    <span className="text-stone-300 shrink-0">HUD Size</span>
+                    <div className="flex items-center gap-2.5 flex-1 max-w-[240px]">
                       <input
                         type="range"
                         min={75}
@@ -539,14 +456,14 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                         onChange={(e) => updateHud({ scale: Number(e.target.value) / 100 })}
                         className="flex-1 accent-cyan-400 cursor-pointer"
                       />
-                      <span className="w-10 text-right text-cyan-300 font-bold">
+                      <span className="w-10 text-right font-mono-num text-stone-200 tabular-nums">
                         {Math.round(hudSettings.scale * 100)}%
                       </span>
                     </div>
                   </div>
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-300 shrink-0">HUD Opacity</span>
-                    <div className="flex items-center gap-2 flex-1 max-w-[240px]">
+                    <span className="text-stone-300 shrink-0">HUD Opacity</span>
+                    <div className="flex items-center gap-2.5 flex-1 max-w-[240px]">
                       <input
                         type="range"
                         min={35}
@@ -556,17 +473,14 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                         onChange={(e) => updateHud({ opacity: Number(e.target.value) / 100 })}
                         className="flex-1 accent-purple-400 cursor-pointer"
                       />
-                      <span className="w-10 text-right text-purple-300 font-bold">
+                      <span className="w-10 text-right font-mono-num text-stone-200 tabular-nums">
                         {Math.round(hudSettings.opacity * 100)}%
                       </span>
                     </div>
                   </div>
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-300 shrink-0 flex items-center gap-1.5">
-                      <MapIcon className="w-3.5 h-3.5 text-cyan-400" />
-                      Map Opacity
-                    </span>
-                    <div className="flex items-center gap-2 flex-1 max-w-[240px]">
+                    <span className="text-stone-300 shrink-0">Map Opacity</span>
+                    <div className="flex items-center gap-2.5 flex-1 max-w-[240px]">
                       <input
                         type="range"
                         min={25}
@@ -576,18 +490,16 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                         onChange={(e) => updateHud({ mapOpacity: Number(e.target.value) / 100 })}
                         className="flex-1 accent-amber-400 cursor-pointer"
                       />
-                      <span className="w-10 text-right text-amber-300 font-bold">
+                      <span className="w-10 text-right font-mono-num text-stone-200 tabular-nums">
                         {Math.round(hudSettings.mapOpacity * 100)}%
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {/* Map Anchor Position */}
-                <div className="bg-black/70 border border-slate-800 rounded-md p-3 space-y-2">
-                  <div className="font-mono-num text-[10px] text-slate-400 uppercase tracking-wider">
-                    Floor Map Corner Position
-                  </div>
+                {/* Map Position */}
+                <div className="bg-white/[0.03] border border-white/10 rounded-lg p-3.5 space-y-2">
+                  <div className="text-xs font-semibold text-stone-200">Map Corner</div>
                   <div className="grid grid-cols-3 gap-2">
                     {(
                       [
@@ -600,10 +512,10 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                         key={pos.id}
                         type="button"
                         onClick={() => updateHud({ mapPosition: pos.id })}
-                        className={`py-1.5 px-2 rounded border font-mono-num text-[11px] font-bold cursor-pointer ${
+                        className={`py-1.5 px-2 rounded-md border text-xs font-medium cursor-pointer ${
                           hudSettings.mapPosition === pos.id
-                            ? 'bg-cyan-950/75 border-cyan-400 text-cyan-200'
-                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                            ? 'bg-white/12 border-white/30 text-white'
+                            : 'bg-transparent border-white/10 text-stone-400 hover:text-stone-200'
                         }`}
                       >
                         {pos.label}
@@ -612,19 +524,17 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Visibility & Comfort Toggles */}
-                <div className="grid grid-cols-2 gap-2 font-mono-num text-[11px]">
+                {/* Visibility Toggles */}
+                <div className="grid grid-cols-2 gap-2 text-xs">
                   {(
                     [
-                      { key: 'showMap', label: 'Floor Map', icon: <MapIcon className="w-3.5 h-3.5" /> },
-                      { key: 'showPartyHealth', label: 'Party Health', icon: <Users className="w-3.5 h-3.5" /> },
-                      { key: 'showPing', label: 'Ping Meter', icon: <Wifi className="w-3.5 h-3.5" /> },
-                      { key: 'showGoldCounter', label: 'Gold Counter', icon: <Coins className="w-3.5 h-3.5" /> },
-                      { key: 'showBossBar', label: 'Boss Health Bar', icon: <Skull className="w-3.5 h-3.5" /> },
-                      { key: 'showExtraUi', label: 'Extra Metrics', icon: <Sparkles className="w-3.5 h-3.5" /> },
-                      { key: 'compactSkills', label: 'Compact Skills', icon: <Zap className="w-3.5 h-3.5" /> },
-                      { key: 'disableScreenShake', label: 'No Screen Shake', icon: <AlertTriangle className="w-3.5 h-3.5" /> },
-                      { key: 'disableHitFlashes', label: 'No Hit Flashes', icon: <Eye className="w-3.5 h-3.5" /> },
+                      { key: 'showMap', label: 'Floor Map' },
+                      { key: 'showPartyHealth', label: 'Party Health' },
+                      { key: 'showPing', label: 'Ping Meter' },
+                      { key: 'showGoldCounter', label: 'Gold Counter' },
+                      { key: 'showBossBar', label: 'Boss Health Bar' },
+                      { key: 'showExtraUi', label: 'Run Metrics' },
+                      { key: 'compactSkills', label: 'Compact Skills' },
                     ] as const
                   ).map((tog) => {
                     const active = Boolean(hudSettings[tog.key]);
@@ -633,21 +543,10 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                         key={tog.key}
                         type="button"
                         onClick={() => updateHud({ [tog.key]: !active })}
-                        className={`px-3 py-2 rounded border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-emerald-950/45 border-emerald-500/75 text-emerald-100'
-                            : 'bg-black/65 border-slate-800 text-slate-400 hover:text-slate-200'
-                        }`}
+                        className="px-3 py-2 rounded-lg border border-white/10 bg-white/[0.025] hover:border-white/25 flex items-center justify-between gap-2 cursor-pointer transition-colors text-stone-200"
                       >
-                        <span className="flex items-center gap-1.5 truncate">
-                          {tog.icon}
-                          <span className="truncate">{tog.label}</span>
-                        </span>
-                        <span
-                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                            active ? 'bg-emerald-500 text-black' : 'bg-slate-800 text-slate-400'
-                          }`}
-                        >
+                        <span className="truncate">{tog.label}</span>
+                        <span className={`font-mono-num text-[11px] font-semibold ${active ? 'text-emerald-300' : 'text-stone-500'}`}>
                           {active ? 'ON' : 'OFF'}
                         </span>
                       </button>
@@ -655,8 +554,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   })}
                 </div>
 
-                {/* Reset Buttons */}
-                <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="flex items-center justify-end gap-4 text-xs pt-1">
                   {onResetPartyPos && (
                     <button
                       type="button"
@@ -664,10 +562,9 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                         soundEngine.playUiClick();
                         onResetPartyPos();
                       }}
-                      className="py-2 px-3 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 font-mono-num text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="text-stone-400 hover:text-stone-200 cursor-pointer"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reset Party Pos</span>
+                      Reset Party Position
                     </button>
                   )}
                   <button
@@ -677,10 +574,9 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                       onChangeHudSettings(DEFAULT_HUD_SETTINGS);
                       onResetPartyPos?.();
                     }}
-                    className="py-2 px-3 rounded border border-amber-700/70 bg-amber-950/45 hover:bg-amber-900/60 text-amber-200 font-mono-num text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="text-amber-300 hover:text-amber-200 cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset HUD Defaults</span>
+                    Reset HUD Defaults
                   </button>
                 </div>
               </>
@@ -689,15 +585,12 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
         )}
 
         {activeTab === 'network' && (
-          <div className="space-y-3 pt-1">
+          <div className="space-y-3">
             {onOptimizeAllConnections && (
-              <div className="bg-emerald-950/25 border border-emerald-500/70 rounded-md p-3.5 space-y-2">
-                <div className="font-mono-num text-xs font-bold text-emerald-300 flex items-center gap-2">
-                  <RefreshCw className="w-4 h-4 shrink-0" />
-                  <span>PARTY CONNECTION OPTIMIZER (PAUSE + SYNC)</span>
-                </div>
-                <p className="text-[11px] text-slate-300 leading-snug">
-                  Pauses the match for everyone, flushes congested WebRTC queues, rebuilds peer stream channels, and broadcasts a clean authoritative keyframe.
+              <div className="bg-white/[0.03] border border-white/10 rounded-lg p-4 space-y-2.5">
+                <div className="text-xs font-semibold text-stone-100">Reset Party Connections</div>
+                <p className="text-xs text-stone-400 leading-relaxed">
+                  Pauses briefly to clear packet queues and resync every player.
                 </p>
                 <button
                   type="button"
@@ -706,33 +599,24 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     onClose();
                     onOptimizeAllConnections();
                   }}
-                  className="w-full py-2.5 px-3 rounded border border-emerald-400 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-2.5 px-3 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Optimize All Connections Now</span>
+                  <span>Resync Party Now</span>
                 </button>
               </div>
             )}
 
             {onOptimizeConnection && (
-              <div className="bg-black/75 border border-emerald-800/60 rounded-md p-3.5 space-y-2">
+              <div className="bg-white/[0.03] border border-white/10 rounded-lg p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
-                    <Wifi className="w-4 h-4 shrink-0" />
-                    <span>LOW-BANDWIDTH PACKET COMPRESSION</span>
-                  </div>
-                  <span
-                    className={`font-mono-num text-[10px] font-bold px-2 py-0.5 rounded border ${
-                      optimizeConnection
-                        ? 'bg-emerald-950/70 border-emerald-500/70 text-emerald-300'
-                        : 'bg-slate-900 border-slate-700 text-slate-400'
-                    }`}
-                  >
-                    {optimizeConnection ? 'LOW-PING ON' : 'STANDARD'}
+                  <span className="text-xs font-semibold text-stone-100">Low-Bandwidth Sync</span>
+                  <span className={`font-mono-num text-xs font-semibold ${optimizeConnection ? 'text-emerald-300' : 'text-stone-500'}`}>
+                    {optimizeConnection ? 'ON' : 'OFF'}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-400 leading-snug">
-                  Strips cosmetic particles from sync packets, caps WebRTC queue depth to stop ping spikes, and refreshes your stream channel.
+                <p className="text-xs text-stone-400 leading-relaxed">
+                  Reduces cosmetic data in network packets to keep ping steady.
                 </p>
                 <button
                   type="button"
@@ -740,14 +624,9 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     soundEngine.playUiClick();
                     onOptimizeConnection();
                   }}
-                  className={`w-full py-2.5 px-3 rounded border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                    optimizeConnection
-                      ? 'bg-emerald-700 hover:bg-emerald-600 border-emerald-400 text-white'
-                      : 'bg-emerald-950/60 hover:bg-emerald-900/70 border-emerald-600/70 text-emerald-200'
-                  }`}
+                  className="w-full py-2 px-3 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-stone-200 text-xs font-medium cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{optimizeConnection ? 'Low-Bandwidth Mode ON (Toggle)' : 'Enable Low-Bandwidth Mode'}</span>
+                  {optimizeConnection ? 'Switch to Standard Sync' : 'Enable Low-Bandwidth Sync'}
                 </button>
               </div>
             )}
@@ -757,9 +636,9 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="w-full py-2.5 rounded-md bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
+          className="w-full py-2.5 rounded-lg bg-stone-100 hover:bg-white text-stone-950 text-xs font-semibold cursor-pointer transition-colors"
         >
-          Save &amp; Return
+          Done
         </button>
       </div>
     </div>

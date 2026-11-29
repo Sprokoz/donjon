@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FastForward, Film, Lightbulb, Maximize2, Minimize2, Play, RotateCcw, SlidersHorizontal, Smartphone, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { FastForward, Maximize2, Minimize2, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { soundEngine } from '../game/soundEngine';
 import { GAME_VERSION } from '../game/types';
 
@@ -553,14 +553,8 @@ interface LandingSplashProps {
   onToggleMute: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
-  mobileMode?: boolean;
-  onToggleMobileMode?: () => void;
   onStart: () => void;
   onReplayIntro: () => void;
-  onOpenUpdates?: () => void;
-  onOpenSuggestions?: () => void;
-  onOpenSettings?: () => void;
-  onOpenCredits?: () => void;
 }
 
 export const LandingSplash: React.FC<LandingSplashProps> = ({
@@ -569,14 +563,8 @@ export const LandingSplash: React.FC<LandingSplashProps> = ({
   onToggleMute,
   isFullscreen,
   onToggleFullscreen,
-  mobileMode = false,
-  onToggleMobileMode,
   onStart,
   onReplayIntro,
-  onOpenUpdates,
-  onOpenSuggestions,
-  onOpenSettings,
-  onOpenCredits,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -707,7 +695,7 @@ export const LandingSplash: React.FC<LandingSplashProps> = ({
         <span className="font-mono-num text-xs text-stone-400 tracking-wide whitespace-nowrap">
           Made by Sprokoz
         </span>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -720,17 +708,17 @@ export const LandingSplash: React.FC<LandingSplashProps> = ({
               }
               soundEngine.playUiClick();
             }}
-            className={`min-h-[40px] px-3 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+            className={`min-h-[38px] px-2.5 py-1 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               isMuted
-                ? 'bg-red-950/40 border-red-700/70 text-red-300 hover:bg-red-900/50'
+                ? 'text-rose-300/85 hover:text-rose-200'
                 : menuAudioBlocked
-                ? 'bg-amber-950/60 border-amber-500/80 text-amber-200 animate-pulse hover:bg-amber-900/60'
-                : 'bg-[#09090e]/85 border-stone-700 text-amber-300 hover:border-stone-500'
+                ? 'text-amber-300 animate-pulse'
+                : 'text-stone-300 hover:text-white'
             }`}
             aria-label={isMuted ? 'Unmute Menu Music' : 'Mute Menu Music'}
           >
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            {!isMuted && menuAudioBlocked && <span>Play Music</span>}
+            {!isMuted && menuAudioBlocked && <span>Play Audio</span>}
           </button>
           <button
             type="button"
@@ -739,20 +727,17 @@ export const LandingSplash: React.FC<LandingSplashProps> = ({
               soundEngine.playUiClick();
               onToggleFullscreen();
             }}
-            className={`min-h-[40px] px-3 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-              isFullscreen
-                ? 'bg-cyan-950/60 border-cyan-500/70 text-cyan-200 hover:bg-cyan-900/60'
-                : 'bg-[#09090e]/85 border-stone-700 text-stone-200 hover:border-stone-500'
-            }`}
+            className="min-h-[38px] px-2 py-1 text-xs font-medium text-stone-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            <span>{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+            <span>{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
           </button>
         </div>
       </div>
 
-      {/* Minimal Title & Start Focal Center */}
-      <main className="relative z-10 my-auto max-w-3xl text-center flex flex-col items-center gap-8 py-8">
+      {/* Minimal Title & Plain Start */}
+      <main className="relative z-10 my-auto max-w-3xl text-center flex flex-col items-center gap-10 py-8">
         <h1
           className="font-souls text-4xl sm:text-6xl md:text-7xl font-extrabold text-transparent bg-clip-text bg-gradient-to-b from-stone-100 via-amber-200 to-amber-500 tracking-widest drop-shadow-[0_0_30px_rgba(217,119,6,0.38)]"
           style={{ textWrap: 'balance' }}
@@ -760,109 +745,23 @@ export const LandingSplash: React.FC<LandingSplashProps> = ({
           DUNGEON BOUNCER
         </h1>
 
-        <div className="flex flex-col items-center gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.unlock();
-              soundEngine.playBoonSelect();
-              onStart();
-            }}
-            className="min-h-[52px] px-12 py-3.5 rounded-md bg-gradient-to-r from-red-700 via-red-600 to-amber-600 hover:from-red-600 hover:to-amber-500 border border-amber-400/70 text-white font-arcade text-sm sm:text-base tracking-widest flex items-center gap-3 whitespace-nowrap cursor-pointer transition-all hover:scale-[1.03] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-amber-300 shadow-[0_0_32px_rgba(220,38,38,0.45)]"
-          >
-            <Play className="w-4 h-4 fill-current" />
-            <span>Start</span>
-          </button>
-
-          {onToggleMobileMode && (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.unlock();
-                soundEngine.playUiClick();
-                onToggleMobileMode();
-              }}
-              className={`min-h-[44px] px-5 py-2 rounded-md border font-mono-num text-xs font-bold flex items-center gap-2 whitespace-nowrap cursor-pointer transition-all ${
-                mobileMode
-                  ? 'bg-emerald-950/80 border-emerald-400 text-emerald-200 shadow-[0_0_20px_rgba(16,185,129,0.28)]'
-                  : 'bg-[#09090e]/85 hover:bg-stone-900 border-stone-700 text-stone-300 hover:border-amber-500/70 hover:text-amber-200'
-              }`}
-            >
-              <Smartphone className={`w-4 h-4 ${mobileMode ? 'text-emerald-300' : 'text-amber-300'}`} />
-              <span>Mobile Mode: {mobileMode ? 'ON' : 'OFF'}</span>
-              {mobileMode && (
-                <span className="px-1.5 py-0.5 rounded bg-emerald-500 text-black text-[9px] font-extrabold">
-                  TOUCH READY
-                </span>
-              )}
-            </button>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.unlock();
+            soundEngine.playBoonSelect();
+            onStart();
+          }}
+          className="group min-h-[48px] px-8 py-3 bg-transparent border-0 shadow-none text-stone-100 hover:text-amber-300 font-souls text-lg sm:text-xl font-bold tracking-[0.38em] uppercase whitespace-nowrap cursor-pointer transition-all hover:scale-[1.04] focus-visible:outline-2 focus-visible:outline-amber-300"
+        >
+          <span>START</span>
+          <span className="block h-[1px] w-0 group-hover:w-full mx-auto mt-1 bg-amber-400/70 transition-all duration-200" />
+        </button>
       </main>
 
       {/* Quiet Footer */}
-      <footer className="relative z-10 w-full max-w-5xl flex flex-wrap items-center justify-between gap-3 text-xs text-stone-400">
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-          <span className="font-mono-num text-[11px] text-amber-400/85 font-semibold tracking-wider uppercase">
-            {GAME_VERSION}
-          </span>
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.unlock();
-                soundEngine.playUiClick();
-                onOpenSettings();
-              }}
-              className="min-h-[34px] px-3 py-1 rounded-md bg-emerald-950/55 hover:bg-emerald-900/65 border border-emerald-500/60 text-emerald-200 font-mono-num text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Settings</span>
-            </button>
-          )}
-          {onOpenUpdates && (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.unlock();
-                soundEngine.playUiClick();
-                onOpenUpdates();
-              }}
-              className="min-h-[34px] px-3 py-1 rounded-md bg-purple-950/60 hover:bg-purple-900/70 border border-purple-500/60 text-purple-200 font-mono-num text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-purple-300" />
-              <span>New Updates</span>
-            </button>
-          )}
-          {onOpenSuggestions && (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.unlock();
-                soundEngine.playUiClick();
-                onOpenSuggestions();
-              }}
-              className="min-h-[34px] px-3 py-1 rounded-md bg-amber-950/55 hover:bg-amber-900/65 border border-amber-500/60 text-amber-200 font-mono-num text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-            >
-              <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
-              <span>Suggestions</span>
-            </button>
-          )}
-          {onOpenCredits && (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.unlock();
-                soundEngine.playUiClick();
-                onOpenCredits();
-              }}
-              className="min-h-[34px] px-3 py-1 rounded-md bg-cyan-950/55 hover:bg-cyan-900/65 border border-cyan-500/60 text-cyan-200 font-mono-num text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-            >
-              <Film className="w-3.5 h-3.5 text-cyan-300" />
-              <span>Credits</span>
-            </button>
-          )}
-        </div>
+      <footer className="relative z-10 w-full max-w-5xl flex items-center justify-between gap-3 text-xs text-stone-500">
+        <span className="font-mono-num text-[11px] tracking-wider uppercase">{GAME_VERSION}</span>
         <button
           type="button"
           onClick={() => {
@@ -870,7 +769,7 @@ export const LandingSplash: React.FC<LandingSplashProps> = ({
             soundEngine.playUiClick();
             onReplayIntro();
           }}
-          className="min-h-[36px] px-3 py-1 text-stone-400 hover:text-amber-300 flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+          className="min-h-[36px] px-2 py-1 text-stone-500 hover:text-stone-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>Replay Intro</span>

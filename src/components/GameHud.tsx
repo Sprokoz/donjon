@@ -52,6 +52,7 @@ import {
   HeroClassId,
   HudSettings,
   HudSnapshot,
+  MobileSkillAimState,
   PlayerHudState,
   PlayerId,
   WeaponClassId,
@@ -97,6 +98,8 @@ interface GameHudProps {
   onTouchDash: (pressed: boolean) => void;
   onTouchAbility: (pressed: boolean) => void;
   onTouchSkillSlot?: (slot: 2 | 3 | 4, pressed: boolean) => void;
+  onTouchSkillAimChange?: (aim: MobileSkillAimState | null) => void;
+  onTouchAimedSkillRelease?: (slot: 1 | 2 | 3 | 4, aimAngle?: number) => void;
   children: React.ReactNode;
 }
 
@@ -586,6 +589,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onTouchDash,
   onTouchAbility,
   onTouchSkillSlot,
+  onTouchSkillAimChange,
+  onTouchAimedSkillRelease,
   children,
 }) => {
   const [isLandscapeMobile, setIsLandscapeMobile] = useState(false);
@@ -1695,6 +1700,8 @@ export const GameHud: React.FC<GameHudProps> = ({
           onDashChange={onTouchDash}
           onAbilityChange={onTouchAbility}
           onSkillSlotChange={onTouchSkillSlot}
+          onSkillAimChange={onTouchSkillAimChange}
+          onAimedSkillRelease={onTouchAimedSkillRelease}
           onUsePotion={onUsePotion}
           onOpenInventory={hud.isOnlineCampaign ? onOpenInventory : undefined}
           onOpenShop={hud.isOnlineCampaign ? onOpenShop : undefined}

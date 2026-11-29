@@ -994,6 +994,14 @@ function getDiffScale(rt: GameRuntime): { spd: number; pace: number } {
   };
 }
 
+function isNightmarePlus(rt: GameRuntime): boolean {
+  return rt.difficulty === 'hard' || rt.difficulty === 'cataclysm';
+}
+
+function isCataclysm(rt: GameRuntime): boolean {
+  return rt.difficulty === 'cataclysm';
+}
+
 function getScoreMult(rt: GameRuntime): number {
   return rt.diffSettings.scoreMultiplier * (1 + Math.max(0, rt.loopLevel - 1) * 0.5);
 }
@@ -1005,20 +1013,32 @@ function triggerBossExposedWindow(rt: GameRuntime, message = 'BOSS EXPOSED — 2
   const cy = b.y + b.size / 2;
   b.state = 'weakened';
   b.stateTimer =
-    rt.difficulty === 'hard'
+    rt.difficulty === 'cataclysm'
       ? isP2
-        ? 4.6
-        : 5.2
+        ? 3.8
+        : 4.4
+      : rt.difficulty === 'hard'
+      ? isP2
+        ? 4.8
+        : 5.4
       : rt.difficulty === 'medium'
       ? isP2
-        ? 5.2
-        : 5.8
+        ? 5.5
+        : 6.1
       : isP2
-      ? 5.8
-      : 6.4;
+      ? 6.0
+      : 6.6;
   b.weakenedHits = 0;
   b.attacksBeforeVulnerable = 0;
-  b.attacksNeeded = rt.difficulty === 'hard' ? 3 : rt.bossType === 'void' && !isP2 ? 3 : 2;
+  b.attacksNeeded = isCataclysm(rt)
+    ? isP2
+      ? 4
+      : 3
+    : rt.difficulty === 'hard'
+    ? 3
+    : rt.bossType === 'void' && !isP2
+    ? 3
+    : 2;
   b.posture = 0;
   b.postureUnlocked = false;
   b.postureDecayGrace = 0;
@@ -1139,17 +1159,22 @@ function isTeamworkChaosActive(rt: GameRuntime): boolean {
 
 function getTeamworkDiffScale(rt: GameRuntime): {
   durMult: number;
+  interruptMult: number;
   dmgMult: number;
   hitScale: number;
   projSpdMult: number;
 } {
   if (rt.difficulty === 'easy') {
-    return { durMult: 1.38, dmgMult: 0.56, hitScale: 0.7, projSpdMult: 0.78 };
+    return { durMult: 1.38, interruptMult: 1.35, dmgMult: 0.54, hitScale: 0.7, projSpdMult: 0.78 };
   }
   if (rt.difficulty === 'medium') {
-    return { durMult: 1.16, dmgMult: 0.78, hitScale: 0.85, projSpdMult: 0.9 };
+    return { durMult: 1.22, interruptMult: 1.15, dmgMult: 0.72, hitScale: 0.82, projSpdMult: 0.88 };
   }
-  return { durMult: 1.0, dmgMult: 1.0, hitScale: 1.0, projSpdMult: 1.0 };
+  if (rt.difficulty === 'cataclysm') {
+    return { durMult: 0.84, interruptMult: 0.56, dmgMult: 1.24, hitScale: 1.18, projSpdMult: 1.18 };
+  }
+  // Nightmare: eased general damage/speed slightly, but tight fast-reaction interrupt windows
+  return { durMult: 1.0, interruptMult: 0.62, dmgMult: 0.9, hitScale: 0.95, projSpdMult: 0.96 };
 }
 
 function rollFloorBossVariant(
@@ -1384,7 +1409,7 @@ function startBossCounterChannel(
         Math.floor(Math.random() * (nonTankAlive.length > 0 ? nonTankAlive.length : alive.length))
       ];
     const needed = Math.max(1, Math.round((alive.length >= 3 ? 2 : 1) * tw.hitScale));
-    const dur = 3.6 * tw.durMult;
+    const dur = 3.5 * tw.interruptMult;
 
     b.channelKind = 'hunter_mark';
     b.channelTimer = dur;
@@ -1440,7 +1465,7 @@ function startBossCounterChannel(
     showPhaseAnnounce(rt, b.channelLabel, '#34d399', 3.2);
     addFloatingText(rt, bx, by - 46, 'SKY BATTERIES DEPLOYED!', '#34d399', 1.3);
   } else if (kind === 'emp_interrupt') {
-    const dur = 4.2 * tw.durMult;
+    const dur = 4.0 * tw.interruptMult;
     const needed = Math.max(3, Math.round(4 * tw.hitScale));
     b.channelKind = 'emp_interrupt';
     b.channelTimer = dur;
@@ -1456,7 +1481,7 @@ function startBossCounterChannel(
     showPhaseAnnounce(rt, b.channelLabel, '#e879f9', 3.2);
     addFloatingText(rt, bx, by - 46, 'UNAVOIDABLE EMP CHARGING!', '#f43f5e', 1.3);
   } else if (kind === 'mirage_ambush') {
-    const dur = 4.5 * tw.durMult;
+    const dur = 4.2 * tw.interruptMult;
     const needed = Math.max(3, Math.round(4 * tw.hitScale));
     b.channelKind = 'mirage_ambush';
     b.channelTimer = dur;
@@ -1472,7 +1497,7 @@ function startBossCounterChannel(
     showPhaseAnnounce(rt, b.channelLabel, '#c084fc', 3.2);
     addFloatingText(rt, bx, by - 46, 'COUNTER DOME · USE SKILLS!', '#c084fc', 1.3);
   } else if (kind === 'cursed_miasma') {
-    const dur = (rt.loopLevel >= 2 ? 4.6 : 5.0) * tw.durMult;
+    const dur = (rt.loopLevel >= 2 ? 4.4 : 4.7) * tw.interruptMult;
     const needed = hasStaff ? 1 : Math.max(2, Math.round((alive.length >= 3 ? 4 : 3) * tw.hitScale));
     b.channelKind = 'cursed_miasma';
     b.channelTimer = dur;
@@ -1488,7 +1513,7 @@ function startBossCounterChannel(
     showPhaseAnnounce(rt, b.channelLabel, '#a3e635', 3.2);
     addFloatingText(rt, bx, by - 46, 'PLAGUE MIASMA!', '#a3e635', 1.3);
   } else if (kind === 'blood_curse') {
-    const dur = 4.8 * tw.durMult;
+    const dur = 4.5 * tw.interruptMult;
     const needed = hasStaff ? 1 : Math.max(2, Math.round(3 * tw.hitScale));
     b.channelKind = 'blood_curse';
     b.channelTimer = dur;
@@ -1504,7 +1529,7 @@ function startBossCounterChannel(
     showPhaseAnnounce(rt, b.channelLabel, '#fb7185', 3.2);
     addFloatingText(rt, bx, by - 46, 'BLOOD CURSE BRAND!', '#fb7185', 1.3);
   } else if (kind === 'iron_carapace') {
-    const dur = (rt.loopLevel >= 2 ? 4.6 : 5.0) * tw.durMult;
+    const dur = (rt.loopLevel >= 2 ? 4.4 : 4.7) * tw.interruptMult;
     const needed = Math.max(3, Math.round((alive.length >= 3 ? 6 : 5) * tw.hitScale));
     b.channelKind = 'iron_carapace';
     b.channelTimer = dur;
@@ -1520,7 +1545,7 @@ function startBossCounterChannel(
     showPhaseAnnounce(rt, b.channelLabel, '#fb7185', 3.2);
     addFloatingText(rt, bx, by - 46, 'ARMORED CARAPACE!', '#fb7185', 1.3);
   } else if (kind === 'obsidian_phalanx') {
-    const dur = 5.2 * tw.durMult;
+    const dur = 4.8 * tw.interruptMult;
     const needed = Math.max(4, Math.round((alive.length >= 3 ? 7 : 6) * tw.hitScale));
     b.channelKind = 'obsidian_phalanx';
     b.channelTimer = dur;
@@ -1561,7 +1586,7 @@ function startBossCounterChannel(
     addFloatingText(rt, pA.x + pA.size / 2, pA.y - 20, 'SOUL TETHERED!', '#c084fc', 1.2);
     if (pB) addFloatingText(rt, pB.x + pB.size / 2, pB.y - 20, 'RUN APART >340px!', '#c084fc', 1.2);
   } else if (kind === 'demon_seal_purge') {
-    const dur = 4.6 * tw.durMult;
+    const dur = 4.5 * tw.interruptMult;
     const candidates = alive.filter((pl) => pl.weapon !== 'tank_shield' && pl.heroClass !== 'vanguard');
     const poolPlayers = candidates.length > 0 ? candidates : alive;
     const maxSeals = alive.length <= 1 ? 1 : Math.min(2, alive.length - 1);
@@ -1615,7 +1640,7 @@ function startBossCounterChannel(
   } else {
     const rawNeeded = alive.length <= 2 ? 2 : Math.min(4, alive.length >= 4 ? 4 : 3);
     const needed = Math.max(2, Math.round(rawNeeded * tw.hitScale));
-    const dur = (rt.loopLevel >= 2 ? 3.4 : 3.7) * tw.durMult;
+    const dur = (rt.loopLevel >= 2 ? 3.5 : 3.8) * tw.interruptMult;
     b.channelKind = 'interrupt';
     b.channelTimer = dur;
     b.channelMaxTimer = dur;
@@ -2614,11 +2639,15 @@ function completeBossAttackCycle(rt: GameRuntime, isP2: boolean) {
   const { pace } = getDiffScale(rt);
   b.state = 'idle';
   b.stateTimer =
-    rt.difficulty === 'hard'
+    rt.difficulty === 'cataclysm'
       ? isP2
-        ? 1.45
-        : 1.85
-      : (isP2 ? 1.75 : 2.35) / Math.min(1.25, pace);
+        ? 1.15
+        : 1.5
+      : rt.difficulty === 'hard'
+      ? isP2
+        ? 1.65
+        : 2.1
+      : (isP2 ? 1.85 : 2.45) / Math.min(1.25, pace);
 }
 
 function rtOrNull(rt: GameRuntime): GameRuntime {
@@ -2804,7 +2833,8 @@ export function advanceTutorialStep(rt: GameRuntime) {
 }
 
 function pushBossProj(rt: GameRuntime, proj: BossProjectile) {
-  const cap = rt.difficulty === 'hard' ? 230 : MAX_BOSS_PROJECTILES;
+  const cap =
+    rt.difficulty === 'cataclysm' ? 280 : rt.difficulty === 'hard' ? 210 : MAX_BOSS_PROJECTILES;
   if (rt.bossProjectiles.length >= cap) {
     rt.bossProjectiles.shift();
   }
@@ -4252,8 +4282,22 @@ function spawnWaveEnemies(rt: GameRuntime, stage: StageKey, wave: number) {
   }
 
   const loopSpeedBoost = 1 + Math.max(0, rt.loopLevel - 1) * 0.14;
-  const enemySpdMult = (rt.difficulty === 'hard' ? 1.32 : rt.difficulty === 'medium' ? 1.24 : 1.1) * loopSpeedBoost;
-  const diffHpScale = rt.difficulty === 'hard' ? 1.25 : rt.difficulty === 'easy' ? 0.78 : 1.0;
+  const enemySpdMult =
+    (rt.difficulty === 'cataclysm'
+      ? 1.44
+      : rt.difficulty === 'hard'
+      ? 1.24
+      : rt.difficulty === 'medium'
+      ? 1.15
+      : 1.05) * loopSpeedBoost;
+  const diffHpScale =
+    rt.difficulty === 'cataclysm'
+      ? 1.45
+      : rt.difficulty === 'hard'
+      ? 1.12
+      : rt.difficulty === 'medium'
+      ? 0.92
+      : 0.76;
   const activePartyCount = Math.max(
     1,
     rt.players.filter((pl) => pl.state !== 'spectator').length || rt.numPlayers || 1
@@ -4527,7 +4571,7 @@ function setupBossStage(
   const stageVariants = BOSS_VARIANTS.filter((v) => v.bossType === bossTypeForStage);
   const chosenVariant =
     (forcedVariantId && stageVariants.find((v) => v.id === forcedVariantId)) ||
-    stageVariants[(rt.loopLevel + rt.bossesDefeatedCount + (rt.difficulty === 'hard' ? 1 : 0)) % Math.max(1, stageVariants.length)] ||
+    stageVariants[(rt.loopLevel + rt.bossesDefeatedCount + (isNightmarePlus(rt) ? 1 : 0)) % Math.max(1, stageVariants.length)] ||
     stageVariants[0];
 
   if (stage === 'mechaBoss') {
@@ -4547,7 +4591,7 @@ function setupBossStage(
       attackPattern: 'rotary_spiral',
       originalY: 140,
       maxWeakenedHits: 4,
-      attacksNeeded: rt.difficulty === 'hard' ? 3 : 2,
+      attacksNeeded: isNightmarePlus(rt) ? 3 : 2,
     };
   } else if (stage === 'voidBoss') {
     rt.bossType = 'void';
@@ -4587,7 +4631,7 @@ function setupBossStage(
       attackPattern: 'iaijutsu_cut',
       originalY: oniY,
       maxWeakenedHits: 4,
-      attacksNeeded: rt.difficulty === 'hard' ? 3 : 2,
+      attacksNeeded: isNightmarePlus(rt) ? 3 : 2,
     };
   } else {
     rt.bossType = 'eclipse';
@@ -4607,7 +4651,7 @@ function setupBossStage(
       attackPattern: 'eclipse_nova',
       originalY: ecY,
       maxWeakenedHits: 4,
-      attacksNeeded: rt.difficulty === 'hard' ? 3 : 2,
+      attacksNeeded: isNightmarePlus(rt) ? 3 : 2,
     };
   }
 
@@ -7168,10 +7212,11 @@ function updateMechaBoss(rt: GameRuntime, dt: number) {
 
     case 'idle':
       if (b.stateTimer <= 0) {
-        const isNightmare = rt.difficulty === 'hard';
+        const isNightmare = isNightmarePlus(rt);
+        const isExtreme = isCataclysm(rt);
         const { pace: diffPace } = getDiffScale(rt);
         b.state = 'telegraph';
-        b.stateTimer = isNightmare ? (isP2 ? 0.95 : 1.15) : (isP2 ? 1.1 : 1.35) / Math.min(1.25, diffPace);
+        b.stateTimer = isExtreme ? (isP2 ? 0.82 : 1.0) : isNightmare ? (isP2 ? 1.02 : 1.22) : (isP2 ? 1.1 : 1.35) / Math.min(1.25, diffPace);
         const p1 = ['twin_railgun', 'rotary_spiral', 'cannon_spread', 'forge_laser_grid', 'missile_barrage', 'pincer_barrage', 'siege_mortars'];
         const p2 = ['twin_railgun', 'orbital_crosshair', 'rotary_spiral', 'forge_laser_grid', 'laser_sweep', 'emp_cross', 'missile_barrage', 'pincer_barrage', 'siege_mortars'];
         const pool = isP2 ? p2 : p1;
@@ -7222,16 +7267,17 @@ function updateMechaBoss(rt: GameRuntime, dt: number) {
       b.pulseSize = 1 + Math.sin(b.animationTimer * 10) * 0.2;
       if (b.stateTimer <= 0) {
         b.state = 'attacking';
-        b.stateTimer = rt.difficulty === 'hard' ? (isP2 ? 2.9 : 3.2) : isP2 ? 2.6 : 3.0;
+        b.stateTimer = isCataclysm(rt) ? (isP2 ? 3.2 : 3.5) : rt.difficulty === 'hard' ? (isP2 ? 2.8 : 3.1) : isP2 ? 2.6 : 3.0;
         b.attackTimer = 0;
       }
       break;
 
     case 'attacking': {
       b.attackTimer += dt;
-      const isNightmare = rt.difficulty === 'hard';
+      const isNightmare = isNightmarePlus(rt);
+      const isExtreme = isCataclysm(rt);
       const { spd: diffSpd, pace: diffPace } = getDiffScale(rt);
-      const spdMult = (isP2 ? 1.32 : 1.05) * (isNightmare ? 1.18 : diffSpd);
+      const spdMult = (isP2 ? 1.32 : 1.05) * (isExtreme ? 1.26 : isNightmare ? 1.08 : diffSpd);
 
       // Subtle lateral patrol in bigger arena
       b.x += Math.cos(b.animationTimer * (isNightmare ? 1.45 : 1.1)) * (isNightmare ? 120 : 90) * dt;
@@ -7612,10 +7658,11 @@ function updateVoidBoss(rt: GameRuntime, dt: number) {
 
     case 'idle':
       if (b.stateTimer <= 0) {
-        const isNightmare = rt.difficulty === 'hard';
+        const isNightmare = isNightmarePlus(rt);
+        const isExtreme = isCataclysm(rt);
         const { pace: diffPace } = getDiffScale(rt);
         b.state = 'telegraph';
-        b.stateTimer = isNightmare ? (isP2 ? 1.0 : 1.2) : (isP2 ? 1.15 : 1.4) / Math.min(1.25, diffPace);
+        b.stateTimer = isExtreme ? (isP2 ? 0.85 : 1.02) : isNightmare ? (isP2 ? 1.08 : 1.26) : (isP2 ? 1.15 : 1.4) / Math.min(1.25, diffPace);
         const p1 = ['void_rifts', 'tentacle_slash', 'void_drain', 'wall', 'boomerang', 'clone', 'abyss_blink', 'gravity_ring'];
         const p2 = ['void_rifts', 'tentacle_slam', 'void_vortex', 'wall', 'clone', 'sniper', 'abyss_blink', 'gravity_ring', 'spectral_cross'];
         const pool = isP2 ? p2 : p1;
@@ -7659,16 +7706,17 @@ function updateVoidBoss(rt: GameRuntime, dt: number) {
       b.pulseSize = 1 + Math.sin(b.animationTimer * 10) * 0.2;
       if (b.stateTimer <= 0) {
         b.state = 'attacking';
-        b.stateTimer = rt.difficulty === 'hard' ? (isP2 ? 3.1 : 3.4) : isP2 ? 2.8 : 3.2;
+        b.stateTimer = isCataclysm(rt) ? (isP2 ? 3.4 : 3.7) : rt.difficulty === 'hard' ? (isP2 ? 2.95 : 3.25) : isP2 ? 2.8 : 3.2;
         b.attackTimer = 0;
       }
       break;
 
     case 'attacking': {
       b.attackTimer += dt;
-      const isNightmare = rt.difficulty === 'hard';
+      const isNightmare = isNightmarePlus(rt);
+      const isExtreme = isCataclysm(rt);
       const { spd: diffSpd, pace: diffPace } = getDiffScale(rt);
-      const nSpd = isNightmare ? 1.18 : diffSpd;
+      const nSpd = isExtreme ? 1.26 : isNightmare ? 1.08 : diffSpd;
 
       if (b.attackPattern === 'void_rifts') {
         const iv = isNightmare ? 1.02 : 1.3 / diffPace;
@@ -8118,10 +8166,11 @@ function updateOniBoss(rt: GameRuntime, dt: number) {
 
     case 'idle':
       if (b.stateTimer <= 0) {
-        const isNightmare = rt.difficulty === 'hard';
+        const isNightmare = isNightmarePlus(rt);
+        const isExtreme = isCataclysm(rt);
         const { pace: diffPace } = getDiffScale(rt);
         b.state = 'telegraph';
-        b.stateTimer = isNightmare ? (isP2 ? 0.98 : 1.18) : (isP2 ? 1.12 : 1.38) / Math.min(1.25, diffPace);
+        b.stateTimer = isExtreme ? (isP2 ? 0.84 : 1.02) : isNightmare ? (isP2 ? 1.04 : 1.24) : (isP2 ? 1.12 : 1.38) / Math.min(1.25, diffPace);
         const p1 = ['iaijutsu_cut', 'thunder_step', 'shrine_shatter', 'katana_wave', 'oni_barrage', 'spirit_bomb', 'hellfire_pillars'];
         const p2 = ['iaijutsu_cut', 'thunder_step', 'shrine_shatter', 'katana_wave', 'eight_gate_lotus', 'oni_barrage', 'cursed_zone', 'hellfire_pillars', 'soul_seal_combo'];
         const pool = isP2 ? p2 : p1;
@@ -8151,7 +8200,22 @@ function updateOniBoss(rt: GameRuntime, dt: number) {
       b.pulseSize = 1 + Math.sin(b.animationTimer * 10) * 0.25;
       if (b.stateTimer <= 0) {
         b.state = 'attacking';
-        b.stateTimer = b.attackPattern === 'shrine_shatter' ? (rt.difficulty === 'hard' ? 5.6 : 6.0) : rt.difficulty === 'hard' ? (isP2 ? 3.0 : 3.3) : isP2 ? 2.7 : 3.1;
+        b.stateTimer =
+          b.attackPattern === 'shrine_shatter'
+            ? isNightmarePlus(rt)
+              ? 5.6
+              : 6.0
+            : isCataclysm(rt)
+            ? isP2
+              ? 3.3
+              : 3.6
+            : rt.difficulty === 'hard'
+            ? isP2
+              ? 2.85
+              : 3.15
+            : isP2
+            ? 2.7
+            : 3.1;
         b.attackTimer = 0;
         if (b.attackPattern === 'shrine_shatter') {
           spawnOniShrines(rt);
@@ -8169,9 +8233,10 @@ function updateOniBoss(rt: GameRuntime, dt: number) {
 
     case 'attacking': {
       b.attackTimer += dt;
-      const isNightmare = rt.difficulty === 'hard';
+      const isNightmare = isNightmarePlus(rt);
+      const isExtreme = isCataclysm(rt);
       const { spd: diffSpd, pace: diffPace } = getDiffScale(rt);
-      const spd = (isP2 ? 1.3 : 1.05) * (isNightmare ? 1.15 : diffSpd);
+      const spd = (isP2 ? 1.3 : 1.05) * (isExtreme ? 1.24 : isNightmare ? 1.06 : diffSpd);
 
       if (b.attackPattern === 'iaijutsu_cut') {
         const iv = isNightmare ? 0.98 : 1.3 / diffPace;
@@ -8393,7 +8458,7 @@ function grantCoopResonance(rt: GameRuntime, announceText: string, color: string
 
 function triggerCoopPunishment(rt: GameRuntime, reasonBanner: string, punishPlayers: Player[], backlashDmg: number) {
   const b = rt.boss;
-  const isNightmare = rt.difficulty === 'hard';
+  const isNightmare = isNightmarePlus(rt);
   const cx = b.x + b.size / 2;
   const cy = b.y + b.size / 2;
 
@@ -8673,10 +8738,11 @@ function updateEclipseBoss(rt: GameRuntime, dt: number) {
 
     case 'idle':
       if (b.stateTimer <= 0) {
-        const isNightmare = rt.difficulty === 'hard';
+        const isNightmare = isNightmarePlus(rt);
+        const isExtreme = isCataclysm(rt);
         const { pace: diffPace } = getDiffScale(rt);
         b.state = 'telegraph';
-        b.stateTimer = isNightmare ? (isP2 ? 1.02 : 1.22) : (isP2 ? 1.15 : 1.4) / Math.min(1.25, diffPace);
+        b.stateTimer = isExtreme ? (isP2 ? 0.86 : 1.06) : isNightmare ? (isP2 ? 1.08 : 1.28) : (isP2 ? 1.15 : 1.4) / Math.min(1.25, diffPace);
 
         const coopPoolP1 = [
           'eclipse_prison',
@@ -8828,16 +8894,17 @@ function updateEclipseBoss(rt: GameRuntime, dt: number) {
             showPhaseAnnounce(rt, 'CHARGE BOTH ASTRAL MIRRORS TO DEFLECT THE BEAM!', '#38bdf8', 2.5);
           }
         } else {
-          b.stateTimer = rt.difficulty === 'hard' ? (isP2 ? 3.1 : 3.4) : isP2 ? 2.8 : 3.2;
+          b.stateTimer = isCataclysm(rt) ? (isP2 ? 3.4 : 3.7) : rt.difficulty === 'hard' ? (isP2 ? 2.95 : 3.25) : isP2 ? 2.8 : 3.2;
         }
       }
       break;
 
     case 'attacking': {
       b.attackTimer += dt;
-      const isNightmare = rt.difficulty === 'hard';
+      const isNightmare = isNightmarePlus(rt);
+      const isExtreme = isCataclysm(rt);
       const { spd: diffSpd, pace: diffPace } = getDiffScale(rt);
-      const spd = (isP2 ? 1.24 : 1.02) * (isNightmare ? 1.18 : diffSpd);
+      const spd = (isP2 ? 1.24 : 1.02) * (isExtreme ? 1.26 : isNightmare ? 1.08 : diffSpd);
 
       if (b.attackPattern === 'eclipse_tether') {
         rt.eclipseTetherTimer = Math.max(0, rt.eclipseTetherTimer - dt);
@@ -10509,7 +10576,7 @@ export function stepGame(
     rt.players.forEach((p) => {
       if (picked || p.state !== 'alive') return;
       if (Math.hypot(p.x + p.size / 2 - (m.x + m.size / 2), p.y + p.size / 2 - (m.y + m.size / 2)) < p.size * 0.75 + m.size / 2) {
-        if (rt.difficulty === 'hard' && !rt.isTutorial) {
+        if (isNightmarePlus(rt) && !rt.isTutorial) {
           rt.medkitInventoryCount++;
           p.hp = Math.min(p.maxHp, p.hp + 25);
           addFloatingText(rt, m.x + 12, m.y, '+25 HP & +1 KIT', '#34d399', 1.0);
@@ -10593,13 +10660,13 @@ export function stepGame(
       let reviving = false;
       alivePlayers.forEach((aliveP) => {
         const dist = Math.hypot(aliveP.x + aliveP.size / 2 - (downP.x + downP.size / 2), aliveP.y + aliveP.size / 2 - (downP.y + downP.size / 2));
-        const canRevive = rt.difficulty !== 'hard' || rt.medkitInventoryCount > 0;
+        const canRevive = !isNightmarePlus(rt) || rt.medkitInventoryCount > 0;
         if (dist < aliveP.size * 1.25 && canRevive) {
           reviving = true;
           const reviveMult = aliveP.weapon === 'holy_staff' ? 1.25 : 1.0;
           downP.reviveProgress += dt * reviveMult;
           if (downP.reviveProgress >= REVIVE_TIME) {
-            if (rt.difficulty === 'hard') rt.medkitInventoryCount = Math.max(0, rt.medkitInventoryCount - 1);
+            if (isNightmarePlus(rt)) rt.medkitInventoryCount = Math.max(0, rt.medkitInventoryCount - 1);
             downP.state = 'alive';
             downP.invulnerable = false;
             downP.invulnFrames = 2.0;
@@ -10645,7 +10712,7 @@ export function stepGame(
         rt.players.forEach((player) => {
           if (!exploded && player.state === 'alive') {
             if (Math.hypot(player.x + player.size / 2 - (proj.x + proj.size / 2), player.y + player.size / 2 - (proj.y + proj.size / 2)) < 58) {
-              const shrapnelCount = rt.difficulty === 'hard' ? 12 : 8;
+              const shrapnelCount = rt.difficulty === 'cataclysm' ? 16 : rt.difficulty === 'hard' ? 10 : 8;
               for (let j = 0; j < shrapnelCount; j++) {
                 const ba = (j / shrapnelCount) * Math.PI * 2;
                 pushBossProj(rt, { uid: rt.nextUid++, x: proj.x, y: proj.y, dx: Math.cos(ba) * 4.6, dy: Math.sin(ba) * 4.6, size: 14, speed: 1, color: '#f97316', damage: 22, shape: 'ember' });

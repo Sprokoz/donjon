@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Swords, Trophy, Users, User, Flame, Shield, Zap, ChevronRight, ArrowLeft, Crosshair, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone, Film } from 'lucide-react';
+import { Swords, Trophy, Users, User, Flame, Shield, ArrowLeft, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone, Film } from 'lucide-react';
 import {
   COLOR_OPTIONS,
   ColorOption,
@@ -98,16 +98,16 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
     []
   );
 
-  const diffs: DifficultyKey[] = ['easy', 'medium', 'hard'];
+  const diffs: DifficultyKey[] = ['easy', 'medium', 'hard', 'cataclysm'];
 
   return (
-    <div className="relative h-dvh w-full bg-[#040407] flex flex-col items-center p-4 sm:p-6 overflow-y-auto overflow-x-hidden">
-      {/* Dark atmospheric embers */}
+    <div className="relative h-dvh w-full bg-[#07080d] flex flex-col items-center p-4 sm:p-6 overflow-y-auto overflow-x-hidden">
+      {/* Subtle atmospheric embers */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
         {embers.map((s) => (
           <div
             key={s.id}
-            className={`absolute ${s.crimson ? 'bg-red-500/60' : 'bg-slate-400/50'}`}
+            className={`absolute ${s.crimson ? 'bg-red-500/35' : 'bg-slate-400/30'}`}
             style={{
               left: s.left,
               top: s.top,
@@ -117,12 +117,11 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
             }}
           />
         ))}
-        <div className="arcade-scanlines absolute inset-0" />
       </div>
 
-      <div className="relative z-10 w-full max-w-5xl my-auto flex flex-col gap-5 sm:gap-6">
-        {/* Arranged 3-Zone Top Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
+      <div className="relative z-10 w-full max-w-4xl my-auto flex flex-col gap-5">
+        {/* Clean Header */}
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3.5">
           <div className="flex items-center gap-3 min-w-0">
             {onBackToSplash && (
               <button
@@ -132,24 +131,38 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                   soundEngine.playUiClick();
                   onBackToSplash();
                 }}
-                className="min-h-[40px] px-3 py-1.5 rounded-md bg-[#09090e]/90 border border-slate-800 hover:border-slate-600 text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 title="Return to Title Screen"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Title</span>
               </button>
             )}
-            <div className="min-w-0">
-              <h1 className="font-souls text-xl sm:text-3xl font-extrabold text-stone-100 tracking-widest truncate">
-                DUNGEON BOUNCER
-              </h1>
-              <p className="font-mono-num text-[11px] text-amber-400/85 truncate">
-                Preparation Sanctum · Choose Mode &amp; Threat Level
-              </p>
-            </div>
+            <h1 className="font-souls text-lg sm:text-2xl font-bold text-stone-100 tracking-widest truncate">
+              DUNGEON BOUNCER
+            </h1>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onToggleMobileMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onToggleMobileMode();
+                }}
+                className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  mobileMode
+                    ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
+                    : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                }`}
+                title="Toggle Mobile Touch Controls"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{mobileMode ? 'Mobile ON' : 'Mobile OFF'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -162,70 +175,21 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                 }
                 soundEngine.playUiClick();
               }}
-              className={`min-h-[40px] px-2.5 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 isMuted
-                  ? 'bg-red-950/40 border-red-700/70 text-red-300 hover:bg-red-900/50'
+                  ? 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-white'
                   : menuAudioBlocked
-                  ? 'bg-amber-950/60 border-amber-500/80 text-amber-200 animate-pulse hover:bg-amber-900/60'
-                  : 'bg-[#09090e]/90 border-slate-700 text-amber-300 hover:border-slate-500'
+                  ? 'bg-amber-500/15 border-amber-400/60 text-amber-200 animate-pulse'
+                  : 'bg-white/[0.04] border-white/10 text-slate-200 hover:border-white/25'
               }`}
               aria-label={
                 isMuted ? 'Unmute Menu Music' : menuAudioBlocked ? 'Tap to Play Menu Music' : 'Mute Menu Music'
               }
               title={isMuted ? 'Unmute Music' : menuAudioBlocked ? 'Tap to Play Music' : 'Mute Music'}
             >
-              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              {!isMuted && menuAudioBlocked && <span>Play Music</span>}
+              {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              {!isMuted && menuAudioBlocked && <span>Play</span>}
             </button>
-            {onOpenUpdates && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  onOpenUpdates();
-                }}
-                className="min-h-[40px] px-3 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-purple-950/60 border-purple-500/70 text-purple-200 hover:bg-purple-900/70"
-                title="View Patch Notes & Version History"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-purple-300" />
-                <span className="hidden sm:inline">New Updates</span>
-              </button>
-            )}
-            {onOpenSuggestions && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  onOpenSuggestions();
-                }}
-                className="min-h-[40px] px-3 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-amber-950/55 border-amber-500/70 text-amber-200 hover:bg-amber-900/65"
-                title="View Developer Suggestions (Password Protected)"
-              >
-                <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
-                <span className="hidden sm:inline">Suggestions</span>
-              </button>
-            )}
-            {onToggleMobileMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  onToggleMobileMode();
-                }}
-                className={`min-h-[40px] px-3 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  mobileMode
-                    ? 'bg-emerald-950/70 border-emerald-400 text-emerald-200'
-                    : 'bg-[#09090e]/90 border-slate-700 text-stone-300 hover:border-amber-500/70'
-                }`}
-                title="Toggle Mobile Touch Controls & Floating Joystick"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{mobileMode ? 'Mobile: ON' : 'Mobile: OFF'}</span>
-              </button>
-            )}
             {onOpenSettings && (
               <button
                 type="button"
@@ -234,8 +198,8 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                   soundEngine.playUiClick();
                   onOpenSettings();
                 }}
-                className="min-h-[40px] px-3 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-[#09090e]/90 border-slate-700 text-emerald-300 hover:border-emerald-500/70"
-                title="Controls & Connection Optimizer"
+                className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                title="Settings & Controls"
               >
                 <Sliders className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Settings</span>
@@ -248,36 +212,32 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                 soundEngine.playUiClick();
                 onToggleFullscreen();
               }}
-              className={`min-h-[40px] px-3 py-1.5 rounded-md border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                isFullscreen
-                  ? 'bg-cyan-950/60 border-cyan-500/70 text-cyan-200 hover:bg-cyan-900/60'
-                  : 'bg-[#09090e]/90 border-slate-700 text-slate-200 hover:border-slate-500'
-              }`}
+              className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span>{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+              <span className="hidden sm:inline">{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
             </button>
           </div>
         </header>
 
-        {/* Main 2-Column Setup Grid */}
+        {/* Main 2-Column Setup */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          {/* Left: Mode & Difficulty Selection */}
-          <div className="lg:col-span-7 bg-[#09090e]/95 border border-slate-800 rounded-lg p-5 flex flex-col gap-5">
-            {/* Mode Switch */}
+          {/* Left: Mode & Difficulty */}
+          <div className="lg:col-span-7 bg-[#0d0f17] border border-white/10 rounded-xl p-5 flex flex-col gap-5">
+            {/* Mode */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold tracking-wider text-slate-300 uppercase">Deployment Mode</span>
-                <span className="text-xs text-slate-500">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold tracking-wider text-slate-300 uppercase">Mode</span>
+                <span className="text-xs text-slate-500 truncate">
                   {mode === 'campaign'
-                    ? 'Dungeon + Stairs Down + 4 Bosses (1–5P)'
+                    ? 'Dungeon · 4 Bosses (1–5P)'
                     : mode === 'teamwork_practice'
-                    ? '1P AI Dummies or 1–5P Boss Drills'
-                    : 'Choose Weapon · All 4 Skills · 4 Bosses'}
+                    ? 'Boss Drills & AI Dummies'
+                    : 'All 4 Skills · 4 Bosses'}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-2 p-1 bg-black/80 border border-slate-800 rounded-md">
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-black/50 border border-white/10 rounded-lg">
                 <button
                   type="button"
                   onClick={() => {
@@ -285,13 +245,13 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                     soundEngine.playUiClick();
                     onSelectMode('campaign');
                   }}
-                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     mode === 'campaign'
-                      ? 'bg-red-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                      ? 'bg-white/12 text-white border border-white/15'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
                   }`}
                 >
-                  <Swords className="w-4 h-4 shrink-0" />
+                  <Swords className="w-3.5 h-3.5 shrink-0" />
                   <span>Campaign</span>
                 </button>
                 <button
@@ -301,13 +261,13 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                     soundEngine.playUiClick();
                     onSelectMode('boss_rush');
                   }}
-                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     mode === 'boss_rush'
-                      ? 'bg-amber-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                      ? 'bg-white/12 text-white border border-white/15'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
                   }`}
                 >
-                  <Flame className="w-4 h-4 shrink-0" />
+                  <Flame className="w-3.5 h-3.5 shrink-0" />
                   <span>Boss Rush</span>
                 </button>
                 <button
@@ -317,24 +277,24 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                     soundEngine.playUiClick();
                     onSelectMode('teamwork_practice');
                   }}
-                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     mode === 'teamwork_practice'
-                      ? 'bg-cyan-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                      ? 'bg-white/12 text-white border border-white/15'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
                   }`}
                 >
-                  <Shield className="w-4 h-4 shrink-0" />
+                  <Shield className="w-3.5 h-3.5 shrink-0" />
                   <span>Practice</span>
                 </button>
               </div>
             </div>
 
-            {/* Difficulty Cards */}
-            <div className="space-y-2.5">
+            {/* Difficulty */}
+            <div className="space-y-2">
               <span className="text-xs font-semibold tracking-wider text-slate-300 uppercase block">
-                Threat Level
+                Difficulty
               </span>
-              <div className="flex flex-col gap-2.5">
+              <div className="flex flex-col gap-2">
                 {diffs.map((dKey) => {
                   const cfg = DIFFICULTY_SETTINGS[dKey];
                   const active = difficulty === dKey;
@@ -347,30 +307,26 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                         soundEngine.playUiClick();
                         onSelectDifficulty(dKey);
                       }}
-                      className={`w-full text-left p-3.5 rounded-md border transition-all cursor-pointer flex items-center justify-between gap-4 ${
+                      className={`w-full text-left px-4 py-3 rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-3 ${
                         active
-                          ? 'bg-slate-900/95 border-red-500 shadow-[0_0_20px_rgba(239,68,68,0.16)]'
-                          : 'bg-black/60 border-slate-800 hover:border-slate-700'
+                          ? 'bg-white/[0.08] border-white/40'
+                          : 'bg-white/[0.02] border-white/10 hover:border-white/25'
                       }`}
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-2.5">
                           <span className="font-arcade text-xs" style={{ color: cfg.color }}>
                             {cfg.label}
                           </span>
-                          <span
-                            className="font-mono-num text-[11px] font-semibold"
-                            style={{ color: cfg.color }}
-                          >
+                          <span className="font-mono-num text-[11px] text-slate-400 tabular-nums">
                             {cfg.baseMaxHp} HP · {cfg.damageMultiplier}x DMG
                           </span>
                         </div>
-                        <p className="text-xs text-slate-400">{cfg.summary}</p>
+                        <p className="text-xs text-slate-400 truncate">{cfg.summary}</p>
                       </div>
-                      <div className="text-right shrink-0 font-mono-num text-[11px] text-slate-400">
-                        <div>Mecha {cfg.mechaHP} · Void {cfg.bossHP}</div>
-                        <div>Oni {cfg.oniHP} · Eclipse {cfg.eclipseHP}</div>
-                      </div>
+                      <span className="font-mono-num text-[11px] text-slate-300 tabular-nums shrink-0">
+                        {cfg.scoreMultiplier}x Score
+                      </span>
                     </button>
                   );
                 })}
@@ -384,16 +340,14 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                 soundEngine.playUiClick();
                 onContinue();
               }}
-              className="mt-auto w-full py-3.5 px-5 rounded-md bg-red-600 hover:bg-red-500 text-white font-arcade text-xs tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="mt-auto w-full py-3.5 px-5 rounded-lg bg-stone-100 hover:bg-amber-200 text-stone-950 font-arcade text-xs tracking-widest transition-colors cursor-pointer text-center"
             >
-              <span>SELECT</span>
-              <ChevronRight className="w-4 h-4" />
+              SELECT
             </button>
           </div>
 
-          {/* Right: Soul Shop + Tutorial Button + Combat Guide + Top Scores */}
-          <div className="lg:col-span-5 flex flex-col gap-4">
-            {/* Soul Armory & Crate Shop Button */}
+          {/* Right: Shop, Codex, Leaderboard & Utilities */}
+          <div className="lg:col-span-5 flex flex-col gap-3.5">
             {onOpenSoulShop && (
               <button
                 type="button"
@@ -402,35 +356,31 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                   soundEngine.playUiClick();
                   onOpenSoulShop();
                 }}
-                className="w-full text-left bg-[#0c111d] hover:bg-[#131a2c] border border-sky-500/55 hover:border-sky-400 rounded-lg p-4 flex items-center justify-between gap-3 transition-all cursor-pointer"
+                className="w-full text-left bg-[#0d0f17] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 rounded-xl p-4 flex items-center justify-between gap-3 transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="p-2.5 rounded bg-sky-500/15 border border-sky-400/40 text-sky-300 shrink-0">
-                    <PackageOpen className="w-5 h-5" />
+                  <div className="p-2 rounded-lg bg-sky-500/10 text-sky-300 shrink-0">
+                    <PackageOpen className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="font-souls text-sm font-bold text-sky-200 tracking-wider flex items-center gap-2">
-                      <span>SOUL ARMORY &amp; CRATES</span>
+                    <div className="font-souls text-sm font-semibold text-stone-100 tracking-wide">
+                      Soul Armory &amp; Crates
                     </div>
                     <div className="text-xs text-slate-400 mt-0.5 truncate">
                       {soulsProfile
-                        ? `${soulsProfile.souls.toLocaleString()} Souls · ${soulsProfile.unlockedCosmetics.length}/${COSMETICS_CATALOG.length} Gear · ${soulsProfile.unlockedSkillEffects.length}/${SKILL_EFFECTS_CATALOG.length} VFX`
-                        : 'Unbox character cosmetics (1,000) & skill effects (10,000)'}
+                        ? `${soulsProfile.unlockedCosmetics.length}/${COSMETICS_CATALOG.length} Gear · ${soulsProfile.unlockedSkillEffects.length}/${SKILL_EFFECTS_CATALOG.length} VFX`
+                        : 'Unlock cosmetics & skill effects'}
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {soulsProfile && (
-                    <span className="px-2 py-1 rounded bg-amber-500/15 border border-amber-400/40 font-mono-num text-[11px] font-bold text-amber-300 tabular-nums whitespace-nowrap">
-                      {soulsProfile.souls.toLocaleString()} S
-                    </span>
-                  )}
-                  <ChevronRight className="w-4 h-4 text-sky-300 shrink-0" />
-                </div>
+                {soulsProfile && (
+                  <span className="font-mono-num text-xs font-semibold text-amber-300 tabular-nums whitespace-nowrap shrink-0">
+                    {soulsProfile.souls.toLocaleString()} S
+                  </span>
+                )}
               </button>
             )}
 
-            {/* Optional Tutorial Mode & Class Codex Side Button */}
             <button
               type="button"
               onClick={() => {
@@ -438,93 +388,90 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                 soundEngine.playUiClick();
                 onOpenTutorial();
               }}
-              className="w-full text-left bg-[#0d0b12] hover:bg-[#14101c] border border-amber-600/60 hover:border-amber-400 rounded-lg p-4 flex items-center justify-between gap-3 transition-all cursor-pointer shadow-[0_0_24px_rgba(217,119,6,0.12)]"
+              className="w-full text-left bg-[#0d0f17] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 rounded-xl p-4 flex items-center gap-3 transition-colors cursor-pointer"
             >
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-400 shrink-0">
-                  <BookOpen className="w-5 h-5" />
+              <div className="p-2 rounded-lg bg-amber-500/10 text-amber-300 shrink-0">
+                <BookOpen className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="font-souls text-sm font-semibold text-stone-100 tracking-wide">
+                  Tutorial &amp; Class Codex
                 </div>
-                <div>
-                  <div className="font-souls text-sm font-bold text-amber-300 tracking-wider">
-                    TUTORIAL &amp; CLASS CODEX
-                  </div>
-                  <div className="text-xs text-stone-400 mt-0.5">
-                    Learn passives, 100-HP damage tiers &amp; launch Training Arena
-                  </div>
+                <div className="text-xs text-slate-400 mt-0.5">
+                  Classes, skills &amp; training arena
                 </div>
               </div>
-              <ChevronRight className="w-4 h-4 text-amber-400 shrink-0" />
             </button>
 
-            {/* Cheats / Forbidden Tome Button */}
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.unlock();
-                soundEngine.playUiClick();
-                onOpenCheats();
-              }}
-              className={`w-full text-left rounded-lg p-3.5 flex items-center justify-between gap-3 transition-all cursor-pointer border ${
-                anyCheatActive
-                  ? 'bg-red-950/45 hover:bg-red-950/65 border-red-600/80 shadow-[0_0_20px_rgba(220,38,38,0.2)]'
-                  : 'bg-[#0b0910] hover:bg-[#14101a] border-stone-700 hover:border-red-500/70'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded bg-red-500/15 border border-red-500/40 text-red-400 shrink-0">
-                  <Skull className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="font-souls text-xs font-bold text-stone-100 tracking-wider flex items-center gap-2">
-                    <span>CHEATS &amp; FORBIDDEN TOME</span>
-                    {anyCheatActive && (
-                      <span className="font-mono-num text-[10px] text-red-400 font-extrabold tracking-widest">
-                        [SHAME ON YOU]
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-stone-400 mt-0.5">
-                    God Mode, One-Hit Boss Kill, Zero Cooldowns &amp; more
-                  </div>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-red-400 shrink-0" />
-            </button>
-
-            <div className="bg-[#09090e]/95 border border-slate-800 rounded-lg p-4 space-y-3">
-              <h2 className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
-                Combat Systems
-              </h2>
-              <div className="space-y-2.5 text-xs text-slate-300">
-                <div className="flex items-start gap-2.5">
-                  <Swords className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-semibold text-white">Arm &amp; Execute:</span> Grab your Blade Orb to slice foes and punish exposed bosses.
-                  </div>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <Crosshair className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-semibold text-white">Hero Skill &amp; Style Rank:</span> Press your Skill key (E) for unique class abilities and chain hits/dodges up to SSS Rank.
-                  </div>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <Zap className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-semibold text-white">Clean Dodge:</span> Evade boss waves cleanly without getting hit to shave Dash CD and Empower your Blade.
-                  </div>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <Shield className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-semibold text-white">Relics &amp; Boons:</span> Claim field relics and draft permanent upgrades between boss realms.
-                  </div>
-                </div>
-              </div>
+            {/* Utility Strip: Credits, Updates, Suggestions, Cheats */}
+            <div className="grid grid-cols-2 gap-2">
+              {onOpenCredits && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onOpenCredits();
+                  }}
+                  className="px-3 py-2.5 rounded-lg bg-[#0d0f17] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Film className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  <span>Credits</span>
+                </button>
+              )}
+              {onOpenUpdates && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onOpenUpdates();
+                  }}
+                  className="px-3 py-2.5 rounded-lg bg-[#0d0f17] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                  <span>Updates</span>
+                </button>
+              )}
+              {onOpenSuggestions && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onOpenSuggestions();
+                  }}
+                  className="px-3 py-2.5 rounded-lg bg-[#0d0f17] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Lightbulb className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>Suggestions</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onOpenCheats();
+                }}
+                className={`px-3 py-2.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                  anyCheatActive
+                    ? 'bg-red-500/15 border-red-400/50 text-red-200'
+                    : 'bg-[#0d0f17] hover:bg-white/[0.06] border-white/10 hover:border-white/25 text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Skull className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                  <span>Cheats</span>
+                </span>
+                {anyCheatActive && (
+                  <span className="font-mono-num text-[10px] text-red-300">ON</span>
+                )}
+              </button>
             </div>
 
             {/* Leaderboard */}
-            <div className="flex-1 bg-[#09090e]/95 border border-slate-800 rounded-lg p-4 flex flex-col">
+            <div className="flex-1 bg-[#0d0f17] border border-white/10 rounded-xl p-4 flex flex-col">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
                   <Trophy className="w-4 h-4 text-amber-400" />
@@ -532,20 +479,20 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                     Hall of Champions
                   </h2>
                 </div>
-                <span className="text-[11px] text-slate-500">Local Best</span>
+                <span className="text-[11px] text-slate-500">Best Runs</span>
               </div>
               {leaderboard.length === 0 ? (
                 <div className="flex-1 flex items-center justify-center text-xs text-slate-500 text-center py-6">
-                  No completed runs yet. Enter the Iron Depths to set a record.
+                  No completed runs yet.
                 </div>
               ) : (
-                <div className="space-y-1.5 overflow-y-auto max-h-48">
+                <div className="space-y-1.5 overflow-y-auto max-h-52">
                   {leaderboard.slice(0, 5).map((entry, idx) => (
                     <div
                       key={entry.id}
-                      className="flex items-center justify-between text-xs py-1.5 px-2.5 rounded bg-black/70 border border-slate-800/80"
+                      className="flex items-center justify-between text-xs py-1.5 px-2.5 rounded-lg bg-black/40 border border-white/[0.06]"
                     >
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <span className="font-mono-num text-slate-500 w-4">#{idx + 1}</span>
                         <span
                           className={`font-arcade text-[10px] w-4 text-center ${
@@ -558,16 +505,16 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                         >
                           {entry.rank}
                         </span>
-                        <span className="text-slate-300 capitalize">
-                          {entry.difficulty} · {entry.numPlayers}P
+                        <span className="text-slate-300 truncate">
+                          {DIFFICULTY_SETTINGS[entry.difficulty]?.label ?? entry.difficulty} · {entry.numPlayers}P
                         </span>
                         {entry.cheated && (
-                          <span className="font-mono-num text-[9px] px-1.5 py-0.5 rounded bg-red-950/80 border border-red-700/70 text-red-400 font-bold">
+                          <span className="font-mono-num text-[9px] text-red-400 font-bold">
                             SHAME
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-3 font-mono-num">
+                      <div className="flex items-center gap-3 font-mono-num tabular-nums shrink-0">
                         <span className="text-slate-500">{formatDuration(entry.elapsedSeconds)}</span>
                         <span className="text-white font-semibold">{entry.score.toLocaleString()}</span>
                       </div>
@@ -579,56 +526,10 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
           </div>
         </div>
 
-        {/* Version Footer */}
-        <footer className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-900/90 font-mono-num text-[11px] text-slate-500">
-          <span>DUNGEON BOUNCER · MADE BY SPROKOZ</span>
-          <div className="flex flex-wrap items-center gap-3">
-            {onOpenUpdates && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  onOpenUpdates();
-                }}
-                className="px-2.5 py-1 rounded bg-purple-950/60 hover:bg-purple-900/70 border border-purple-500/60 text-purple-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <Sparkles className="w-3 h-3 text-purple-300" />
-                <span>New Updates</span>
-              </button>
-            )}
-            {onOpenSuggestions && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  onOpenSuggestions();
-                }}
-                className="px-2.5 py-1 rounded bg-amber-950/55 hover:bg-amber-900/65 border border-amber-500/60 text-amber-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <Lightbulb className="w-3 h-3 text-amber-300" />
-                <span>Suggestions</span>
-              </button>
-            )}
-            {onOpenCredits && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  onOpenCredits();
-                }}
-                className="px-2.5 py-1 rounded bg-cyan-950/55 hover:bg-cyan-900/65 border border-cyan-500/60 text-cyan-200 font-semibold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <Film className="w-3 h-3 text-cyan-300" />
-                <span>Credits</span>
-              </button>
-            )}
-            <span className="text-amber-400/85 font-semibold tracking-wider uppercase">
-              {GAME_VERSION}
-            </span>
-          </div>
+        {/* Quiet Footer */}
+        <footer className="flex items-center justify-between gap-3 pt-2 border-t border-white/10 font-mono-num text-[11px] text-slate-500">
+          <span>Made by Sprokoz</span>
+          <span className="text-slate-400 tracking-wider uppercase">{GAME_VERSION}</span>
         </footer>
       </div>
     </div>
@@ -871,16 +772,11 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                 soundEngine.playUiClick();
                 onToggleFullscreen();
               }}
-              className={`min-h-[36px] px-2.5 py-1 rounded border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                isFullscreen
-                  ? 'bg-cyan-950/60 border-cyan-500/70 text-cyan-200 hover:bg-cyan-900/60'
-                  : 'bg-black/80 border-slate-700 text-slate-200 hover:border-slate-500'
-              }`}
+              className="min-h-[36px] px-2 py-1 text-xs font-medium text-slate-400 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
-              <span className="sm:hidden">{isFullscreen ? 'Exit' : 'Full'}</span>
+              <span className="hidden sm:inline">{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
             </button>
           </div>
         </div>
@@ -1936,7 +1832,7 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
               soundEngine.playBoonSelect();
               onStart();
             }}
-            className="w-full py-3.5 px-3 rounded-md bg-red-600 hover:bg-red-500 disabled:bg-slate-800 disabled:text-slate-500 disabled:shadow-none text-white font-arcade text-xs sm:text-sm tracking-wider transition-all cursor-pointer disabled:cursor-not-allowed shadow-[0_0_24px_rgba(220,38,38,0.35)] text-center leading-snug"
+            className="w-full py-3.5 px-3 rounded-lg bg-stone-100 hover:bg-amber-200 disabled:bg-slate-800 disabled:text-slate-500 text-stone-950 font-arcade text-xs sm:text-sm tracking-wider transition-colors cursor-pointer disabled:cursor-not-allowed text-center leading-snug"
           >
             {isOnline && !isMultiOnline && connectedCount < 2
               ? 'WAITING FOR PARTNER TO JOIN...'

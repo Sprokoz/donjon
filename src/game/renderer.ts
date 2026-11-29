@@ -1,6 +1,6 @@
 import { GameRuntime, getBossVariantDef, getTentacleSegments } from './engine';
 import { getSkillEffectPalette } from './cosmetics';
-import { CANVAS_HEIGHT, CANVAS_WIDTH, CosmeticId, Enemy, getGateHallwayBounds, HudSettings, Player, PlayerId, SkillEffectId, WEAPONS_CATALOG } from './types';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, CosmeticId, Enemy, getGateHallwayBounds, HudSettings, MobileSkillAimState, Player, PlayerId, SkillEffectId, WEAPONS_CATALOG } from './types';
 
 // Offscreen caches to eliminate per-frame shadowBlur and radial gradient allocations
 const bgCache = new Map<string, HTMLCanvasElement>();
@@ -3624,7 +3624,8 @@ export function renderGame(
   ctx: CanvasRenderingContext2D,
   rt: GameRuntime,
   viewerPlayerId?: PlayerId,
-  hudSettings?: HudSettings
+  hudSettings?: HudSettings,
+  mobileSkillAim?: MobileSkillAimState | null
 ) {
   const now = performance.now();
   const viewW = ctx.canvas.width || CANVAS_WIDTH;
@@ -6047,6 +6048,67 @@ export function renderGame(
       ctx.fillText(f.text, f.x, f.y);
     }
     ctx.globalAlpha = 1;
+  }
+
+  // Mobile MLBB-style directional skill aim reticle in world space
+  if (mobileSkillAim) {
+    const targetId = viewerPlayerId ?? 1;
+    const ap = rt.players.find((pl) => pl.id === targetId && pl.state === 'alive');
+    if (ap) {
+      const px = ap.x + ap.size / 2;
+      const py = ap.y + ap.size / 2;
+      const range = 250;
+      const col = mobileSkillAim.canceling ? '#ef4444' : mobileSkillAim.color || '#38bdf8';
+
+      ctx.save();
+      // Subtle outer skill range ring
+      ctx.globalAlpha = 0.24;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 7]);
+      ctx.beginPath();
+      ctx.arc(px, py, range, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Directional lane rotated to mobile aim angle
+      ctx.translate(px, py);
+      ctx.rotate(mobileSkillAim.angle);
+
+      const laneHalfW = 20;
+      const grad = ctx.createLinearGradient(0, 0, range, 0);
+      grad.addColorStop(0, mobileSkillAim.canceling ? 'rgba(239,68,68,0.08)' : `${col}18`);
+      grad.addColorStop(0.75, mobileSkillAim.canceling ? 'rgba(239,68,68,0.28)' : `${col}55`);
+      grad.addColorStop(1, mobileSkillAim.canceling ? 'rgba(239,68,68,0.45)' : `${col}88`);
+
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(16, -laneHalfW);
+      ctx.lineTo(range - 18, -laneHalfW);
+      ctx.lineTo(range + 6, 0);
+      ctx.lineTo(range - 18, laneHalfW);
+      ctx.lineTo(16, laneHalfW);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Center aim line + tip chevron
+      ctx.beginPath();
+      ctx.moveTo(18, 0);
+      ctx.lineTo(range - 6, 0);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(range, 0, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   // End world-space camera transform; draw screen-space overlays & cinematics fixed to viewport

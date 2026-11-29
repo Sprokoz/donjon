@@ -747,7 +747,13 @@ export function computeRunSoulsAward(params: {
   }
 
   const multiplier =
-    params.difficulty === 'easy' ? 0.75 : params.difficulty === 'hard' ? 1.4 : 1.0;
+    params.difficulty === 'easy'
+      ? 0.75
+      : params.difficulty === 'cataclysm'
+      ? 1.9
+      : params.difficulty === 'hard'
+      ? 1.4
+      : 1.0;
 
   const bosses = Math.max(0, params.bossesDefeated);
   const base = 60;

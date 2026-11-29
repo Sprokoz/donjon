@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Briefcase, FastForward, FlaskConical, Lock, Sparkles, Store, Wind } from 'lucide-react';
-import { HERO_CLASSES, PlayerHudState, WEAPONS_CATALOG } from '../game/types';
+import { Briefcase, FastForward, FlaskConical, Lock, Sparkles, Store, Wind, X } from 'lucide-react';
+import { HERO_CLASSES, MobileSkillAimState, PlayerHudState, WEAPONS_CATALOG } from '../game/types';
 import { soundEngine } from '../game/soundEngine';
 
 interface MobileControlsProps {
@@ -13,11 +13,29 @@ interface MobileControlsProps {
   onDashChange: (pressed: boolean) => void;
   onAbilityChange: (pressed: boolean) => void;
   onSkillSlotChange?: (slot: 2 | 3 | 4, pressed: boolean) => void;
+  onSkillAimChange?: (aim: MobileSkillAimState | null) => void;
+  onAimedSkillRelease?: (slot: 1 | 2 | 3 | 4, aimAngle?: number) => void;
   onUsePotion?: () => void;
   onOpenInventory?: () => void;
   onOpenShop?: () => void;
   onSkipIntro?: () => void;
 }
+
+interface ActiveAimOverlay {
+  slot: 1 | 2 | 3 | 4;
+  originX: number;
+  originY: number;
+  knobX: number;
+  knobY: number;
+  dragged: boolean;
+  canceling: boolean;
+  cancelX: number;
+  cancelY: number;
+}
+
+const AIM_DRAG_DEADZONE = 11;
+const AIM_WHEEL_RADIUS = 38;
+const CANCEL_HIT_RADIUS = 36;
 
 export const MobileControls: React.FC<MobileControlsProps> = ({
   p1,
@@ -29,6 +47,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onDashChange,
   onAbilityChange,
   onSkillSlotChange,
+  onSkillAimChange,
+  onAimedSkillRelease,
   onUsePotion,
   onOpenInventory,
   onOpenShop,
@@ -50,13 +70,24 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const stickPointerIdRef = useRef<number | null>(null);
   const stickOriginRef = useRef<{ x: number; y: number } | null>(null);
   const dashPointerIdRef = useRef<number | null>(null);
-  const abilityPointerIdRef = useRef<number | null>(null);
+  const interactPointerIdRef = useRef<number | null>(null);
+  const aimSessionRef = useRef<{
+    pointerId: number;
+    slot: 1 | 2 | 3 | 4;
+    originX: number;
+    originY: number;
+    dragged: boolean;
+    angle: number;
+    canceling: boolean;
+    cancelX: number;
+    cancelY: number;
+  } | null>(null);
 
   const [stickOrigin, setStickOrigin] = useState<{ x: number; y: number } | null>(null);
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dashPressed, setDashPressed] = useState(false);
-  const [abilityPressed, setAbilityPressed] = useState(false);
   const [pressedSlots, setPressedSlots] = useState<Record<number, boolean>>({});
+  const [activeAim, setActiveAim] = useState<ActiveAimOverlay | null>(null);
   const [flashGen, setFlashGen] = useState<Record<string, number>>({});
   const [flashActive, setFlashActive] = useState<Record<string, boolean>>({});
   const flashTimersRef = useRef<Record<string, number>>({});
@@ -73,12 +104,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     stickPointerIdRef.current = null;
     stickOriginRef.current = null;
     dashPointerIdRef.current = null;
-    abilityPointerIdRef.current = null;
+    interactPointerIdRef.current = null;
+    aimSessionRef.current = null;
     setStickOrigin(null);
     setKnobOffset({ x: 0, y: 0 });
     setDashPressed(false);
-    setAbilityPressed(false);
     setPressedSlots({});
+    setActiveAim(null);
+    onSkillAimChange?.(null);
     onMoveChange(0, 0);
     onDashChange(false);
     onAbilityChange(false);
@@ -95,6 +128,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       }
       flashTimersRef.current = {};
       window.removeEventListener('blur', resetAllInputs);
+      onSkillAimChange?.(null);
       onMoveChange(0, 0);
       onDashChange(false);
       onAbilityChange(false);
@@ -229,43 +263,150 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     onDashChange(false);
   };
 
-  const handleAbilityDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const isSlotCastable = (slot: 1 | 2 | 3 | 4): boolean => {
+    const learnedArr = p1.weapon !== 'none' ? p1.learnedSkills?.[p1.weapon] || [1] : [];
+    const unlocked = isOnlineCampaign
+      ? p1.weapon !== 'none' && (slot === 1 || learnedArr.includes(slot))
+      : (p1.unlockedSkillTier || 1) >= slot;
+    if (!unlocked) return false;
+    const cdExact = p1.skillCooldownsExact?.[slot - 1] ?? p1.skillCooldowns?.[slot - 1] ?? 0;
+    return cdExact <= 0;
+  };
+
+  const handleAimSkillDown = (slot: 1 | 2 | 3 | 4) => (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     soundEngine.unlock();
-    abilityPointerIdRef.current = e.pointerId;
+
+    // Unarmed Campaign Slot 1 acts as instant LOOT / Merchant interact button
+    if (slot === 1 && isOnlineCampaign && p1.weapon === 'none') {
+      interactPointerIdRef.current = e.pointerId;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      setPressedSlots((prev) => ({ ...prev, 1: true }));
+      onAbilityChange(true);
+      return;
+    }
+
+    if (aimSessionRef.current !== null) return;
+    if (!isSlotCastable(slot)) return;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const originX = rect.left + rect.width / 2;
+    const originY = rect.top + rect.height / 2;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 900;
+    const cancelX = Math.max(46, Math.min(vw - 170, originX - 96));
+    const cancelY = Math.max(76, originY - 96);
+
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // ignore
     }
-    setAbilityPressed(true);
-    onAbilityChange(true);
-  };
 
-  const handleAbilityUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (abilityPointerIdRef.current !== e.pointerId) return;
-    e.preventDefault();
-    abilityPointerIdRef.current = null;
-    setAbilityPressed(false);
-    onAbilityChange(false);
-  };
-
-  const handleSlotDown = (slot: 2 | 3 | 4) => (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    soundEngine.unlock();
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
+    aimSessionRef.current = {
+      pointerId: e.pointerId,
+      slot,
+      originX,
+      originY,
+      dragged: false,
+      angle: 0,
+      canceling: false,
+      cancelX,
+      cancelY,
+    };
     setPressedSlots((prev) => ({ ...prev, [slot]: true }));
-    onSkillSlotChange?.(slot, true);
+    setActiveAim({
+      slot,
+      originX,
+      originY,
+      knobX: 0,
+      knobY: 0,
+      dragged: false,
+      canceling: false,
+      cancelX,
+      cancelY,
+    });
   };
 
-  const handleSlotUp = (slot: 2 | 3 | 4) => (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handleAimSkillMove = (slot: 1 | 2 | 3 | 4) => (e: React.PointerEvent<HTMLButtonElement>) => {
+    const sess = aimSessionRef.current;
+    if (!sess || sess.pointerId !== e.pointerId || sess.slot !== slot) return;
     e.preventDefault();
+    const dx = e.clientX - sess.originX;
+    const dy = e.clientY - sess.originY;
+    const dist = Math.hypot(dx, dy);
+
+    if (!sess.dragged && dist >= AIM_DRAG_DEADZONE) {
+      sess.dragged = true;
+    }
+
+    if (!sess.dragged) return;
+
+    const angle = Math.atan2(dy, dx);
+    const clamped = Math.min(dist, AIM_WHEEL_RADIUS);
+    const knobX = dist > 0 ? (dx / dist) * clamped : 0;
+    const knobY = dist > 0 ? (dy / dist) * clamped : 0;
+    const cancelDist = Math.hypot(e.clientX - sess.cancelX, e.clientY - sess.cancelY);
+    const canceling = cancelDist <= CANCEL_HIT_RADIUS;
+
+    sess.angle = angle;
+    sess.canceling = canceling;
+
+    setActiveAim({
+      slot: sess.slot,
+      originX: sess.originX,
+      originY: sess.originY,
+      knobX,
+      knobY,
+      dragged: true,
+      canceling,
+      cancelX: sess.cancelX,
+      cancelY: sess.cancelY,
+    });
+    onSkillAimChange?.({
+      slot: sess.slot,
+      angle,
+      canceling,
+      color: skillColor,
+    });
+  };
+
+  const handleAimSkillUp = (slot: 1 | 2 | 3 | 4, canceledEvent = false) => (
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (slot === 1 && interactPointerIdRef.current === e.pointerId) {
+      e.preventDefault();
+      interactPointerIdRef.current = null;
+      setPressedSlots((prev) => ({ ...prev, 1: false }));
+      onAbilityChange(false);
+      return;
+    }
+
+    const sess = aimSessionRef.current;
+    if (!sess || sess.pointerId !== e.pointerId || sess.slot !== slot) return;
+    e.preventDefault();
+    aimSessionRef.current = null;
     setPressedSlots((prev) => ({ ...prev, [slot]: false }));
-    onSkillSlotChange?.(slot, false);
+    setActiveAim(null);
+    onSkillAimChange?.(null);
+
+    if (canceledEvent || (sess.dragged && sess.canceling)) {
+      return;
+    }
+
+    const castAngle = sess.dragged ? sess.angle : undefined;
+    if (onAimedSkillRelease) {
+      onAimedSkillRelease(slot, castAngle);
+    } else if (slot === 1) {
+      onAbilityChange(true);
+      window.setTimeout(() => onAbilityChange(false), 45);
+    } else {
+      onSkillSlotChange?.(slot, true);
+      window.setTimeout(() => onSkillSlotChange?.(slot, false), 45);
+    }
   };
 
   const dashAvailable = p1.dashReady || (p1.dash2Active && p1.dash2Ready);
@@ -332,6 +473,58 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           </div>
         )}
       </div>
+
+      {/* MLBB-Style Floating Aim Wheel + Cancel Target during Skill Drag */}
+      {activeAim?.dragged && (
+        <div className="pointer-events-none fixed inset-0 z-30">
+          {/* Aim Wheel centered on pressed skill */}
+          <div
+            className="fixed rounded-full border-2 flex items-center justify-center transition-colors"
+            style={{
+              width: AIM_WHEEL_RADIUS * 2 + 20,
+              height: AIM_WHEEL_RADIUS * 2 + 20,
+              left: activeAim.originX - (AIM_WHEEL_RADIUS + 10),
+              top: activeAim.originY - (AIM_WHEEL_RADIUS + 10),
+              background: activeAim.canceling
+                ? 'rgba(127, 29, 29, 0.28)'
+                : `radial-gradient(circle, ${skillColor}22 0%, rgba(5, 7, 12, 0.45) 75%)`,
+              borderColor: activeAim.canceling ? 'rgba(239, 68, 68, 0.85)' : `${skillColor}cc`,
+              boxShadow: activeAim.canceling
+                ? '0 0 18px rgba(239, 68, 68, 0.35)'
+                : `0 0 18px ${skillColor}44`,
+            }}
+          >
+            <div
+              className="w-8 h-8 rounded-full border-2 shadow-md"
+              style={{
+                transform: `translate3d(${activeAim.knobX}px, ${activeAim.knobY}px, 0)`,
+                backgroundColor: activeAim.canceling ? '#ef4444' : skillColor,
+                borderColor: '#ffffff',
+              }}
+            />
+          </div>
+
+          {/* Floating Cancel Skill Target */}
+          <div
+            className="fixed rounded-full border-2 flex flex-col items-center justify-center transition-transform"
+            style={{
+              width: 56,
+              height: 56,
+              left: activeAim.cancelX - 28,
+              top: activeAim.cancelY - 28,
+              transform: activeAim.canceling ? 'scale(1.16)' : 'scale(1)',
+              backgroundColor: activeAim.canceling ? 'rgba(220, 38, 38, 0.88)' : 'rgba(15, 23, 42, 0.78)',
+              borderColor: activeAim.canceling ? '#fecaca' : 'rgba(248, 113, 113, 0.65)',
+              boxShadow: activeAim.canceling ? '0 0 22px rgba(239, 68, 68, 0.7)' : undefined,
+            }}
+          >
+            <X className="w-5 h-5 text-white" />
+            <span className="font-mono-num text-[7px] font-bold text-white/90 tracking-wider leading-none">
+              CANCEL
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Center Skip Intro on Mobile during Boss Intro */}
       {showSkipIntro && onSkipIntro && (
@@ -404,7 +597,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           </div>
         )}
 
-        {/* Skills [Q], [R], [F] */}
+        {/* Skills [Q], [R], [F] (Tap or Drag-to-Aim) */}
         {hasSkills && (
           <div className="flex items-center gap-1.5">
             {([2, 3, 4] as const).map((slotNum) => {
@@ -422,9 +615,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 <button
                   key={slotNum}
                   type="button"
-                  onPointerDown={handleSlotDown(slotNum)}
-                  onPointerUp={handleSlotUp(slotNum)}
-                  onPointerCancel={handleSlotUp(slotNum)}
+                  onPointerDown={handleAimSkillDown(slotNum)}
+                  onPointerMove={handleAimSkillMove(slotNum)}
+                  onPointerUp={handleAimSkillUp(slotNum, false)}
+                  onPointerCancel={handleAimSkillUp(slotNum, true)}
                   aria-label={sDef ? sDef.name : `Skill ${slotNum}`}
                   className={`relative min-w-[44px] min-h-[44px] px-1.5 rounded-full border-2 flex flex-col items-center justify-center overflow-hidden transition-transform touch-none cursor-pointer ${
                     pressedSlots[slotNum] ? 'scale-95' : 'scale-100'
@@ -471,7 +665,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           </div>
         )}
 
-        {/* Primary Skill 1 [E] + Dash */}
+        {/* Primary Skill 1 [E] (Tap or Drag-to-Aim) + Dash */}
         <div className="flex items-end gap-2.5">
           {(() => {
             const s1Exact = p1.skillCooldownsExact?.[0] ?? p1.abilityCooldown ?? 0;
@@ -482,12 +676,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               <div className="flex flex-col items-center gap-0.5">
                 <button
                   type="button"
-                  onPointerDown={handleAbilityDown}
-                  onPointerUp={handleAbilityUp}
-                  onPointerCancel={handleAbilityUp}
+                  onPointerDown={handleAimSkillDown(1)}
+                  onPointerMove={handleAimSkillMove(1)}
+                  onPointerUp={handleAimSkillUp(1, false)}
+                  onPointerCancel={handleAimSkillUp(1, true)}
                   aria-label="Hero Skill 1"
                   className={`${skillBtnSizeClass} relative min-w-[48px] min-h-[48px] rounded-full border-2 flex flex-col items-center justify-center gap-0.5 overflow-hidden transition-transform touch-none cursor-pointer ${
-                    abilityPressed ? 'scale-95' : 'scale-100'
+                    pressedSlots[1] ? 'scale-95' : 'scale-100'
                   } ${p1.abilityReady || (isOnlineCampaign && p1.weapon === 'none') ? '' : 'opacity-80'}`}
                   style={{
                     touchAction: 'none',

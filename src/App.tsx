@@ -100,6 +100,7 @@ import {
   HudSnapshot,
   LeaderboardEntry,
   LobbyPlayerInfo,
+  MobileSkillAimState,
   PlayerId,
   RunSummary,
   SkillEffectId,
@@ -409,6 +410,8 @@ export default function App() {
     skill3: false,
     skill4: false,
   });
+  const mobileSkillAimRef = useRef<MobileSkillAimState | null>(null);
+  const mobileCastPulseRef = useRef<{ slot: 1 | 2 | 3 | 4; aimAngle?: number } | null>(null);
   const controlsRef = useRef<ControlsConfig>(controls);
   const screenRef = useRef<AppScreen>(screen);
   const coopModeRef = useRef<CoopMode>(coopMode);
@@ -2282,23 +2285,38 @@ export default function App() {
       if (role === 'guest') {
         // Guest thin-client: stream inputs immediately & run 60/120fps client prediction + interpolation
         const uiModalOpen = showControlsModal || showCheatsModal || showInventoryModalRef.current || showShopModalRef.current;
-        const guestAimAngle =
-          screenRef.current === 'PLAYING' && !uiModalOpen && hudSettingsRef.current.mouseAiming
-            ? computeMouseAimAngle(
-                canvas,
-                guestDisplayRtRef.current,
-                localPlayerIdRef.current,
-                mouseClientRef.current,
-                hudSettingsRef.current
-              )
+        const castPulse = screenRef.current === 'PLAYING' && !uiModalOpen ? mobileCastPulseRef.current : null;
+        const activeDragAim =
+          screenRef.current === 'PLAYING' && !uiModalOpen && mobileSkillAimRef.current && !mobileSkillAimRef.current.canceling
+            ? mobileSkillAimRef.current.angle
             : undefined;
+        const guestAimAngle =
+          screenRef.current === 'PLAYING' && !uiModalOpen
+            ? castPulse?.aimAngle ??
+              activeDragAim ??
+              (hudSettingsRef.current.mouseAiming
+                ? computeMouseAimAngle(
+                    canvas,
+                    guestDisplayRtRef.current,
+                    localPlayerIdRef.current,
+                    mouseClientRef.current,
+                    hudSettingsRef.current
+                  )
+                : undefined)
+            : undefined;
+        const baseGuestInput = readLocalGuestInput(keysRef.current, controlsRef.current, touchInputRef.current);
         const curInput: TouchInputState =
           screenRef.current !== 'PLAYING' || uiModalOpen
             ? { x: 0, y: 0, dash: false, ability: false, skill2: false, skill3: false, skill4: false, usePotion: false }
             : {
-                ...readLocalGuestInput(keysRef.current, controlsRef.current, touchInputRef.current),
+                ...baseGuestInput,
+                ability: baseGuestInput.ability || castPulse?.slot === 1,
+                skill2: Boolean(baseGuestInput.skill2) || castPulse?.slot === 2,
+                skill3: Boolean(baseGuestInput.skill3) || castPulse?.slot === 3,
+                skill4: Boolean(baseGuestInput.skill4) || castPulse?.slot === 4,
                 aimAngle: guestAimAngle,
               };
+        if (castPulse) mobileCastPulseRef.current = null;
 
         if (screenRef.current === 'PLAYING') {
           const actionRising =
@@ -2357,7 +2375,7 @@ export default function App() {
             if (ctx) {
               const localGuestP = displayRt.players.find((pl) => pl.id === localPlayerIdRef.current);
               if (localGuestP) localGuestP.aimAngle = guestAimAngle;
-              renderGame(ctx, displayRt, localPlayerIdRef.current, hudSettingsRef.current);
+              renderGame(ctx, displayRt, localPlayerIdRef.current, hudSettingsRef.current, mobileSkillAimRef.current);
             }
             hudSyncAccum += dt;
             if (hudSyncAccum >= 0.12) {
@@ -2397,9 +2415,18 @@ export default function App() {
               }
               hostRemoteInputs = merged;
             }
+            const castPulse = !hostModalOpen ? mobileCastPulseRef.current : null;
+            const activeDragAim =
+              !hostModalOpen && mobileSkillAimRef.current && !mobileSkillAimRef.current.canceling
+                ? mobileSkillAimRef.current.angle
+                : undefined;
             const localAimAngle =
-              !hostModalOpen && hudSettingsRef.current.mouseAiming
-                ? computeMouseAimAngle(canvas, rt, 1 as PlayerId, mouseClientRef.current, hudSettingsRef.current)
+              !hostModalOpen
+                ? castPulse?.aimAngle ??
+                  activeDragAim ??
+                  (hudSettingsRef.current.mouseAiming
+                    ? computeMouseAimAngle(canvas, rt, 1 as PlayerId, mouseClientRef.current, hudSettingsRef.current)
+                    : undefined)
                 : undefined;
             stepGame(
               rt,
@@ -2408,9 +2435,17 @@ export default function App() {
               controlsRef.current,
               hostModalOpen
                 ? { x: 0, y: 0, dash: false, ability: false }
-                : { ...touchInputRef.current, aimAngle: localAimAngle },
+                : {
+                    ...touchInputRef.current,
+                    ability: touchInputRef.current.ability || castPulse?.slot === 1,
+                    skill2: Boolean(touchInputRef.current.skill2) || castPulse?.slot === 2,
+                    skill3: Boolean(touchInputRef.current.skill3) || castPulse?.slot === 3,
+                    skill4: Boolean(touchInputRef.current.skill4) || castPulse?.slot === 4,
+                    aimAngle: localAimAngle,
+                  },
               hostRemoteInputs
             );
+            if (castPulse) mobileCastPulseRef.current = null;
             if (rt.isBossLevel && rt.boss.state === 'comic_intro' && hudSettingsRef.current.autoSkipBossIntro) {
               skipBossIntro(rt);
             }
@@ -2522,7 +2557,7 @@ export default function App() {
 
           if (ctx) {
             const viewerId = coopModeRef.current === 'local' ? undefined : (1 as PlayerId);
-            renderGame(ctx, rt, viewerId, hudSettingsRef.current);
+            renderGame(ctx, rt, viewerId, hudSettingsRef.current, mobileSkillAimRef.current);
           }
         }
       }
@@ -2776,14 +2811,8 @@ export default function App() {
           onToggleMute={handleToggleMute}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
-          mobileMode={showTouchControls}
-          onToggleMobileMode={handleToggleTouchControls}
           onStart={() => setScreen('TITLE_MENU')}
           onReplayIntro={() => setScreen('INTRO')}
-          onOpenUpdates={() => setShowUpdatesModal(true)}
-          onOpenSuggestions={() => setShowSuggestionsModal(true)}
-          onOpenSettings={() => setShowControlsModal(true)}
-          onOpenCredits={() => setShowCreditsModal(true)}
         />
         {fullscreenToast}
         {showControlsModal && (
@@ -3103,6 +3132,12 @@ export default function App() {
             if (slot === 2) touchInputRef.current.skill2 = pressed;
             else if (slot === 3) touchInputRef.current.skill3 = pressed;
             else if (slot === 4) touchInputRef.current.skill4 = pressed;
+          }}
+          onTouchSkillAimChange={(aim) => {
+            mobileSkillAimRef.current = aim;
+          }}
+          onTouchAimedSkillRelease={(slot, aimAngle) => {
+            mobileCastPulseRef.current = { slot, aimAngle };
           }}
         >
           <canvas

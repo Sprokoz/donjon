@@ -4258,17 +4258,17 @@ function spawnWaveEnemies(rt: GameRuntime, stage: StageKey, wave: number) {
     1,
     rt.players.filter((pl) => pl.state !== 'spectator').length || rt.numPlayers || 1
   );
-  const floorHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.floorNumber - 1) * 0.45;
-  const depthHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.roomDepth - 1) * 0.12;
-  const loopHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.loopLevel - 1) * 0.55;
+  const floorHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.floorNumber - 1) * 0.32;
+  const depthHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.roomDepth - 1) * 0.08;
+  const loopHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.loopLevel - 1) * 0.45;
   const partyHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, activePartyCount - 1) * 0.45;
   const combinedHpScale = diffHpScale * floorHpMult * depthHpMult * loopHpMult * partyHpMult;
   const baseMobHpMap: Record<EnemyType, number> = {
-    bouncer: 4,
-    void_stalker: 5,
-    oni_acolyte: 6,
-    splitter: 5,
-    charger: 6,
+    bouncer: 3,
+    void_stalker: 4,
+    oni_acolyte: 5,
+    splitter: 4,
+    charger: 5,
     mini_spark: 2,
   };
 
@@ -4289,8 +4289,8 @@ function spawnWaveEnemies(rt: GameRuntime, stage: StageKey, wave: number) {
         ? 2.1
         : 2.7 + Math.random() * 1.2) * enemySpdMult;
 
-    const rawHp = (baseMobHpMap[type] ?? 4) + (isElite ? 4 : 0);
-    const hpMax = rt.isTutorial ? Math.max(2, Math.round(rawHp * 0.7)) : Math.max(3, Math.round(rawHp * combinedHpScale));
+    const rawHp = (baseMobHpMap[type] ?? 3) + (isElite ? 3 : 0);
+    const hpMax = rt.isTutorial ? Math.max(2, Math.round(rawHp * 0.7)) : Math.max(2, Math.round(rawHp * combinedHpScale));
 
     rt.enemies.push({
       id: rt.nextUid++,

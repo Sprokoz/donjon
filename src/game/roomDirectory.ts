@@ -28,6 +28,11 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
   { urls: 'stun:global.stun.twilio.com:3478' },
+  {
+    urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'],
+    username: 'peerjs',
+    credential: 'peerjsp',
+  },
 ];
 
 export class RoomDirectoryClient {
@@ -257,6 +262,16 @@ export class RoomDirectoryClient {
   private startHeartbeat() {
     this.heartbeatTimer = window.setInterval(() => {
       if (this.destroyed) return;
+      if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+        try {
+          this.peer.reconnect();
+        } catch {
+          // ignore
+        }
+      }
+      if (!this.isAnchor && (!this.anchorConn || !this.anchorConn.open) && this.reconnectTimer === null) {
+        this.connectOrClaimAnchor();
+      }
       if (this.hostedRoom) {
         this.publishRoom(this.hostedRoom);
       } else {
@@ -266,7 +281,7 @@ export class RoomDirectoryClient {
           this.emitUpdate();
         }
       }
-    }, 8000);
+    }, 6500);
   }
 
   private cleanupPeer() {
@@ -310,7 +325,7 @@ export class RoomDirectoryClient {
     let peer: Peer;
     try {
       peer = new Peer(DIRECTORY_HUB_PEER_ID, {
-        config: { iceServers: ICE_SERVERS },
+        config: { iceServers: ICE_SERVERS, iceCandidatePoolSize: 4 },
       });
     } catch {
       this.scheduleReconnect(2000);
@@ -424,7 +439,7 @@ export class RoomDirectoryClient {
     let clientPeer: Peer;
     try {
       clientPeer = new Peer({
-        config: { iceServers: ICE_SERVERS },
+        config: { iceServers: ICE_SERVERS, iceCandidatePoolSize: 4 },
       });
     } catch {
       this.scheduleReconnect(2000);
@@ -432,6 +447,14 @@ export class RoomDirectoryClient {
     }
     this.peer = clientPeer;
     this.isAnchor = false;
+
+    let openTimeoutId: number | null = null;
+    const clearOpenTimeout = () => {
+      if (openTimeoutId !== null) {
+        window.clearTimeout(openTimeoutId);
+        openTimeoutId = null;
+      }
+    };
 
     clientPeer.on('open', () => {
       if (this.destroyed || this.peer !== clientPeer) return;
@@ -441,7 +464,19 @@ export class RoomDirectoryClient {
       });
       this.anchorConn = conn;
 
+      openTimeoutId = window.setTimeout(() => {
+        if (this.destroyed || this.peer !== clientPeer || this.anchorConn !== conn || conn.open) return;
+        try {
+          conn.close();
+        } catch {
+          // ignore
+        }
+        this.anchorConn = null;
+        this.scheduleReconnect(500 + Math.floor(Math.random() * 500));
+      }, 8000);
+
       conn.on('open', () => {
+        clearOpenTimeout();
         if (this.destroyed || this.anchorConn !== conn) return;
         try {
           conn.send({ type: 'list_rooms' } as DirectoryMessage);
@@ -464,15 +499,27 @@ export class RoomDirectoryClient {
       });
 
       const handleAnchorLost = () => {
+        clearOpenTimeout();
         if (this.destroyed || this.anchorConn !== conn) return;
         this.anchorConn = null;
-        this.scheduleReconnect(200 + Math.floor(Math.random() * 500));
+        this.scheduleReconnect(250 + Math.floor(Math.random() * 500));
       };
       conn.on('close', handleAnchorLost);
       conn.on('error', handleAnchorLost);
     });
 
+    clientPeer.on('disconnected', () => {
+      if (this.destroyed || this.peer !== clientPeer) return;
+      try {
+        clientPeer.reconnect();
+      } catch {
+        clearOpenTimeout();
+        this.scheduleReconnect(1200);
+      }
+    });
+
     clientPeer.on('error', () => {
+      clearOpenTimeout();
       if (this.destroyed || this.peer !== clientPeer) return;
       this.scheduleReconnect(1200 + Math.floor(Math.random() * 600));
     });

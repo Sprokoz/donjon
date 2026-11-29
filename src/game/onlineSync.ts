@@ -77,6 +77,11 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
   { urls: 'stun:global.stun.twilio.com:3478' },
+  {
+    urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'],
+    username: 'peerjs',
+    credential: 'peerjsp',
+  },
 ];
 
 export function generateRoomCode(): string {
@@ -1877,6 +1882,8 @@ export class OnlineSession {
   private callbacks: OnlineSessionCallbacks;
   private destroyed = false;
   private connectTimer: number | null = null;
+  private guestRetryTimer: number | null = null;
+  private guestRetryCount = 0;
   private pingTimer: number | null = null;
   private hostWasConnected = false;
   private hostLastHeardAt = performance.now();
@@ -2106,6 +2113,10 @@ export class OnlineSession {
       window.clearTimeout(this.connectTimer);
       this.connectTimer = null;
     }
+    if (this.guestRetryTimer !== null) {
+      window.clearTimeout(this.guestRetryTimer);
+      this.guestRetryTimer = null;
+    }
     if (this.pingTimer !== null) {
       window.clearInterval(this.pingTimer);
       this.pingTimer = null;
@@ -2159,6 +2170,13 @@ export class OnlineSession {
     if (this.role === 'host') {
       this.pingTimer = window.setInterval(() => {
         if (this.destroyed) return;
+        if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+          try {
+            this.peer.reconnect();
+          } catch {
+            // ignore
+          }
+        }
         const now = performance.now();
         for (const [slotId, slot] of Array.from(this.guests.entries())) {
           if (now - slot.lastHeardAt > 12500) {
@@ -2207,12 +2225,60 @@ export class OnlineSession {
     }
   }
 
+  private dialGuestControl() {
+    if (this.destroyed || this.role !== 'guest' || !this.peer || this.peer.destroyed) return;
+    if (this.peer.disconnected) {
+      try {
+        this.peer.reconnect();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    try {
+      this.hostConn?.close();
+    } catch {
+      // ignore
+    }
+    this.hostConn = null;
+    const targetId = `${PEER_PREFIX}${this.roomCode}`;
+    const ctrlConn = this.peer.connect(targetId, {
+      label: 'ctrl',
+      reliable: true,
+      serialization: 'json',
+      metadata: {
+        channel: 'ctrl',
+        clientUid: this.guestClientUid,
+        roomToken: this.guestRoomToken,
+        playerName: this.guestPlayerName,
+      },
+    });
+    this.attachGuestToHostConnection(ctrlConn, false);
+  }
+
+  private scheduleGuestRetry(): boolean {
+    if (this.destroyed || this.role !== 'guest' || this.hostWasConnected || this.hostConn?.open) return false;
+    if (this.guestRetryCount >= 3) return false;
+    this.guestRetryCount++;
+    if (this.guestRetryTimer !== null) {
+      window.clearTimeout(this.guestRetryTimer);
+    }
+    const delayMs = 1100 + this.guestRetryCount * 500;
+    this.guestRetryTimer = window.setTimeout(() => {
+      this.guestRetryTimer = null;
+      if (!this.destroyed && !this.hostWasConnected && !this.hostConn?.open) {
+        this.dialGuestControl();
+      }
+    }, delayMs);
+    return true;
+  }
+
   private start() {
     this.callbacks.onStatusChange(this.role === 'host' ? 'creating' : 'connecting');
 
     const peerId = this.role === 'host' ? `${PEER_PREFIX}${this.roomCode}` : undefined;
     const peer = new Peer(peerId as string, {
-      config: { iceServers: ICE_SERVERS },
+      config: { iceServers: ICE_SERVERS, iceCandidatePoolSize: 4 },
     });
     this.peer = peer;
 
@@ -2225,7 +2291,7 @@ export class OnlineSession {
           );
           this.destroy();
         }
-      }, 15000);
+      }, 22000);
     }
 
     peer.on('open', () => {
@@ -2234,32 +2300,7 @@ export class OnlineSession {
         this.callbacks.onStatusChange('waiting');
         this.ensurePingLoop();
       } else {
-        const targetId = `${PEER_PREFIX}${this.roomCode}`;
-        const ctrlConn = peer.connect(targetId, {
-          label: 'ctrl',
-          reliable: true,
-          serialization: 'json',
-          metadata: {
-            channel: 'ctrl',
-            clientUid: this.guestClientUid,
-            roomToken: this.guestRoomToken,
-            playerName: this.guestPlayerName,
-          },
-        });
-        this.attachGuestToHostConnection(ctrlConn, false);
-
-        const streamConn = peer.connect(targetId, {
-          label: 'stream',
-          reliable: false,
-          serialization: 'json',
-          metadata: {
-            channel: 'stream',
-            clientUid: this.guestClientUid,
-            roomToken: this.guestRoomToken,
-            playerName: this.guestPlayerName,
-          },
-        });
-        this.attachGuestToHostConnection(streamConn, true);
+        this.dialGuestControl();
       }
     });
 
@@ -2377,11 +2418,16 @@ export class OnlineSession {
 
     peer.on('error', (err) => {
       if (this.destroyed) return;
+      const errType = (err as { type?: string })?.type || '';
+      if (this.role === 'guest' && !this.hostWasConnected && (errType === 'peer-unavailable' || errType === 'network' || errType === 'webrtc')) {
+        if (this.scheduleGuestRetry()) {
+          return;
+        }
+      }
       if (this.connectTimer !== null) {
         window.clearTimeout(this.connectTimer);
         this.connectTimer = null;
       }
-      const errType = (err as { type?: string })?.type || '';
       if (errType === 'unavailable-id') {
         this.callbacks.onStatusChange('error', 'Room code already in use. Regenerating...');
       } else if (errType === 'peer-unavailable') {
@@ -2511,6 +2557,8 @@ export class OnlineSession {
       }
     });
 
+    let connOpened = false;
+
     const handleDrop = () => {
       if (this.destroyed) return;
       if (this.guests.get(slotId)?.conn === conn) {
@@ -2523,10 +2571,24 @@ export class OnlineSession {
         if (this.guests.size === 0) {
           this.callbacks.onStatusChange('waiting');
         }
-        this.callbacks.onPingUpdate?.(this.getPingByPlayer());
-        this.callbacks.onPartnerDisconnect(slotId);
+        if (connOpened) {
+          this.callbacks.onPingUpdate?.(this.getPingByPlayer());
+          this.callbacks.onPartnerDisconnect(slotId);
+        }
       }
     };
+
+    const origOpenHandler = () => {
+      connOpened = true;
+    };
+    conn.on('open', origOpenHandler);
+    if (conn.peerConnection) {
+      conn.peerConnection.addEventListener('iceconnectionstatechange', () => {
+        if (!connOpened && conn.peerConnection?.iceConnectionState === 'failed') {
+          handleDrop();
+        }
+      });
+    }
 
     conn.on('close', handleDrop);
     conn.on('error', handleDrop);
@@ -2560,19 +2622,37 @@ export class OnlineSession {
     this.hostConn = conn;
 
     conn.on('open', () => {
-      if (this.destroyed) return;
+      if (this.destroyed || this.hostConn !== conn) return;
       if (this.connectTimer !== null) {
         window.clearTimeout(this.connectTimer);
         this.connectTimer = null;
+      }
+      if (this.guestRetryTimer !== null) {
+        window.clearTimeout(this.guestRetryTimer);
+        this.guestRetryTimer = null;
       }
       this.hostLastHeardAt = performance.now();
       this.hostWasConnected = true;
       this.ensurePingLoop();
       this.callbacks.onStatusChange('connected');
+      window.setTimeout(() => {
+        if (!this.destroyed && this.hostConn === conn && conn.open) {
+          this.dialGuestStream();
+        }
+      }, 60);
     });
 
+    if (conn.peerConnection) {
+      conn.peerConnection.addEventListener('iceconnectionstatechange', () => {
+        if (this.destroyed || this.hostConn !== conn) return;
+        if (!this.hostWasConnected && conn.peerConnection?.iceConnectionState === 'failed') {
+          this.scheduleGuestRetry();
+        }
+      });
+    }
+
     conn.on('data', (raw) => {
-      if (this.destroyed || !raw || typeof raw !== 'object') return;
+      if (this.destroyed || this.hostConn !== conn || !raw || typeof raw !== 'object') return;
       this.hostLastHeardAt = performance.now();
       const msg = raw as OnlineMessage;
       if (msg.type === 'ping') {
@@ -2611,9 +2691,12 @@ export class OnlineSession {
     });
 
     conn.on('close', () => {
-      if (this.destroyed) return;
-      this.clearTimers();
+      if (this.destroyed || this.hostConn !== conn) return;
       const wasConnected = this.hostWasConnected;
+      if (!wasConnected && this.scheduleGuestRetry()) {
+        return;
+      }
+      this.clearTimers();
       this.hostWasConnected = false;
       this.hostConn = null;
       try {
@@ -2625,12 +2708,15 @@ export class OnlineSession {
       if (wasConnected) {
         this.callbacks.onPartnerDisconnect(1);
       } else {
-        this.callbacks.onStatusChange('error', 'Host closed the connection.');
+        this.callbacks.onStatusChange('error', 'Could not reach host (NAT/connection closed).');
       }
     });
 
     conn.on('error', () => {
-      if (this.destroyed) return;
+      if (this.destroyed || this.hostConn !== conn) return;
+      if (!this.hostWasConnected && this.scheduleGuestRetry()) {
+        return;
+      }
       this.clearTimers();
       if (this.hostWasConnected) {
         this.hostWasConnected = false;

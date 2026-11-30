@@ -34,6 +34,7 @@ import {
   Snowflake,
   Sparkles,
   Target,
+  PackageOpen,
 } from 'lucide-react';
 import {
   BOONS_CATALOG,
@@ -52,6 +53,7 @@ import {
   HeroClassId,
   HudSettings,
   HudSnapshot,
+  MAX_INVENTORY_SLOTS,
   MobileSkillAimState,
   PlayerHudState,
   PlayerId,
@@ -91,6 +93,7 @@ interface GameHudProps {
   onUsePotion?: () => void;
   onOpenInventory?: () => void;
   onOpenShop?: () => void;
+  onOpenChest?: (chestId: number) => void;
   onNextTutorialStep?: () => void;
   onExitTutorial?: () => void;
   onSkipIntro?: () => void;
@@ -582,6 +585,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onUsePotion,
   onOpenInventory,
   onOpenShop,
+  onOpenChest,
   onNextTutorialStep,
   onExitTutorial,
   onSkipIntro,
@@ -714,7 +718,9 @@ export const GameHud: React.FC<GameHudProps> = ({
     localPlayer.potionCooldown <= 0 &&
     localPlayer.hp < localPlayer.maxHp &&
     localPlayer.state === 'alive';
+  const lootBagCount = (localPlayer.lootBag || []).length;
   const bagCount = (localPlayer.scrollBag || []).length;
+  const usedBagSlots = lootBagCount + bagCount;
 
   // Cooldown completion flash detection for Dash, Skills 1..4, and Crimson Flask
   const [flashGen, setFlashGen] = useState<Record<string, number>>({});
@@ -1705,6 +1711,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           onUsePotion={onUsePotion}
           onOpenInventory={hud.isOnlineCampaign ? onOpenInventory : undefined}
           onOpenShop={hud.isOnlineCampaign ? onOpenShop : undefined}
+          onOpenChest={hud.isOnlineCampaign ? onOpenChest : undefined}
           onSkipIntro={onSkipIntro}
         />
       ) : (
@@ -1716,24 +1723,45 @@ export const GameHud: React.FC<GameHudProps> = ({
               transformOrigin: 'bottom center',
             }}
           >
-          {/* Left Side Utility Circles: Bag [I] + Merchant [E] */}
-          {hud.isOnlineCampaign && !hud.isTutorial && (onOpenInventory || (localPlayer.nearMerchant && onOpenShop)) && (
+          {/* Left Side Utility Circles: Bag [I] + Chest [E] + Merchant [E] */}
+          {hud.isOnlineCampaign && !hud.isTutorial && (onOpenInventory || (localPlayer.nearMerchant && onOpenShop) || (localPlayer.nearbyChestId != null && onOpenChest)) && (
             <div className="flex items-center gap-2 shrink-0">
               {onOpenInventory && (
                 <button
                   type="button"
                   onClick={() => onOpenInventory()}
                   className="relative group pb-1 cursor-pointer focus:outline-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.88)]"
-                  title={`Open Weapon & Scroll Bag [I] (${bagCount}/8)`}
+                  title={`Open Inventory [I] · Bag ${usedBagSlots}/${MAX_INVENTORY_SLOTS} (${lootBagCount} Loot, ${bagCount} Scrolls)${(localPlayer.recallRelics || 0) > 0 ? ` · ${localPlayer.recallRelics} Recall Relic(s)` : ''}`}
                 >
                   <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 border-[#8c7047] bg-gradient-to-b from-stone-800/95 to-stone-950/95 flex items-center justify-center shadow-[inset_0_0_10px_rgba(0,0,0,0.8)] group-hover:border-amber-400 transition-colors">
                     <Briefcase className="w-4 h-4 text-amber-300" />
                   </div>
                   <span className="absolute -top-0.5 -right-1 px-1 rounded-sm bg-purple-950 border border-purple-400/70 font-mono-num text-[8px] font-bold text-purple-200 tabular-nums leading-tight">
-                    {bagCount}/8
+                    {usedBagSlots}/{MAX_INVENTORY_SLOTS}
                   </span>
+                  {(localPlayer.recallRelics || 0) > 0 && (
+                    <span className="absolute -top-0.5 -left-1 px-1 rounded-sm bg-cyan-950 border border-cyan-400/80 font-mono-num text-[8px] font-bold text-cyan-200 tabular-nums leading-tight">
+                      ◈{localPlayer.recallRelics}
+                    </span>
+                  )}
                   <span className="absolute bottom-0 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-sm bg-[#161219] border border-[#8c7047] font-mono-num text-[8px] font-bold text-amber-200 leading-none">
                     I
+                  </span>
+                </button>
+              )}
+
+              {localPlayer.nearbyChestId != null && onOpenChest && (
+                <button
+                  type="button"
+                  onClick={() => onOpenChest(localPlayer.nearbyChestId!)}
+                  className="relative group pb-1 cursor-pointer focus:outline-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.88)]"
+                  title="Inspect / Loot Chest [E]"
+                >
+                  <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 border-amber-400 bg-gradient-to-b from-amber-900/95 to-stone-950/95 flex items-center justify-center shadow-[0_0_14px_rgba(251,191,36,0.55)]">
+                    <PackageOpen className="w-4 h-4 text-amber-200" />
+                  </div>
+                  <span className="absolute bottom-0 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-sm bg-amber-950 border border-amber-400 font-mono-num text-[8px] font-bold text-amber-200 leading-none">
+                    E
                   </span>
                 </button>
               )}

@@ -1,0 +1,107 @@
+{
+  "entities": {
+    "UserAccountProfile": {
+      "title": "User Account Profile",
+      "description": "Persistent player account storing Souls balance, unlocked cosmetics and skill VFX, equipped gear, preferred hero/weapon loadout, and lifetime progression stats.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "In-game display name for the player.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "souls": {
+          "type": "integer",
+          "description": "Spendable Souls currency earned from runs and extracted dungeon loot."
+        },
+        "unlockedCosmetics": {
+          "type": "array",
+          "description": "Bounded list of unlocked cosmetic accessory IDs."
+        },
+        "equippedCosmetic": {
+          "type": "string",
+          "description": "Currently equipped cosmetic ID or null.",
+          "maxLength": 40
+        },
+        "unlockedSkillEffects": {
+          "type": "array",
+          "description": "Bounded list of unlocked skill VFX theme IDs."
+        },
+        "equippedSkillEffect": {
+          "type": "string",
+          "description": "Currently equipped skill VFX ID or null.",
+          "maxLength": 40
+        },
+        "totalRuns": {
+          "type": "integer",
+          "description": "Total completed or wiped dungeon runs."
+        },
+        "totalChestsOpened": {
+          "type": "integer",
+          "description": "Lifetime chests opened."
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Highest run score achieved."
+        },
+        "highestFloor": {
+          "type": "integer",
+          "description": "Highest dungeon floor reached."
+        },
+        "preferredHeroClass": {
+          "type": "string",
+          "description": "Last selected Hero Class ID.",
+          "enum": ["ronin", "phantom", "vanguard", "volt"]
+        },
+        "preferredWeaponId": {
+          "type": "string",
+          "description": "Last selected starting Weapon Class ID.",
+          "enum": ["holy_staff", "tank_shield", "assassin_blades", "warrior_greatsword", "ranger_bow"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account profile was last saved."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "souls",
+        "unlockedCosmetics",
+        "equippedCosmetic",
+        "unlockedSkillEffects",
+        "equippedSkillEffect",
+        "totalRuns",
+        "totalChestsOpened",
+        "bestScore",
+        "highestFloor",
+        "preferredHeroClass",
+        "preferredWeaponId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserAccountProfile"
+      },
+      "description": "Owner-only player account document storing Souls balance, unlocked cosmetics/VFX, and progression stats."
+    }
+  }
+}

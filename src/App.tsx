@@ -3,6 +3,7 @@ import { GameHud } from './components/GameHud';
 import {
   BoonDraftModal,
   CheatsModal,
+  ChestLootModal,
   ControlsModal,
   CreditsModal,
   EndScreenModal,
@@ -29,19 +30,24 @@ import {
   cheatClearOrExpose,
   cheatHealParty,
   cheatWarpBoss,
+  claimChestEntry,
   clearOnlineCheckpoint,
   computeRank,
   createInitialGameRuntime,
   disconnectOnlinePlayerSlot,
+  dropBagLoot,
   dropBagScroll,
   dropEquippedWeapon,
+  dropRecallRelic,
   extractHudSnapshot,
   GameRuntime,
   getBoonChoices,
+  initiateRecallVote,
   kickOnlinePlayerSlot,
   loadLeaderboard,
   loadOnlineCheckpoint,
   OnlineCampaignCheckpoint,
+  openChestById,
   purchaseShopItemById,
   restoreOnlinePlayerSlot,
   saveLeaderboardEntry,
@@ -79,6 +85,16 @@ import {
 import { clearRendererCaches, getEffectiveCamera, renderGame } from './game/renderer';
 import { SfxSyncEvent, soundEngine } from './game/soundEngine';
 import { computeRunSoulsAward, loadSoulsProfile, saveSoulsProfile, SoulsProfile } from './game/cosmetics';
+import type { User } from 'firebase/auth';
+import {
+  isFirebaseConfigured,
+  loadOrMergeCloudAccount,
+  saveCloudAccountProfile,
+  setLastSyncedUid,
+  signInWithGoogleAccount,
+  signOutAccount,
+  subscribeToAuth,
+} from './firebase';
 import {
   AppScreen,
   BoonDef,
@@ -102,6 +118,7 @@ import {
   LobbyPlayerInfo,
   MobileSkillAimState,
   PlayerId,
+  LootItem,
   RunSummary,
   SkillEffectId,
   StageKey,
@@ -116,6 +133,55 @@ const NET_OPT_STORAGE_KEY = 'dungeon_bouncer_net_opt_v1';
 const HUD_SETTINGS_STORAGE_KEY = 'dungeon_bouncer_hud_settings_v1';
 const MOBILE_MODE_STORAGE_KEY = 'dungeon_bouncer_mobile_mode_v1';
 const AUDIO_SETTINGS_STORAGE_KEY = 'dungeon_bouncer_audio_v1';
+const REJOIN_ROOM_STORAGE_KEY = 'dungeon_bouncer_active_room_v1';
+
+interface RejoinRoomHint {
+  code: string;
+  mode: GameMode;
+  difficulty: DifficultyKey;
+  ts?: number;
+}
+
+function loadRejoinRoomHint(): { code: string; mode: GameMode; difficulty: DifficultyKey } | null {
+  try {
+    const raw = localStorage.getItem(REJOIN_ROOM_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RejoinRoomHint>;
+    if (!parsed.code || typeof parsed.code !== 'string') return null;
+    if (typeof parsed.ts === 'number' && Date.now() - parsed.ts > 2 * 60 * 60 * 1000) {
+      localStorage.removeItem(REJOIN_ROOM_STORAGE_KEY);
+      return null;
+    }
+    return {
+      code: sanitizeRoomCode(parsed.code),
+      mode: parsed.mode || 'campaign',
+      difficulty: parsed.difficulty || 'medium',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveRejoinRoomHint(code: string, mode: GameMode, difficulty: DifficultyKey) {
+  try {
+    const clean = sanitizeRoomCode(code);
+    if (clean.length < 4) return;
+    localStorage.setItem(
+      REJOIN_ROOM_STORAGE_KEY,
+      JSON.stringify({ code: clean, mode, difficulty, ts: Date.now() })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function clearRejoinRoomHint() {
+  try {
+    localStorage.removeItem(REJOIN_ROOM_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 interface SavedAudioSettings {
   musicVol: number;
@@ -273,6 +339,11 @@ export default function App() {
   const [savedCheckpoint, setSavedCheckpoint] = useState<OnlineCampaignCheckpoint | null>(() =>
     loadOnlineCheckpoint()
   );
+  const [rejoinRoomHint, setRejoinRoomHint] = useState<{
+    code: string;
+    mode: GameMode;
+    difficulty: DifficultyKey;
+  } | null>(() => loadRejoinRoomHint());
 
   const [localPlayerId, setLocalPlayerId] = useState<PlayerId>(1);
   const [localReady, setLocalReady] = useState<boolean>(false);
@@ -326,6 +397,14 @@ export default function App() {
   const [controls, setControls] = useState<ControlsConfig>(loadSavedControls);
   const [hudSettings, setHudSettings] = useState<HudSettings>(loadSavedHudSettings);
   const [soulsProfile, setSoulsProfile] = useState<SoulsProfile>(loadSoulsProfile);
+  const [accountUser, setAccountUser] = useState<{ uid: string; displayName: string } | null>(null);
+  const [accountSyncStatus, setAccountSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const [cloudStats, setCloudStats] = useState<{
+    bestScore: number;
+    highestFloor: number;
+    totalRuns: number;
+  } | null>(null);
   const [showSoulShopModal, setShowSoulShopModal] = useState(false);
   const [partyResetSignal, setPartyResetSignal] = useState(0);
   const [optimizingState, setOptimizingState] = useState<{
@@ -339,6 +418,8 @@ export default function App() {
   const [showTutorialModal, setShowTutorialModal] = useState(false);
   const [showInventoryModal, setShowInventoryModal] = useState(false);
   const [showShopModal, setShowShopModal] = useState(false);
+  const [activeChestId, setActiveChestId] = useState<number | null>(null);
+  const [extractedLootSold, setExtractedLootSold] = useState(false);
   const [showUpdatesModal, setShowUpdatesModal] = useState(false);
   const [showSuggestionsModal, setShowSuggestionsModal] = useState(false);
   const [showCreditsModal, setShowCreditsModal] = useState(false);
@@ -429,6 +510,8 @@ export default function App() {
   const pingByPlayerRef = useRef(pingByPlayer);
   const showInventoryModalRef = useRef(showInventoryModal);
   const showShopModalRef = useRef(showShopModal);
+  const activeChestIdRef = useRef<number | null>(activeChestId);
+  const prevNearbyChestOpenedRef = useRef<Record<number, boolean>>({});
   const hudRef = useRef<HudSnapshot | null>(hud);
   const optimizeConnectionRef = useRef<boolean>(optimizeConnection);
   const roomCodeRef = useRef<string>(roomCode);
@@ -442,6 +525,13 @@ export default function App() {
   const mouseClientRef = useRef<{ x: number; y: number } | null>(null);
   const soulsProfileRef = useRef<SoulsProfile>(soulsProfile);
   const runRewardedRef = useRef<boolean>(false);
+  const accountUserRef = useRef<{ uid: string; displayName: string } | null>(null);
+  const cloudSyncReadyRef = useRef<boolean>(false);
+  const cloudStatsRef = useRef<{ bestScore: number; highestFloor: number }>({
+    bestScore: 0,
+    highestFloor: 0,
+  });
+  const countedChestIdsRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     hudSettingsRef.current = hudSettings;
@@ -464,10 +554,200 @@ export default function App() {
     soulsProfileRef.current = soulsProfile;
   }, [soulsProfile]);
 
-  const handleUpdateSoulsProfile = useCallback((next: SoulsProfile) => {
-    const saved = saveSoulsProfile(next);
+  const syncCloudAccountNow = useCallback(async (overrideSouls?: SoulsProfile) => {
+    const user = accountUserRef.current;
+    if (!user || !cloudSyncReadyRef.current || !isFirebaseConfigured) return;
+    const sp = overrideSouls ?? soulsProfileRef.current;
+    setAccountSyncStatus('syncing');
+    try {
+      const savedCloud = await saveCloudAccountProfile(user.uid, {
+        uid: user.uid,
+        displayName: localPlayerNameRef.current.trim() || user.displayName || 'Slayer',
+        souls: sp.souls,
+        unlockedCosmetics: sp.unlockedCosmetics,
+        equippedCosmetic: sp.equippedCosmetic,
+        unlockedSkillEffects: sp.unlockedSkillEffects,
+        equippedSkillEffect: sp.equippedSkillEffect,
+        totalRuns: sp.totalRuns,
+        totalChestsOpened: sp.totalChestsOpened,
+        bestScore: cloudStatsRef.current.bestScore,
+        highestFloor: cloudStatsRef.current.highestFloor,
+        preferredHeroClass: playerClassesRef.current[1] || 'ronin',
+        preferredWeaponId: playerWeaponsRef.current[1] || 'warrior_greatsword',
+      });
+      setCloudStats({
+        bestScore: savedCloud.bestScore,
+        highestFloor: savedCloud.highestFloor,
+        totalRuns: savedCloud.totalRuns,
+      });
+      setAccountError(null);
+      setAccountSyncStatus('synced');
+    } catch {
+      setAccountSyncStatus('error');
+      setAccountError('Could not save progress to cloud.');
+    }
+  }, []);
+
+  const handleUpdateSoulsProfile = useCallback(
+    (next: SoulsProfile) => {
+      const saved = saveSoulsProfile(next);
+      soulsProfileRef.current = saved;
+      setSoulsProfile(saved);
+      if (accountUserRef.current && cloudSyncReadyRef.current) {
+        setCloudStats((prev) =>
+          prev
+            ? {
+                ...prev,
+                totalRuns: saved.totalRuns,
+                bestScore: cloudStatsRef.current.bestScore,
+                highestFloor: cloudStatsRef.current.highestFloor,
+              }
+            : prev
+        );
+        void syncCloudAccountNow(saved);
+      }
+    },
+    [syncCloudAccountNow]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = subscribeToAuth(async (firebaseUser: User | null) => {
+      if (cancelled) return;
+      if (!firebaseUser) {
+        cloudSyncReadyRef.current = false;
+        accountUserRef.current = null;
+        setAccountUser(null);
+        setCloudStats(null);
+        setAccountSyncStatus('idle');
+        return;
+      }
+
+      setAccountSyncStatus('syncing');
+      setAccountError(null);
+      try {
+        const localBest = leaderboard.reduce((m, entry) => Math.max(m, entry.score || 0), 0);
+        const cloud = await loadOrMergeCloudAccount(firebaseUser, {
+          soulsProfile: soulsProfileRef.current,
+          displayName: localPlayerNameRef.current,
+          preferredHeroClass: playerClassesRef.current[1] || 'ronin',
+          preferredWeaponId: playerWeaponsRef.current[1] || 'warrior_greatsword',
+          bestScore: Math.max(localBest, cloudStatsRef.current.bestScore),
+          highestFloor: cloudStatsRef.current.highestFloor,
+        });
+        if (cancelled) return;
+
+        const nextSouls: SoulsProfile = {
+          souls: cloud.souls,
+          unlockedCosmetics: cloud.unlockedCosmetics,
+          equippedCosmetic: cloud.equippedCosmetic,
+          unlockedSkillEffects: cloud.unlockedSkillEffects,
+          equippedSkillEffect: cloud.equippedSkillEffect,
+          totalRuns: cloud.totalRuns,
+          totalChestsOpened: cloud.totalChestsOpened,
+        };
+        const savedLocal = saveSoulsProfile(nextSouls);
+        soulsProfileRef.current = savedLocal;
+        setSoulsProfile(savedLocal);
+
+        cloudStatsRef.current = {
+          bestScore: cloud.bestScore,
+          highestFloor: cloud.highestFloor,
+        };
+        setCloudStats({
+          bestScore: cloud.bestScore,
+          highestFloor: cloud.highestFloor,
+          totalRuns: cloud.totalRuns,
+        });
+
+        const curName = localPlayerNameRef.current.trim();
+        if (!curName || curName === 'Player' || curName === 'Player 1') {
+          const nextName = cloud.displayName.slice(0, 14);
+          setLocalPlayerName(nextName);
+          localPlayerNameRef.current = nextName;
+          try {
+            localStorage.setItem(PLAYER_NAME_STORAGE_KEY, nextName);
+          } catch {
+            // ignore storage errors
+          }
+        }
+        setPlayerClasses((prev) => ({ ...prev, 1: cloud.preferredHeroClass }));
+        setPlayerWeapons((prev) => ({ ...prev, 1: cloud.preferredWeaponId }));
+
+        const userSummary = { uid: cloud.uid, displayName: cloud.displayName };
+        accountUserRef.current = userSummary;
+        setAccountUser(userSummary);
+        cloudSyncReadyRef.current = true;
+        setAccountSyncStatus('synced');
+      } catch {
+        if (cancelled) return;
+        cloudSyncReadyRef.current = false;
+        setAccountSyncStatus('error');
+        setAccountError('Could not load cloud save. Try signing in again.');
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+    // Subscribe once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!accountUser || !cloudSyncReadyRef.current) return;
+    const timer = window.setTimeout(() => {
+      void syncCloudAccountNow();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [accountUser, localPlayerName, playerClasses, playerWeapons, syncCloudAccountNow]);
+
+  const handleSignInGoogle = useCallback(async () => {
+    setAccountError(null);
+    setAccountSyncStatus('syncing');
+    try {
+      await signInWithGoogleAccount();
+    } catch (err: unknown) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAccountSyncStatus('idle');
+        return;
+      }
+      setAccountSyncStatus('error');
+      setAccountError(
+        code === 'auth/popup-blocked'
+          ? 'Sign-in popup was blocked — allow popups for this site and try again.'
+          : 'Google sign-in failed. Please try again.'
+      );
+    }
+  }, []);
+
+  const handleSignOutAccount = useCallback(async () => {
+    setAccountError(null);
+    cloudSyncReadyRef.current = false;
+    accountUserRef.current = null;
+    setLastSyncedUid(null);
+    try {
+      await signOutAccount();
+    } catch {
+      // continue local reset even if remote signout had transient error
+    }
+    const blankProfile: SoulsProfile = {
+      souls: 0,
+      unlockedCosmetics: [],
+      equippedCosmetic: null,
+      unlockedSkillEffects: [],
+      equippedSkillEffect: null,
+      totalRuns: 0,
+      totalChestsOpened: 0,
+    };
+    const saved = saveSoulsProfile(blankProfile);
     soulsProfileRef.current = saved;
     setSoulsProfile(saved);
+    cloudStatsRef.current = { bestScore: 0, highestFloor: 0 };
+    setCloudStats(null);
+    setAccountUser(null);
+    setAccountSyncStatus('idle');
   }, []);
 
   useEffect(() => {
@@ -483,6 +763,10 @@ export default function App() {
   }, [showShopModal]);
 
   useEffect(() => {
+    activeChestIdRef.current = activeChestId;
+  }, [activeChestId]);
+
+  useEffect(() => {
     hudRef.current = hud;
   }, [hud]);
 
@@ -490,6 +774,8 @@ export default function App() {
     if (screen !== 'PLAYING') {
       setShowInventoryModal(false);
       setShowShopModal(false);
+      setActiveChestId(null);
+      activeChestIdRef.current = null;
     }
   }, [screen]);
 
@@ -971,8 +1257,22 @@ export default function App() {
         cheated,
       });
 
+      const extracted = Boolean(rt.extracted);
+      const isExtractedOrVictory = victory || extracted;
+      const extractedLootByPlayer: Record<number, LootItem[]> = {};
+      const lostLootByPlayer: Record<number, LootItem[]> = {};
+      for (const pl of rt.players) {
+        if (pl.isBot || !pl.lootBag || pl.lootBag.length === 0) continue;
+        if (isExtractedOrVictory) {
+          extractedLootByPlayer[pl.id] = pl.lootBag.map((it) => ({ ...it }));
+        } else {
+          lostLootByPlayer[pl.id] = pl.lootBag.map((it) => ({ ...it }));
+        }
+      }
+
       const base = {
-        victory,
+        victory: isExtractedOrVictory,
+        extracted,
         score: Math.round(rt.score),
         elapsedSeconds: rt.elapsedSeconds,
         maxCombo: rt.maxCombo,
@@ -986,10 +1286,22 @@ export default function App() {
         bossesDefeated,
         soulsEarned: award.totalSouls,
         soulsBreakdown: award.breakdown,
+        extractedLootByPlayer: Object.keys(extractedLootByPlayer).length > 0 ? extractedLootByPlayer : undefined,
+        lostLootByPlayer: Object.keys(lostLootByPlayer).length > 0 ? lostLootByPlayer : undefined,
       };
       const summary: RunSummary = {
         ...base,
         rank: computeRank(base),
+      };
+
+      const finalScore = Math.round(rt.score);
+      const reachedFloor = Math.max(1, rt.floorNumber || 1);
+      const statsImproved =
+        finalScore > cloudStatsRef.current.bestScore ||
+        reachedFloor > cloudStatsRef.current.highestFloor;
+      cloudStatsRef.current = {
+        bestScore: Math.max(cloudStatsRef.current.bestScore, finalScore),
+        highestFloor: Math.max(cloudStatsRef.current.highestFloor, reachedFloor),
       };
 
       if (!runRewardedRef.current) {
@@ -1001,17 +1313,22 @@ export default function App() {
             souls: cur.souls + award.totalSouls,
             totalRuns: cur.totalRuns + 1,
           });
+        } else if (statsImproved && accountUserRef.current && cloudSyncReadyRef.current) {
+          void syncCloudAccountNow();
         }
       }
 
+      setExtractedLootSold(false);
+      setActiveChestId(null);
+      activeChestIdRef.current = null;
       const updatedBoard = saveLeaderboardEntry(summary);
       setLeaderboard(updatedBoard);
       setRunSummary(summary);
-      const nextScreen: AppScreen = victory ? 'VICTORY' : 'GAME_OVER';
+      const nextScreen: AppScreen = isExtractedOrVictory ? 'VICTORY' : 'GAME_OVER';
       setScreen(nextScreen);
       broadcastScreenMessage({ type: 'screen', screen: nextScreen, summary });
     },
-    [broadcastScreenMessage, handleUpdateSoulsProfile]
+    [broadcastScreenMessage, handleUpdateSoulsProfile, syncCloudAccountNow]
   );
 
   const launchStageTransition = useCallback(
@@ -1142,6 +1459,7 @@ export default function App() {
     }
 
     runRewardedRef.current = false;
+    countedChestIdsRef.current.clear();
     setLocalModalPid(1);
     const cpToUse = resumeFromCheckpoint && isOnlineCampaignCheckpoint ? savedCheckpoint : null;
     const rt = createInitialGameRuntime({
@@ -1181,6 +1499,10 @@ export default function App() {
     setRunSummary(null);
     setPausedBy(undefined);
     setDisconnectModal(null);
+    setActiveChestId(null);
+    activeChestIdRef.current = null;
+    prevNearbyChestOpenedRef.current = {};
+    setExtractedLootSold(false);
     setHud(extractHudSnapshot(rt));
     setScreen('PLAYING');
 
@@ -1243,6 +1565,10 @@ export default function App() {
     setBoonDraftState(null);
     setTransitionTarget(null);
     setRunSummary(null);
+    setActiveChestId(null);
+    activeChestIdRef.current = null;
+    prevNearbyChestOpenedRef.current = {};
+    setExtractedLootSold(false);
     setHud(extractHudSnapshot(rt));
     setScreen('PLAYING');
   }, [playerColors, playerClasses, localPlayerName]);
@@ -1479,7 +1805,7 @@ export default function App() {
           const rt = runtimeRef.current;
           const gp = rt?.players.find((pl) => pl.id === fromPlayerId);
           if (rt && gp) {
-            dropBagScroll(rt, gp, msg.scrollId);
+            dropBagScroll(rt, gp, msg.scrollId, msg.dropAll);
             setHud(extractHudSnapshot(rt));
           }
         } else if (msg.action === 'buy_shop_item') {
@@ -1488,6 +1814,77 @@ export default function App() {
           if (rt && gp) {
             purchaseShopItemById(rt, gp, msg.itemId);
             setHud(extractHudSnapshot(rt));
+          }
+        } else if (msg.action === 'open_chest') {
+          const rt = runtimeRef.current;
+          const gp = rt?.players.find((pl) => pl.id === fromPlayerId);
+          if (rt && gp && openChestById(rt, gp, msg.chestId)) {
+            setHud(extractHudSnapshot(rt));
+            if (onlineSessionRef.current?.isConnected()) {
+              const sfx = pendingSfxRef.current.splice(0);
+              onlineSessionRef.current.send({
+                type: 'sync',
+                snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
+                sfx,
+              });
+            }
+          }
+        } else if (msg.action === 'claim_chest_entry') {
+          const rt = runtimeRef.current;
+          const gp = rt?.players.find((pl) => pl.id === fromPlayerId);
+          if (rt && gp) {
+            claimChestEntry(rt, gp, msg.chestId, msg.entryId, msg.swapDropLootUid);
+            setHud(extractHudSnapshot(rt));
+            if (onlineSessionRef.current?.isConnected()) {
+              const sfx = pendingSfxRef.current.splice(0);
+              onlineSessionRef.current.send({
+                type: 'sync',
+                snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
+                sfx,
+              });
+            }
+          }
+        } else if (msg.action === 'drop_loot') {
+          const rt = runtimeRef.current;
+          const gp = rt?.players.find((pl) => pl.id === fromPlayerId);
+          if (rt && gp && dropBagLoot(rt, gp, msg.lootUid, msg.dropAll)) {
+            setHud(extractHudSnapshot(rt));
+            if (onlineSessionRef.current?.isConnected()) {
+              const sfx = pendingSfxRef.current.splice(0);
+              onlineSessionRef.current.send({
+                type: 'sync',
+                snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
+                sfx,
+              });
+            }
+          }
+        } else if (msg.action === 'drop_recall_relic') {
+          const rt = runtimeRef.current;
+          const gp = rt?.players.find((pl) => pl.id === fromPlayerId);
+          if (rt && gp && dropRecallRelic(rt, gp)) {
+            setHud(extractHudSnapshot(rt));
+            if (onlineSessionRef.current?.isConnected()) {
+              const sfx = pendingSfxRef.current.splice(0);
+              onlineSessionRef.current.send({
+                type: 'sync',
+                snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
+                sfx,
+              });
+            }
+          }
+        } else if (msg.action === 'start_recall_vote') {
+          const rt = runtimeRef.current;
+          const gp = rt?.players.find((pl) => pl.id === fromPlayerId);
+          if (rt && gp && initiateRecallVote(rt, gp)) {
+            setHud(extractHudSnapshot(rt));
+            if (onlineSessionRef.current?.isConnected()) {
+              const sfx = pendingSfxRef.current.splice(0);
+              onlineSessionRef.current.send({
+                type: 'sync',
+                snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
+                sfx,
+              });
+            }
           }
         } else if (msg.action === 'switch_practice_weapon') {
           const rt = runtimeRef.current;
@@ -1580,6 +1977,11 @@ export default function App() {
         setGuestLobbyRoster(msg.roster);
         setDifficulty(msg.difficulty);
         setMode(msg.mode);
+        const curCode = lastRoomCodeRef.current || roomCodeRef.current;
+        if (curCode) {
+          saveRejoinRoomHint(curCode, msg.mode, msg.difficulty);
+          setRejoinRoomHint({ code: curCode, mode: msg.mode, difficulty: msg.difficulty });
+        }
         const pingMap: Record<number, number | null> = {};
         const colMap: Record<number, ColorOption> = { ...playerColorsRef.current };
         const clsMap: Record<number, HeroClassId> = { ...playerClassesRef.current };
@@ -1645,6 +2047,8 @@ export default function App() {
         }
         if (msg.screen === 'PLAYING') {
           runRewardedRef.current = false;
+          countedChestIdsRef.current.clear();
+          setExtractedLootSold(false);
           setBoonDraftState(null);
           setTransitionTarget(null);
           setRunSummary(null);
@@ -1652,6 +2056,9 @@ export default function App() {
           if (screenRef.current === 'HERO_SETUP') {
             guestDisplayRtRef.current = null;
             guestAppliedSeqRef.current = 0;
+            setActiveChestId(null);
+            activeChestIdRef.current = null;
+            prevNearbyChestOpenedRef.current = {};
           }
           setScreen('PLAYING');
         } else if (msg.screen === 'PAUSED') {
@@ -1665,6 +2072,18 @@ export default function App() {
           setTransitionTarget(msg.transitionTarget || null);
           setScreen('STAGE_TRANSITION');
         } else if ((msg.screen === 'GAME_OVER' || msg.screen === 'VICTORY') && msg.summary) {
+          setExtractedLootSold(false);
+          setActiveChestId(null);
+          activeChestIdRef.current = null;
+          const gScore = Math.round(msg.summary.score || 0);
+          const gFloor = Math.max(1, guestDisplayRtRef.current?.floorNumber || 1);
+          const gStatsImproved =
+            gScore > cloudStatsRef.current.bestScore ||
+            gFloor > cloudStatsRef.current.highestFloor;
+          cloudStatsRef.current = {
+            bestScore: Math.max(cloudStatsRef.current.bestScore, gScore),
+            highestFloor: Math.max(cloudStatsRef.current.highestFloor, gFloor),
+          };
           if (!runRewardedRef.current) {
             runRewardedRef.current = true;
             const earned = Math.max(0, Math.round(msg.summary.soulsEarned || 0));
@@ -1675,6 +2094,8 @@ export default function App() {
                 souls: cur.souls + earned,
                 totalRuns: cur.totalRuns + 1,
               });
+            } else if (gStatsImproved && accountUserRef.current && cloudSyncReadyRef.current) {
+              void syncCloudAccountNow();
             }
           }
           setRunSummary(msg.summary);
@@ -1753,6 +2174,8 @@ export default function App() {
               playerName: existingCfg?.playerName || rt.playerNames[playerId],
               colorHex: defaultCol,
               heroClass: defaultCls,
+              cosmeticId: existingCfg?.cosmeticId ?? null,
+              skillEffectId: existingCfg?.skillEffectId ?? null,
             });
             soundEngine.setSfxBroadcastHook((ev) => {
               pendingSfxRef.current.push(ev);
@@ -1858,6 +2281,8 @@ export default function App() {
       lastRoomCodeRef.current = code;
       setJoinInput(code);
       setOnlineError(null);
+      saveRejoinRoomHint(code, modeRef.current, difficultyRef.current);
+      setRejoinRoomHint({ code, mode: modeRef.current, difficulty: difficultyRef.current });
       if (!preserveMidRun) setLocalReady(false);
 
       const session = new OnlineSession(
@@ -1892,6 +2317,8 @@ export default function App() {
           },
           onMessage: (msg, fromId) => guestMessageHandlerRef.current(msg, fromId),
           onKicked: (reason) => {
+            clearRejoinRoomHint();
+            setRejoinRoomHint(null);
             setDisconnectModal(null);
             setOnlineStatus('error');
             setOnlineError(reason);
@@ -2059,6 +2486,8 @@ export default function App() {
     (next: CoopMode) => {
       if (next !== 'online') {
         destroyOnlineSession();
+        clearRejoinRoomHint();
+        setRejoinRoomHint(null);
       }
       setCoopMode(next);
     },
@@ -2069,6 +2498,8 @@ export default function App() {
     (role: 'host' | 'guest') => {
       if (role === onlineLobbyRole) return;
       destroyOnlineSession();
+      clearRejoinRoomHint();
+      setRejoinRoomHint(null);
       setOnlineLobbyRole(role);
     },
     [onlineLobbyRole, destroyOnlineSession]
@@ -2087,6 +2518,11 @@ export default function App() {
         }
       }
       if (k === 'escape') {
+        if (activeChestIdRef.current !== null) {
+          setActiveChestId(null);
+          activeChestIdRef.current = null;
+          return;
+        }
         if (showInventoryModalRef.current) {
           setShowInventoryModal(false);
           return;
@@ -2130,6 +2566,8 @@ export default function App() {
           e.preventDefault();
           soundEngine.playUiClick();
           setShowShopModal(false);
+          setActiveChestId(null);
+          activeChestIdRef.current = null;
           setShowInventoryModal((prev) => {
             if (!prev) setLocalModalPid(1);
             return !prev;
@@ -2166,7 +2604,49 @@ export default function App() {
           e.preventDefault();
           soundEngine.playUiClick();
           setLocalModalPid(myPid);
+          setActiveChestId(null);
+          activeChestIdRef.current = null;
           setShowShopModal((prev) => !prev);
+          keysRef.current = {};
+          return;
+        }
+        if (
+          curHud?.isOnlineCampaign &&
+          !curHud.isTutorial &&
+          me?.nearbyChestId != null &&
+          !showInventoryModalRef.current &&
+          !showShopModalRef.current &&
+          !showControlsModal &&
+          !showCheatsModal
+        ) {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          setLocalModalPid(myPid);
+          const cid = me.nearbyChestId;
+          if (activeChestIdRef.current === cid) {
+            setActiveChestId(null);
+            activeChestIdRef.current = null;
+          } else {
+            setActiveChestId(cid);
+            activeChestIdRef.current = cid;
+            if (activeOnlineRoleRef.current === 'guest') {
+              onlineSessionRef.current?.send({ type: 'cmd', action: 'open_chest', chestId: cid });
+            } else {
+              const rt = runtimeRef.current;
+              const pTarget = rt?.players.find((pl) => pl.id === myPid) || rt?.players.find((pl) => pl.id === 1);
+              if (rt && pTarget && openChestById(rt, pTarget, cid)) {
+                setHud(extractHudSnapshot(rt));
+                if (activeOnlineRoleRef.current === 'host' && onlineSessionRef.current?.isConnected()) {
+                  const sfx = pendingSfxRef.current.splice(0);
+                  onlineSessionRef.current.send({
+                    type: 'sync',
+                    snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
+                    sfx,
+                  });
+                }
+              }
+            }
+          }
           keysRef.current = {};
           return;
         }
@@ -2284,7 +2764,12 @@ export default function App() {
 
       if (role === 'guest') {
         // Guest thin-client: stream inputs immediately & run 60/120fps client prediction + interpolation
-        const uiModalOpen = showControlsModal || showCheatsModal || showInventoryModalRef.current || showShopModalRef.current;
+        const uiModalOpen =
+          showControlsModal ||
+          showCheatsModal ||
+          showInventoryModalRef.current ||
+          showShopModalRef.current ||
+          activeChestIdRef.current !== null;
         const castPulse = screenRef.current === 'PLAYING' && !uiModalOpen ? mobileCastPulseRef.current : null;
         const activeDragAim =
           screenRef.current === 'PLAYING' && !uiModalOpen && mobileSkillAimRef.current && !mobileSkillAimRef.current.canceling
@@ -2389,7 +2874,10 @@ export default function App() {
         const rt = runtimeRef.current;
         if (rt && canvas) {
           if (screenRef.current === 'PLAYING' && !showControlsModal && !showCheatsModal && !disconnectModalRef.current) {
-            const hostModalOpen = showInventoryModalRef.current || showShopModalRef.current;
+            const hostModalOpen =
+              showInventoryModalRef.current ||
+              showShopModalRef.current ||
+              activeChestIdRef.current !== null;
             let hostRemoteInputs: Record<number, TouchInputState> | undefined;
             if (role === 'host') {
               const latches = remoteActionLatchRef.current;
@@ -2614,6 +3102,8 @@ export default function App() {
     if (activeOnlineRoleRef.current !== 'none' && onlineSessionRef.current?.isConnected()) {
       onlineSessionRef.current.send({ type: 'cmd', action: 'leave' });
     }
+    clearRejoinRoomHint();
+    setRejoinRoomHint(null);
     destroyOnlineSession();
     clearRendererCaches();
     soundEngine.stopMusic();
@@ -2622,11 +3112,16 @@ export default function App() {
     setRunSummary(null);
     setBoonDraftState(null);
     setTransitionTarget(null);
+    setActiveChestId(null);
+    activeChestIdRef.current = null;
+    setExtractedLootSold(false);
     setScreen('TITLE_MENU');
   }, [destroyOnlineSession]);
 
   const handleContinueSolo = useCallback(() => {
     const rt = runtimeRef.current;
+    clearRejoinRoomHint();
+    setRejoinRoomHint(null);
     destroyOnlineSession();
     setCoopMode('solo');
     if (rt) {
@@ -2721,16 +3216,16 @@ export default function App() {
     }
   }, []);
 
-  const handleDropScroll = useCallback((scrollId: number) => {
+  const handleDropScroll = useCallback((scrollId: number, dropAll = false) => {
     if (activeOnlineRoleRef.current === 'guest') {
-      onlineSessionRef.current?.send({ type: 'cmd', action: 'drop_scroll', scrollId });
+      onlineSessionRef.current?.send({ type: 'cmd', action: 'drop_scroll', scrollId, dropAll });
       return;
     }
     const rt = runtimeRef.current;
     if (!rt) return;
     const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
     const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
-    if (pTarget && dropBagScroll(rt, pTarget, scrollId)) {
+    if (pTarget && dropBagScroll(rt, pTarget, scrollId, dropAll)) {
       setHud(extractHudSnapshot(rt));
     }
   }, []);
@@ -2753,6 +3248,8 @@ export default function App() {
     keysRef.current = {};
     setLocalModalPid(1);
     setShowShopModal(false);
+    setActiveChestId(null);
+    activeChestIdRef.current = null;
     setShowInventoryModal(true);
   }, []);
 
@@ -2766,8 +3263,196 @@ export default function App() {
       setLocalModalPid(1);
     }
     setShowInventoryModal(false);
+    setActiveChestId(null);
+    activeChestIdRef.current = null;
     setShowShopModal(true);
   }, []);
+
+  const handleOpenChest = useCallback((chestId: number) => {
+    keysRef.current = {};
+    setShowInventoryModal(false);
+    setShowShopModal(false);
+    setActiveChestId(chestId);
+    activeChestIdRef.current = chestId;
+    if (activeOnlineRoleRef.current === 'guest') {
+      onlineSessionRef.current?.send({ type: 'cmd', action: 'open_chest', chestId });
+      return;
+    }
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
+    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    if (pTarget && openChestById(rt, pTarget, chestId)) {
+      setHud(extractHudSnapshot(rt));
+      if (activeOnlineRoleRef.current === 'host' && onlineSessionRef.current?.isConnected()) {
+        const sfx = pendingSfxRef.current.splice(0);
+        onlineSessionRef.current.send({
+          type: 'sync',
+          snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
+          sfx,
+        });
+      }
+    }
+  }, []);
+
+  const handleClaimChestEntry = useCallback((entryId: number, swapDropLootUid?: number) => {
+    const cid = activeChestIdRef.current;
+    if (cid === null) return;
+    if (activeOnlineRoleRef.current === 'guest') {
+      onlineSessionRef.current?.send({
+        type: 'cmd',
+        action: 'claim_chest_entry',
+        chestId: cid,
+        entryId,
+        swapDropLootUid,
+      });
+      return;
+    }
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
+    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    if (pTarget) {
+      claimChestEntry(rt, pTarget, cid, entryId, swapDropLootUid);
+      setHud(extractHudSnapshot(rt));
+      if (activeOnlineRoleRef.current === 'host' && onlineSessionRef.current?.isConnected()) {
+        const sfx = pendingSfxRef.current.splice(0);
+        onlineSessionRef.current.send({
+          type: 'sync',
+          snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
+          sfx,
+        });
+      }
+    }
+  }, []);
+
+  const handleDropLoot = useCallback((lootUid: number, dropAll = false) => {
+    if (activeOnlineRoleRef.current === 'guest') {
+      onlineSessionRef.current?.send({ type: 'cmd', action: 'drop_loot', lootUid, dropAll });
+      return;
+    }
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
+    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    if (pTarget && dropBagLoot(rt, pTarget, lootUid, dropAll)) {
+      setHud(extractHudSnapshot(rt));
+    }
+  }, []);
+
+  const handleDropRecallRelic = useCallback(() => {
+    if (activeOnlineRoleRef.current === 'guest') {
+      onlineSessionRef.current?.send({ type: 'cmd', action: 'drop_recall_relic' });
+      return;
+    }
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
+    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    if (pTarget && dropRecallRelic(rt, pTarget)) {
+      setHud(extractHudSnapshot(rt));
+    }
+  }, []);
+
+  const handleStartRecallVote = useCallback(() => {
+    setShowInventoryModal(false);
+    if (activeOnlineRoleRef.current === 'guest') {
+      onlineSessionRef.current?.send({ type: 'cmd', action: 'start_recall_vote' });
+      return;
+    }
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
+    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    if (pTarget && initiateRecallVote(rt, pTarget)) {
+      setHud(extractHudSnapshot(rt));
+      if (activeOnlineRoleRef.current === 'host' && onlineSessionRef.current?.isConnected()) {
+        const sfx = pendingSfxRef.current.splice(0);
+        onlineSessionRef.current.send({
+          type: 'sync',
+          snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
+          sfx,
+        });
+      }
+    }
+  }, []);
+
+  const handleSellExtractedLoot = useCallback(() => {
+    if (extractedLootSold || !runSummary?.extractedLootByPlayer) return;
+    const myPid: PlayerId = activeOnlineRoleRef.current === 'guest' ? localPlayerIdRef.current : 1;
+    const myLoot = runSummary.extractedLootByPlayer[myPid] || [];
+    const allLoot = Object.values(runSummary.extractedLootByPlayer).flat();
+    const sellable = myLoot.length > 0 ? myLoot : allLoot;
+    const total = sellable.reduce((acc, it) => acc + it.soulValue * (it.quantity || 1), 0);
+    setExtractedLootSold(true);
+    if (total > 0) {
+      soundEngine.playPowerup();
+      const cur = soulsProfileRef.current;
+      handleUpdateSoulsProfile({
+        ...cur,
+        souls: cur.souls + total,
+      });
+    }
+  }, [extractedLootSold, runSummary, handleUpdateSoulsProfile]);
+
+  const handleRejoinRoomHint = useCallback(() => {
+    if (!rejoinRoomHint) return;
+    setCoopMode('online');
+    setOnlineLobbyRole('guest');
+    setMode(rejoinRoomHint.mode);
+    setDifficulty(rejoinRoomHint.difficulty);
+    setJoinInput(rejoinRoomHint.code);
+    setScreen('HERO_SETUP');
+    joinGuestRoom(rejoinRoomHint.code, true);
+  }, [rejoinRoomHint, joinGuestRoom]);
+
+  const handleDismissRejoinRoomHint = useCallback(() => {
+    clearRejoinRoomHint();
+    setRejoinRoomHint(null);
+  }, []);
+
+  // Auto-open Albion-style chest loot inventory once when walking over and cracking a chest; close if chest leaves room
+  useEffect(() => {
+    if (screen !== 'PLAYING' || !hud?.isOnlineCampaign) return;
+    if (hud.floorMap?.floorNumber && hud.floorMap.floorNumber > cloudStatsRef.current.highestFloor) {
+      cloudStatsRef.current.highestFloor = hud.floorMap.floorNumber;
+    }
+    const chests = hud.chests || [];
+    if (activeChestId !== null && !chests.some((c) => c.id === activeChestId)) {
+      setActiveChestId(null);
+      activeChestIdRef.current = null;
+    }
+    const prevMap = prevNearbyChestOpenedRef.current;
+    const myPid: PlayerId = activeOnlineRoleRef.current === 'guest' ? localPlayerIdRef.current : 1;
+    const me = hud.players?.find((pl) => pl.id === myPid);
+    let newlyOpenedCount = 0;
+    for (const c of chests) {
+      if (c.opened && !countedChestIdsRef.current.has(c.id)) {
+        countedChestIdsRef.current.add(c.id);
+        newlyOpenedCount++;
+      }
+      const wasOpened = prevMap[c.id];
+      if (wasOpened === false && c.opened && me?.nearbyChestId === c.id) {
+        if (
+          activeChestIdRef.current === null &&
+          !showInventoryModalRef.current &&
+          !showShopModalRef.current &&
+          !showControlsModal &&
+          !showCheatsModal
+        ) {
+          handleOpenChest(c.id);
+        }
+      }
+      prevMap[c.id] = c.opened;
+    }
+    if (newlyOpenedCount > 0 && !hud.isTutorial) {
+      const cur = soulsProfileRef.current;
+      handleUpdateSoulsProfile({
+        ...cur,
+        totalChestsOpened: cur.totalChestsOpened + newlyOpenedCount,
+      });
+    }
+  }, [screen, hud, activeChestId, showControlsModal, showCheatsModal, handleOpenChest, handleUpdateSoulsProfile]);
 
   const handleUpdateCheats = useCallback((next: CheatsConfig) => {
     setCheats(next);
@@ -2872,6 +3557,15 @@ export default function App() {
           onToggleFullscreen={handleToggleFullscreen}
           mobileMode={showTouchControls}
           onToggleMobileMode={handleToggleTouchControls}
+          rejoinRoomHint={rejoinRoomHint}
+          onRejoinRoomHint={handleRejoinRoomHint}
+          onDismissRejoinRoomHint={handleDismissRejoinRoomHint}
+          accountUser={accountUser}
+          accountSyncStatus={accountSyncStatus}
+          accountError={accountError}
+          cloudStats={cloudStats}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOutAccount={handleSignOutAccount}
           leaderboard={leaderboard}
         />
         {fullscreenToast}
@@ -2960,7 +3654,11 @@ export default function App() {
           onRefreshRooms={() => roomDirectoryRef.current?.refresh()}
           isPublicRoom={isPublicRoom}
           onTogglePublicRoom={() => setIsPublicRoom((v) => !v)}
-          onDisconnectOnline={() => destroyOnlineSession()}
+          onDisconnectOnline={() => {
+            destroyOnlineSession();
+            clearRejoinRoomHint();
+            setRejoinRoomHint(null);
+          }}
           onKickPlayer={handleKickPlayer}
           difficulty={difficulty}
           mode={mode}
@@ -2989,8 +3687,12 @@ export default function App() {
             clearOnlineCheckpoint();
             setSavedCheckpoint(null);
           }}
+          rejoinRoomHint={rejoinRoomHint}
+          onRejoinRoomHint={handleRejoinRoomHint}
           onBack={() => {
             destroyOnlineSession();
+            clearRejoinRoomHint();
+            setRejoinRoomHint(null);
             setScreen('TITLE_MENU');
           }}
           onStart={() => beginRun(false)}
@@ -3101,6 +3803,7 @@ export default function App() {
           onUsePotion={handleUsePotion}
           onOpenInventory={handleOpenInventory}
           onOpenShop={handleOpenShop}
+          onOpenChest={handleOpenChest}
           onNextTutorialStep={() => {
             const rt = runtimeRef.current;
             if (!rt) return;
@@ -3258,8 +3961,17 @@ export default function App() {
         <EndScreenModal
           summary={runSummary}
           onlineRole={activeOnlineRole}
-          onPlayAgain={() => beginRun(false)}
-          onMainMenu={handleReturnToMenu}
+          localPlayerId={localPlayerNum}
+          extractedLootSold={extractedLootSold}
+          onSellExtractedLoot={handleSellExtractedLoot}
+          onPlayAgain={() => {
+            handleSellExtractedLoot();
+            beginRun(false);
+          }}
+          onMainMenu={() => {
+            handleSellExtractedLoot();
+            handleReturnToMenu();
+          }}
         />
       )}
 
@@ -3308,6 +4020,9 @@ export default function App() {
                 onDropWeapon={handleDropWeapon}
                 onUseScroll={handleUseScroll}
                 onDropScroll={handleDropScroll}
+                onDropLoot={handleDropLoot}
+                onDropRecallRelic={handleDropRecallRelic}
+                onStartRecallVote={handleStartRecallVote}
                 onUsePotion={handleUsePotion}
                 onClose={() => setShowInventoryModal(false)}
               />
@@ -3323,6 +4038,37 @@ export default function App() {
                 onClose={() => setShowShopModal(false)}
               />
             )}
+            {activeChestId !== null && (() => {
+              const activeChest = hud.chests?.find((c) => c.id === activeChestId);
+              if (!activeChest) return null;
+              return (
+                <ChestLootModal
+                  chest={activeChest}
+                  localPlayer={localHudPlayer}
+                  partyPlayers={hud.players}
+                  playerColors={hudColorMap}
+                  difficulty={difficulty}
+                  isOnlineCampaign={hud.isOnlineCampaign}
+                  onSelectPlayer={coopMode === 'local' ? setLocalModalPid : undefined}
+                  onClaimEntry={handleClaimChestEntry}
+                  onDropWeapon={handleDropWeapon}
+                  onUseScroll={handleUseScroll}
+                  onDropScroll={handleDropScroll}
+                  onDropLoot={handleDropLoot}
+                  onDropRecallRelic={handleDropRecallRelic}
+                  onStartRecallVote={() => {
+                    setActiveChestId(null);
+                    activeChestIdRef.current = null;
+                    handleStartRecallVote();
+                  }}
+                  onUsePotion={handleUsePotion}
+                  onClose={() => {
+                    setActiveChestId(null);
+                    activeChestIdRef.current = null;
+                  }}
+                />
+              );
+            })()}
           </>
         );
       })()}

@@ -1,6 +1,6 @@
 import { GameRuntime, getBossVariantDef, getTentacleSegments } from './engine';
 import { getSkillEffectPalette } from './cosmetics';
-import { CANVAS_HEIGHT, CANVAS_WIDTH, CosmeticId, Enemy, getGateHallwayBounds, HudSettings, MobileSkillAimState, Player, PlayerId, SkillEffectId, WEAPONS_CATALOG } from './types';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, ChestRarity, CosmeticId, Enemy, getGateHallwayBounds, HudSettings, LOOT_RARITY_META, MobileSkillAimState, Player, PlayerId, SkillEffectId, WEAPONS_CATALOG } from './types';
 
 // Offscreen caches to eliminate per-frame shadowBlur and radial gradient allocations
 const bgCache = new Map<string, HTMLCanvasElement>();
@@ -1327,127 +1327,6 @@ function drawHeroSprite(ctx: CanvasRenderingContext2D, p: Player, now: number) {
     // Visor
     ctx.fillStyle = '#facc15';
     ctx.fillRect(-8 + vx * 0.6, -5 + vy * 0.6, 16, 3);
-  }
-
-  // Weapon-Specific Helmet / Headgear (clearly identifies equipped class weapon)
-  if (p.state === 'alive' && p.weapon !== 'none') {
-    ctx.save();
-    if (p.weapon === 'holy_staff') {
-      // Priest Mitre / Cleric Bandana + Flowing White-Gold Tails
-      ctx.fillStyle = '#fef3c7';
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-r + 2, -r + 5);
-      ctx.lineTo(-r - 9, -r + 11);
-      ctx.lineTo(-r + 1, -r + 10);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(r - 2, -r + 5);
-      ctx.lineTo(r + 9, -r + 11);
-      ctx.lineTo(r - 1, -r + 10);
-      ctx.closePath();
-      ctx.fill();
-
-      // Mitre Crown Cap on top of head
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.65, -r + 6);
-      ctx.lineTo(0, -r - 12);
-      ctx.lineTo(r * 0.65, -r + 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Gold Cross Emblem
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(-1.5, -r - 5, 3, 9);
-      ctx.fillRect(-4.5, -r - 2, 9, 3);
-    } else if (p.weapon === 'tank_shield') {
-      // Heavy Steel Knight Greathelm with Cyan T-Visor
-      ctx.fillStyle = '#1e293b';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.roundRect(-r * 0.72, -r - 5, r * 1.44, 15, 4);
-      ctx.fill();
-      ctx.stroke();
-      // Crest ridge
-      ctx.fillStyle = '#7dd3fc';
-      ctx.fillRect(-3, -r - 9, 6, 5);
-      // Cyan T-Visor
-      ctx.fillStyle = '#020617';
-      ctx.fillRect(-r * 0.45, -r + 2, r * 0.9, 4);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(-r * 0.36, -r + 3, r * 0.72, 2);
-    } else if (p.weapon === 'assassin_blades') {
-      // Shinobi Cowl & Trailing Purple Scarf/Bandana
-      ctx.fillStyle = '#2e1065';
-      ctx.strokeStyle = '#e879f9';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.68, -r + 5);
-      ctx.lineTo(0, -r - 6);
-      ctx.lineTo(r * 0.68, -r + 5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Trailing scarf ribbon
-      const flap = Math.sin(now / 120) * 3;
-      ctx.fillStyle = '#c026d3';
-      ctx.beginPath();
-      ctx.moveTo(-r + 3, -r + 4);
-      ctx.lineTo(-r - 12, -r + 2 + flap);
-      ctx.lineTo(-r - 8, -r + 8 + flap);
-      ctx.lineTo(-r + 2, -r + 7);
-      ctx.closePath();
-      ctx.fill();
-    } else if (p.weapon === 'warrior_greatsword') {
-      // Crimson & Gold Horned Vanguard Warhelm
-      ctx.fillStyle = '#450a0a';
-      ctx.strokeStyle = '#f87171';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(-r * 0.65, -r - 3, r * 1.3, 11, 3);
-      ctx.fill();
-      ctx.stroke();
-      // Broad gold-tipped horns
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.55, -r + 2);
-      ctx.lineTo(-r - 7, -r - 10);
-      ctx.lineTo(-r * 0.28, -r + 1);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(r * 0.55, -r + 2);
-      ctx.lineTo(r + 7, -r - 10);
-      ctx.lineTo(r * 0.28, -r + 1);
-      ctx.closePath();
-      ctx.fill();
-    } else if (p.weapon === 'ranger_bow') {
-      // Emerald Feathered Forester Hood
-      ctx.fillStyle = '#064e3b';
-      ctx.strokeStyle = '#34d399';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.72, -r + 6);
-      ctx.lineTo(0, -r - 9);
-      ctx.lineTo(r * 0.72, -r + 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Plume Feather
-      ctx.fillStyle = '#fde047';
-      ctx.beginPath();
-      ctx.moveTo(r * 0.3, -r - 4);
-      ctx.lineTo(r * 0.92, -r - 13);
-      ctx.lineTo(r * 0.55, -r + 1);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
   }
 
   // Player badge
@@ -5045,10 +4924,59 @@ export function renderGame(
       ctx.restore();
     }
 
-    // 3. Treasure Chests (tremble -> golden seam burst -> spring-hinged open lid & volumetric glow)
+    // 3. Treasure Chests (rarity-themed glow -> burst -> spring-hinged open lid & Albion loot prompt)
+    const CHEST_STYLE_BY_RARITY: Record<ChestRarity, { label: string; glow: string; border: string; body: string; bodyOpen: string; lid: string; lidOpen: string; band: string; text: string }> = {
+      small: {
+        label: 'SMALL CHEST',
+        glow: 'rgba(148, 163, 184, 0.20)',
+        border: '#cbd5e1',
+        body: '#57534e',
+        bodyOpen: '#332f2c',
+        lid: '#78716c',
+        lidOpen: '#44403c',
+        band: '#94a3b8',
+        text: '#e2e8f0',
+      },
+      epic: {
+        label: 'EPIC CHEST',
+        glow: 'rgba(168, 85, 247, 0.28)',
+        border: '#c084fc',
+        body: '#3b0764',
+        bodyOpen: '#23043c',
+        lid: '#581c87',
+        lidOpen: '#310a4e',
+        band: '#a855f7',
+        text: '#d8b4fe',
+      },
+      legendary: {
+        label: 'LEGENDARY CHEST',
+        glow: 'rgba(251, 191, 36, 0.30)',
+        border: '#fbbf24',
+        body: '#78350f',
+        bodyOpen: '#451a03',
+        lid: '#92400e',
+        lidOpen: '#5c2608',
+        band: '#fbbf24',
+        text: '#fde047',
+      },
+      mythical: {
+        label: 'MYTHICAL CHEST',
+        glow: 'rgba(244, 63, 94, 0.34)',
+        border: '#fb7185',
+        body: '#4c0519',
+        bodyOpen: '#2d030f',
+        lid: '#881337',
+        lidOpen: '#4c0519',
+        band: '#f43f5e',
+        text: '#fda4af',
+      },
+    };
+
     rt.chests.forEach((ch) => {
       ctx.save();
       const s = ch.size;
+      const rarity: ChestRarity = ch.rarity || 'small';
+      const style = CHEST_STYLE_BY_RARITY[rarity];
       const openPhase = ch.opened ? ch.openAnim : 0;
       const isTremble = ch.opened && openPhase < 0.4;
       const isBurstOpen = ch.opened && openPhase >= 0.4;
@@ -5057,23 +4985,28 @@ export function renderGame(
       const cx = ch.x + shakeX;
       const cy = ch.y + shakeY;
 
+      const unclaimedForViewer = (ch.entries || []).filter(
+        (e) => !e.claimed && (viewerPlayerId === undefined || e.ownerId === viewerPlayerId)
+      ).length;
+      const anyUnclaimed = (ch.entries || []).some((e) => !e.claimed);
+
       if (!ch.opened) {
-        ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+        ctx.fillStyle = style.glow;
         ctx.beginPath();
-        ctx.arc(cx, cy, s * 0.82 + Math.sin(now / 150) * 3, 0, Math.PI * 2);
+        ctx.arc(cx, cy, s * 0.86 + Math.sin(now / 150) * 3, 0, Math.PI * 2);
         ctx.fill();
       } else if (isTremble) {
         const tGlow = openPhase / 0.4;
-        ctx.fillStyle = `rgba(253, 224, 71, ${(0.28 + tGlow * 0.42).toFixed(2)})`;
+        ctx.fillStyle = style.glow;
         ctx.beginPath();
-        ctx.arc(cx, cy - 2, s * (0.9 + tGlow * 0.45), 0, Math.PI * 2);
+        ctx.arc(cx, cy - 2, s * (0.95 + tGlow * 0.45), 0, Math.PI * 2);
         ctx.fill();
       } else if (isBurstOpen) {
         const beamFade = Math.max(0, 1 - (openPhase - 0.4) / 0.6);
         if (beamFade > 0.02) {
           const beamGrad = ctx.createLinearGradient(cx, cy - 6, cx, cy - 72);
-          beamGrad.addColorStop(0, `rgba(253, 224, 71, ${(0.58 * beamFade).toFixed(2)})`);
-          beamGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+          beamGrad.addColorStop(0, style.glow);
+          beamGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
           ctx.fillStyle = beamGrad;
           ctx.beginPath();
           ctx.moveTo(cx - s * 0.36, cy - 4);
@@ -5082,6 +5015,15 @@ export function renderGame(
           ctx.lineTo(cx + s * 0.36, cy - 4);
           ctx.closePath();
           ctx.fill();
+        }
+        if (anyUnclaimed) {
+          ctx.strokeStyle = style.border;
+          ctx.lineWidth = 1.6;
+          ctx.globalAlpha = 0.55 + Math.sin(now / 160) * 0.25;
+          ctx.beginPath();
+          ctx.arc(cx, cy + 2, s * 0.9, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
         }
       }
 
@@ -5094,8 +5036,8 @@ export function renderGame(
       // Chest lower body
       const bodyTop = cy - s * 0.12;
       const bodyH = s * 0.46;
-      ctx.fillStyle = ch.opened ? '#451a03' : '#78350f';
-      ctx.strokeStyle = isBurstOpen ? '#b45309' : '#fbbf24';
+      ctx.fillStyle = ch.opened ? style.bodyOpen : style.body;
+      ctx.strokeStyle = style.border;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.roundRect(cx - s / 2, bodyTop, s, bodyH, 4);
@@ -5106,8 +5048,10 @@ export function renderGame(
       if (isBurstOpen) {
         ctx.fillStyle = '#090d16';
         ctx.fillRect(cx - s / 2 + 3, bodyTop - 3, s - 6, 7);
-        ctx.fillStyle = `rgba(253, 224, 71, ${Math.max(0.25, 0.9 - (openPhase - 0.4)).toFixed(2)})`;
+        ctx.fillStyle = style.band;
+        ctx.globalAlpha = Math.max(0.25, 0.9 - (openPhase - 0.4));
         ctx.fillRect(cx - s / 2 + 5, bodyTop - 2, s - 10, 4);
+        ctx.globalAlpha = 1;
       }
 
       // Chest lid (hinges upward when openPhase >= 0.4)
@@ -5117,41 +5061,50 @@ export function renderGame(
       ctx.save();
       ctx.translate(cx, bodyTop);
       ctx.scale(1, lidSquash);
-      ctx.fillStyle = isBurstOpen ? '#5c2608' : '#92400e';
-      ctx.strokeStyle = '#fbbf24';
+      ctx.fillStyle = isBurstOpen ? style.lidOpen : style.lid;
+      ctx.strokeStyle = style.border;
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.roundRect(-s / 2, -s * 0.34 - lidLift, s, s * 0.36, [6, 6, 2, 2]);
       ctx.fill();
       ctx.stroke();
 
-      // Lid gold bands
-      ctx.fillStyle = '#fbbf24';
+      // Lid rarity metal bands
+      ctx.fillStyle = style.band;
       ctx.fillRect(-s / 2 + 5, -s * 0.34 - lidLift, 4, s * 0.36);
       ctx.fillRect(s / 2 - 9, -s * 0.34 - lidLift, 4, s * 0.36);
       ctx.restore();
 
       // Seam light flash right before lid pops
       if (isTremble) {
-        ctx.fillStyle = `rgba(254, 240, 138, ${(0.45 + (openPhase / 0.4) * 0.55).toFixed(2)})`;
+        ctx.fillStyle = style.text;
         ctx.fillRect(cx - s / 2 + 2, bodyTop - 2, s - 4, 4);
       }
 
       // Clasp (locked until lid opens)
       if (!isBurstOpen) {
-        ctx.fillStyle = '#fbbf24';
+        ctx.fillStyle = style.band;
         ctx.fillRect(cx - s / 2, bodyTop - 2, s, 4);
         ctx.fillRect(cx - 4, bodyTop - 5, 8, 9);
       }
 
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 8px "Press Start 2P", monospace';
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 3.5;
       if (!ch.opened) {
-        ctx.textAlign = 'center';
-        ctx.font = 'bold 8px "Press Start 2P", monospace';
-        ctx.strokeStyle = '#020617';
-        ctx.lineWidth = 3.5;
-        ctx.strokeText('CHEST · WALK TO OPEN', cx, cy - s / 2 - 12);
-        ctx.fillStyle = '#fde047';
-        ctx.fillText('CHEST · WALK TO OPEN', cx, cy - s / 2 - 12);
+        const tag = `${style.label} · WALK / [E]`;
+        ctx.strokeText(tag, cx, cy - s / 2 - 12);
+        ctx.fillStyle = style.text;
+        ctx.fillText(tag, cx, cy - s / 2 - 12);
+      } else if (unclaimedForViewer > 0 || anyUnclaimed) {
+        const lootTag =
+          unclaimedForViewer > 0
+            ? `[E] LOOT (${unclaimedForViewer})`
+            : `[E] INSPECT CHEST`;
+        ctx.strokeText(lootTag, cx, cy - s / 2 - 14);
+        ctx.fillStyle = style.text;
+        ctx.fillText(lootTag, cx, cy - s / 2 - 14);
       }
       ctx.restore();
     });
@@ -5308,7 +5261,60 @@ export function renderGame(
       ctx.font = 'bold 8px "JetBrains Mono", monospace';
       ctx.strokeText(subHint, sx, sy + 28);
       ctx.fillStyle = '#fde68a';
-      ctx.fillText(subHint, sd.x, sy + 28);
+      ctx.fillText(subHint, sx, sy + 28);
+      ctx.restore();
+    });
+
+    // 6. Player-Dropped Loot Pouches & Recall Relics
+    (rt.lootDrops || []).forEach((ld) => {
+      const bobY = Math.sin(ld.bob) * 4;
+      const lx = ld.x;
+      const ly = ld.y + bobY;
+      const isRelic = Boolean(ld.recallRelic);
+      const meta = ld.lootItem ? LOOT_RARITY_META[ld.lootItem.rarity] : null;
+      const col = isRelic ? '#22d3ee' : meta?.color || '#cbd5e1';
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(lx, ld.y + 11, 11, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = `${col}2c`;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#0b0e14';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      if (isRelic) {
+        ctx.moveTo(lx, ly - 12);
+        ctx.lineTo(lx + 10, ly);
+        ctx.lineTo(lx, ly + 12);
+        ctx.lineTo(lx - 10, ly);
+        ctx.closePath();
+      } else {
+        ctx.arc(lx, ly, 11, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillStyle = col;
+      ctx.fillText(isRelic ? '◈' : ld.lootItem?.icon || '◆', lx, ly + 0.5);
+      ctx.textBaseline = 'alphabetic';
+
+      const label = isRelic ? 'RECALL RELIC' : (ld.lootItem?.name || 'LOOT').toUpperCase();
+      ctx.font = 'bold 8px "JetBrains Mono", monospace';
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 3.2;
+      ctx.strokeText(label, lx, ly - 18);
+      ctx.fillStyle = col;
+      ctx.fillText(label, lx, ly - 18);
       ctx.restore();
     });
   }
@@ -6034,16 +6040,19 @@ export function renderGame(
   }
   ctx.globalAlpha = 1;
 
-  // Floating Combat Text
-  if (!hudSettings?.hideFloatingText) {
+  // Floating Combat Text (skip expensive text stroking during dense bullet/text storms)
+  if (!hudSettings?.hideFloatingText && rt.floatingTexts.length > 0) {
     ctx.textAlign = 'center';
+    const lightText = rt.floatingTexts.length > 14 || rt.bossProjectiles.length > 90;
     for (let i = 0; i < rt.floatingTexts.length; i++) {
       const f = rt.floatingTexts[i];
       ctx.globalAlpha = Math.max(0, f.alpha);
       ctx.font = `bold ${Math.round(10 * f.scale)}px "Press Start 2P", monospace`;
-      ctx.strokeStyle = '#020617';
-      ctx.lineWidth = 4;
-      ctx.strokeText(f.text, f.x, f.y);
+      if (!lightText) {
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 4;
+        ctx.strokeText(f.text, f.x, f.y);
+      }
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, f.x, f.y);
     }

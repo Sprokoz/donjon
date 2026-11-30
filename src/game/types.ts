@@ -20,7 +20,7 @@ export type WeaponClassId =
 
 export type WeaponId = 'none' | WeaponClassId;
 
-export const GAME_VERSION = 'beta test 0.2.2';
+export const GAME_VERSION = 'beta test 0.2.3';
 
 export type CosmeticId =
   | 'steel_headband'
@@ -222,7 +222,110 @@ export interface SkillScrollItem {
   id: number;
   targetWeapon: WeaponClassId;
   skillSlot: 2 | 3 | 4;
+  quantity?: number;
 }
+
+export type ChestRarity = 'small' | 'epic' | 'legendary' | 'mythical';
+
+export type LootRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythical';
+
+export interface LootItem {
+  uid: number;
+  templateId: string;
+  name: string;
+  rarity: LootRarity;
+  soulValue: number;
+  icon: string;
+  desc: string;
+  quantity?: number;
+}
+
+export interface ChestLootEntry {
+  id: number;
+  ownerId: PlayerId;
+  ownerName: string;
+  kind: 'loot' | 'weapon' | 'skill_scroll' | 'recall_relic' | 'potion';
+  claimed: boolean;
+  lootItem?: LootItem;
+  weaponId?: Exclude<WeaponId, 'none'>;
+  targetWeapon?: WeaponClassId;
+  skillSlot?: 2 | 3 | 4;
+}
+
+export interface GroundLootDrop {
+  id: number;
+  lootItem?: LootItem;
+  recallRelic?: boolean;
+  x: number;
+  y: number;
+  bob: number;
+  lockTimer: number;
+}
+
+export const MAX_INVENTORY_SLOTS = 40;
+export const MAX_LOOT_BAG_SLOTS = MAX_INVENTORY_SLOTS;
+
+export function getDifficultyLootMultiplier(difficulty: DifficultyKey): number {
+  switch (difficulty) {
+    case 'easy':
+      return 0.5;
+    case 'medium':
+      return 1.0;
+    case 'hard':
+      return 1.45;
+    case 'cataclysm':
+      return 2.0;
+    default:
+      return 1.0;
+  }
+}
+
+export const LOOT_RARITY_META: Record<
+  LootRarity,
+  { label: string; color: string; border: string; bg: string; order: number }
+> = {
+  common: { label: 'Common', color: '#cbd5e1', border: '#64748b', bg: 'rgba(51,65,85,0.35)', order: 1 },
+  uncommon: { label: 'Uncommon', color: '#34d399', border: '#10b981', bg: 'rgba(6,78,59,0.38)', order: 2 },
+  rare: { label: 'Rare', color: '#38bdf8', border: '#0ea5e9', bg: 'rgba(12,74,110,0.42)', order: 3 },
+  epic: { label: 'Epic', color: '#c084fc', border: '#a855f7', bg: 'rgba(88,28,135,0.45)', order: 4 },
+  legendary: { label: 'Legendary', color: '#fbbf24', border: '#f59e0b', bg: 'rgba(120,53,15,0.48)', order: 5 },
+  mythical: { label: 'Mythical', color: '#fb7185', border: '#f43f5e', bg: 'rgba(136,19,55,0.52)', order: 6 },
+};
+
+export interface LootTemplateDef {
+  id: string;
+  name: string;
+  rarity: LootRarity;
+  soulValue: number;
+  icon: string;
+  desc: string;
+}
+
+export const LOOT_CATALOG: LootTemplateDef[] = [
+  { id: 'rusted_coin', name: 'Rusted Ash Coin', rarity: 'common', soulValue: 16, icon: '🪙', desc: 'Corroded currency from outer crypts.' },
+  { id: 'bone_idol', name: 'Carved Bone Totem', rarity: 'common', soulValue: 18, icon: '🦴', desc: 'A dull relic left behind by fallen vanguard.' },
+  { id: 'iron_buckle', name: 'Tarnished Iron Crest', rarity: 'common', soulValue: 20, icon: '🛡️', desc: 'Dented badge salvaged from iron sentries.' },
+  { id: 'crypt_tallow', name: 'Ember WAX Candle', rarity: 'common', soulValue: 22, icon: '🕯️', desc: 'Still faintly warm with ashflame.' },
+  { id: 'silver_ring', name: 'Silver Bandit Band', rarity: 'uncommon', soulValue: 36, icon: '💍', desc: 'Polished silver ring sought by soul brokers.' },
+  { id: 'gilded_vial', name: 'Gilded Quicksilver Vial', rarity: 'uncommon', soulValue: 42, icon: '⚗️', desc: 'Sealed alchemical flask brimming with sheen.' },
+  { id: 'obsidian_fang', name: 'Obsidian Hound Fang', rarity: 'uncommon', soulValue: 46, icon: '🗡️', desc: 'Razor-edged trophy from vault prowlers.' },
+  { id: 'jade_talisman', name: 'Venomjade Talisman', rarity: 'uncommon', soulValue: 50, icon: '🧿', desc: 'Hums softly when held near dungeon portals.' },
+  { id: 'azure_crest', name: 'Azure Arcane Sigil', rarity: 'rare', soulValue: 82, icon: '💠', desc: 'Crystalline rune forged in astral fire.' },
+  { id: 'blood_medallion', name: 'Bloodstone Medallion', rarity: 'rare', soulValue: 94, icon: '🩸', desc: 'Crimson gem cut by crimson warlocks.' },
+  { id: 'sovereign_goblet', name: 'Sovereign Chalice', rarity: 'rare', soulValue: 105, icon: '🏆', desc: 'Heavy ceremonial cup veined with gold.' },
+  { id: 'voidshard_seal', name: 'Voidshard Seal', rarity: 'rare', soulValue: 115, icon: '🔮', desc: 'Refracts faint echoes of Abyssal rifts.' },
+  { id: 'ash_crown', name: 'Crown of Forgotten Ash', rarity: 'epic', soulValue: 175, icon: '👑', desc: 'Regalia worn by ancient citadel wardens.' },
+  { id: 'star_astrolabe', name: 'Astral Star-Astrolabe', rarity: 'epic', soulValue: 195, icon: '🧭', desc: 'Brass celestial dial aligned to Eclipse stars.' },
+  { id: 'seraph_feather', name: 'Seraphic Pinion', rarity: 'epic', soulValue: 215, icon: '🪽', desc: 'Luminous plume impervious to dungeon rot.' },
+  { id: 'oni_horn', name: 'Abyssal Demon Horn', rarity: 'epic', soulValue: 235, icon: '🔱', desc: 'Radiates oppressive oni heat.' },
+  { id: 'solaris_diadem', name: 'Solaris Imperial Diadem', rarity: 'legendary', soulValue: 360, icon: '☀️', desc: 'Blazing royal circlet prized above all gold.' },
+  { id: 'void_heart', name: 'Eternal Void Heart', rarity: 'legendary', soulValue: 400, icon: '💜', desc: 'A pulsing singularity suspended in crystal.' },
+  { id: 'shogun_mask', name: 'Yamata Shogun Mempo', rarity: 'legendary', soulValue: 430, icon: '👹', desc: 'Lacquered war mask of the Storm Lord.' },
+  { id: 'archon_core', name: 'Aegis Archon Core', rarity: 'legendary', soulValue: 460, icon: '💎', desc: 'Pure condensed bastion energy.' },
+  { id: 'eclipse_crown', name: 'Primordial Eclipse Crown', rarity: 'mythical', soulValue: 740, icon: '🌑', desc: 'Mythic twin-halo crown of Solaris & Lunaris.' },
+  { id: 'godslayer_shard', name: 'Celestial God-Slayer Shard', rarity: 'mythical', soulValue: 820, icon: '✨', desc: 'Priceless astral fragment coveted by collectors.' },
+  { id: 'soul_phylactery', name: 'Sovereign Soul Phylactery', rarity: 'mythical', soulValue: 920, icon: '🏺', desc: 'Brimming with ancient immortal soullight.' },
+];
 
 export interface Player {
   id: PlayerId;
@@ -233,6 +336,8 @@ export interface Player {
   cosmeticId?: CosmeticId | null;
   skillEffectId?: SkillEffectId | null;
   scrollBag: SkillScrollItem[];
+  lootBag: LootItem[];
+  recallRelics: number;
   potions: number;
   potionCooldownTimer: number;
   swapCooldownTimer: number;
@@ -276,6 +381,7 @@ export interface Player {
   // Class / Weapon active skills (slot 1 unlocked on pickup; slots 2, 3, 4 unlocked via specific Scrolls)
   unlockedSkillTier: number;
   learnedSkills: Partial<Record<WeaponClassId, number[]>>;
+  skillLevels?: Partial<Record<WeaponClassId, [number, number, number, number]>>;
   skillCooldowns: [number, number, number, number];
   skillMaxCooldowns: [number, number, number, number];
   weaponCooldowns?: Partial<Record<WeaponClassId, [number, number, number, number]>>;
@@ -305,6 +411,7 @@ export interface Player {
   overdriveTimer: number;
   magnetTimer: number;
   grazedIds: Set<number>;
+  nearbyChestId?: number | null;
   dashDirX: number;
   dashDirY: number;
   animTime: number;
@@ -332,6 +439,7 @@ export interface PlayerProjectile {
   lifetime: number;
   pierce: number;
   bossDamage?: number;
+  skillDamageMult?: number;
   effectId?: SkillEffectId | null;
 }
 
@@ -355,6 +463,7 @@ export interface SkillZone {
   maxTimer: number;
   tickTimer: number;
   triggered?: boolean;
+  damageMult?: number;
   color: string;
   effectId?: SkillEffectId | null;
 }
@@ -985,12 +1094,14 @@ export interface ChestDrop {
   opened: boolean;
   openAnim: number;
   lootSpawned?: boolean;
+  rarity: ChestRarity;
   rewardKind: 'coins' | 'weapon' | 'treasure';
   coinsTotal?: number;
   weaponId?: Exclude<WeaponId, 'none'>;
   bonusPotions?: number;
   bonusScrollWeapon?: WeaponClassId;
   bonusScrollSlot?: 2 | 3 | 4;
+  entries?: ChestLootEntry[];
 }
 
 export interface WeaponDrop {
@@ -1237,6 +1348,8 @@ export interface FinalVoteState {
   timer: number;
   votes: Record<number, 'end' | 'deeper'>;
   loopLevel: number;
+  voteKind?: 'endgame' | 'recall';
+  initiatorName?: string;
 }
 
 export interface LobbyPlayerInfo {
@@ -1270,6 +1383,8 @@ export interface PlayerHudState {
   heroClass: HeroClassId;
   weapon: WeaponId;
   scrollBag: SkillScrollItem[];
+  lootBag?: LootItem[];
+  recallRelics?: number;
   potions: number;
   potionCooldown: number;
   potionCooldownExact?: number;
@@ -1281,6 +1396,7 @@ export interface PlayerHudState {
   bonusMaxHp: number;
   unlockedSkillTier: number;
   learnedSkills: Partial<Record<WeaponClassId, number[]>>;
+  skillLevels?: Partial<Record<WeaponClassId, [number, number, number, number]>>;
   skillCooldowns: [number, number, number, number];
   skillCooldownsExact?: [number, number, number, number];
   skillMaxCooldowns: [number, number, number, number];
@@ -1306,6 +1422,7 @@ export interface PlayerHudState {
   assassinUltCharges?: number;
   assassinUltTimer?: number;
   nearMerchant?: boolean;
+  nearbyChestId?: number | null;
 }
 
 export interface HudSnapshot {
@@ -1333,6 +1450,7 @@ export interface HudSnapshot {
   shopCatalog?: ShopItem[];
   shopNpcName?: string | null;
   finalVote?: FinalVoteState | null;
+  extracted?: boolean;
   bossesDefeatedCount: number;
   gatesActive: boolean;
   bossType: BossType;
@@ -1373,6 +1491,8 @@ export interface HudSnapshot {
   tutorialWeapon?: WeaponId;
   cameraState?: CameraState;
   coinBursts?: { id: number; x: number; y: number; amount: number }[];
+  chests?: ChestDrop[];
+  lootDrops?: GroundLootDrop[];
   players: PlayerHudState[];
   p1: PlayerHudState;
   p2: PlayerHudState;
@@ -1402,6 +1522,7 @@ export const DEFAULT_CHEATS: CheatsConfig = {
 
 export interface RunSummary {
   victory: boolean;
+  extracted?: boolean;
   score: number;
   elapsedSeconds: number;
   maxCombo: number;
@@ -1414,6 +1535,8 @@ export interface RunSummary {
   boons: BoonId[];
   cheated?: boolean;
   bossesDefeated?: number;
+  extractedLootByPlayer?: Record<number, LootItem[]>;
+  lostLootByPlayer?: Record<number, LootItem[]>;
   soulsEarned?: number;
   soulsBreakdown?: {
     base: number;
@@ -1508,7 +1631,7 @@ export const HERO_CLASSES: HeroClassDef[] = [
     codename: 'VOID STALKER',
     role: 'Evasive Assassin',
     passiveName: 'Shadow Precision',
-    passiveDesc: 'Fastest Dash (7.2s). Grants Kunai 100% Crit Rate for 3.2s (+ bullet-clearing decoy).',
+    passiveDesc: 'Every Dash passively arms your Blade Orb & grants Kunai 100% Crit Rate for 3.2s (+ decoy).',
     skillName: 'Shadow Cloak',
     skillDesc: '1.4s stealth cloak + +1 next strike + bullet-clearing decoy.',
     skillCooldown: 14.0,
@@ -1668,14 +1791,14 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     label: 'RECRUIT',
     baseMaxHp: 100,
     damageMultiplier: 0.85,
-    mechaHP: 126,
-    mechaPhase2HP: 63,
-    bossHP: 148,
-    phase2HP: 74,
-    oniHP: 170,
-    oniPhase2HP: 85,
-    eclipseHP: 200,
-    eclipsePhase2HP: 100,
+    mechaHP: 95,
+    mechaPhase2HP: 48,
+    bossHP: 112,
+    phase2HP: 56,
+    oniHP: 130,
+    oniPhase2HP: 65,
+    eclipseHP: 155,
+    eclipsePhase2HP: 78,
     scoreMultiplier: 1.0,
     bulletSpeedMult: 0.96,
     cadenceMult: 0.96,
@@ -1688,14 +1811,14 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     label: 'SLAYER',
     baseMaxHp: 100,
     damageMultiplier: 1.05,
-    mechaHP: 240,
-    mechaPhase2HP: 120,
-    bossHP: 280,
-    phase2HP: 140,
-    oniHP: 326,
-    oniPhase2HP: 163,
-    eclipseHP: 380,
-    eclipsePhase2HP: 190,
+    mechaHP: 165,
+    mechaPhase2HP: 82,
+    bossHP: 195,
+    phase2HP: 98,
+    oniHP: 225,
+    oniPhase2HP: 112,
+    eclipseHP: 265,
+    eclipsePhase2HP: 132,
     scoreMultiplier: 1.5,
     bulletSpeedMult: 1.04,
     cadenceMult: 1.05,
@@ -1708,40 +1831,40 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     label: 'NIGHTMARE',
     baseMaxHp: 100,
     damageMultiplier: 1.28,
-    mechaHP: 330,
-    mechaPhase2HP: 165,
-    bossHP: 380,
-    phase2HP: 190,
-    oniHP: 440,
-    oniPhase2HP: 220,
-    eclipseHP: 516,
-    eclipsePhase2HP: 258,
+    mechaHP: 210,
+    mechaPhase2HP: 105,
+    bossHP: 245,
+    phase2HP: 122,
+    oniHP: 280,
+    oniPhase2HP: 140,
+    eclipseHP: 330,
+    eclipsePhase2HP: 165,
     scoreMultiplier: 2.5,
-    bulletSpeedMult: 0.96,
-    cadenceMult: 0.96,
+    bulletSpeedMult: 1.12,
+    cadenceMult: 1.14,
     color: '#f43f5e',
     borderColor: '#be123c',
-    summary: 'Fast-reaction boss interrupts · Medkit Revive · 1.28x DMG',
+    summary: 'Dense bullet barrages & fast interrupts · Medkit Revive · 1.28x DMG',
   },
   cataclysm: {
     key: 'cataclysm',
     label: 'CATACLYSM',
     baseMaxHp: 100,
     damageMultiplier: 1.75,
-    mechaHP: 460,
-    mechaPhase2HP: 230,
-    bossHP: 530,
-    phase2HP: 265,
-    oniHP: 610,
-    oniPhase2HP: 305,
-    eclipseHP: 720,
-    eclipsePhase2HP: 360,
+    mechaHP: 280,
+    mechaPhase2HP: 140,
+    bossHP: 325,
+    phase2HP: 162,
+    oniHP: 375,
+    oniPhase2HP: 188,
+    eclipseHP: 440,
+    eclipsePhase2HP: 220,
     scoreMultiplier: 3.5,
-    bulletSpeedMult: 1.22,
-    cadenceMult: 1.22,
+    bulletSpeedMult: 1.28,
+    cadenceMult: 1.28,
     color: '#c084fc',
     borderColor: '#7e22ce',
-    summary: 'Relentless bullet storms & lethal bosses · Medkit Revive · 1.75x DMG',
+    summary: 'Relentless bullet storms & lethal patterns · Medkit Revive · 1.75x DMG',
   },
 };
 
@@ -1899,7 +2022,7 @@ export const WEAPONS_CATALOG: WeaponDef[] = [
     roleLabel: 'KUNAI ASSASSIN',
     skillName: 'Shadow Execution',
     skillDesc: '1.3s Shadow Cloak + +1 next strike + bullet-clearing decoy.',
-    passiveDesc: 'Dash empowers Kunai to 1.75x Crit (3.2s) · 7.2s Dash · +10% Speed.',
+    passiveDesc: 'Every Dash passively arms your Blade & grants Kunai 1.75x Crit (3.2s) · 7.2s Dash.',
     skillCooldown: 12.5,
     dashCooldown: 7.2,
     speedMult: 1.1,
@@ -1927,7 +2050,7 @@ export const WEAPONS_CATALOG: WeaponDef[] = [
         slot: 3,
         name: 'Phantom Blink',
         shortName: 'SLASHDASH',
-        desc: 'Long invulnerable blink slicing bullets and leaving a light chip-damage trail.',
+        desc: 'Long invulnerable blink slicing bullets and leaving a rapid-ticking slash trail.',
         cooldown: 15.5,
         keyLabel: 'R',
       },

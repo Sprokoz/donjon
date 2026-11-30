@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Swords, Trophy, Users, User, Flame, Shield, ArrowLeft, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone, Film } from 'lucide-react';
+import { Swords, Trophy, Users, User, Flame, Shield, ArrowLeft, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone, Film, LogIn, LogOut, Cloud } from 'lucide-react';
 import {
   COLOR_OPTIONS,
   ColorOption,
@@ -56,6 +56,15 @@ interface TitleMenuProps {
   onToggleFullscreen: () => void;
   mobileMode?: boolean;
   onToggleMobileMode?: () => void;
+  rejoinRoomHint?: { code: string; mode: GameMode; difficulty: DifficultyKey } | null;
+  onRejoinRoomHint?: () => void;
+  onDismissRejoinRoomHint?: () => void;
+  accountUser?: { uid: string; displayName: string } | null;
+  accountSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
+  accountError?: string | null;
+  cloudStats?: { bestScore: number; highestFloor: number; totalRuns: number } | null;
+  onSignInGoogle?: () => void;
+  onSignOutAccount?: () => void;
   leaderboard: LeaderboardEntry[];
 }
 
@@ -82,6 +91,15 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
   onToggleFullscreen,
   mobileMode = false,
   onToggleMobileMode,
+  rejoinRoomHint,
+  onRejoinRoomHint,
+  onDismissRejoinRoomHint,
+  accountUser,
+  accountSyncStatus = 'idle',
+  accountError,
+  cloudStats,
+  onSignInGoogle,
+  onSignOutAccount,
   leaderboard,
 }) => {
   const embers = useMemo(
@@ -221,6 +239,41 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
           </div>
         </header>
 
+        {rejoinRoomHint && onRejoinRoomHint && (
+          <div className="bg-cyan-950/30 border border-cyan-500/60 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-mono-num text-xs font-bold text-cyan-200">
+                Active Match Detected · Room {rejoinRoomHint.code}
+              </div>
+              <div className="text-[11px] text-slate-300">
+                Disconnected or refreshed? Rejoin to reclaim your previous character, weapon, and loot.
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onRejoinRoomHint();
+                }}
+                className="px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                Rejoin Room {rejoinRoomHint.code}
+              </button>
+              {onDismissRejoinRoomHint && (
+                <button
+                  type="button"
+                  onClick={onDismissRejoinRoomHint}
+                  className="px-2.5 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs text-slate-300 cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Main 2-Column Setup */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           {/* Left: Mode & Difficulty */}
@@ -346,8 +399,90 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
             </button>
           </div>
 
-          {/* Right: Shop, Codex, Leaderboard & Utilities */}
+          {/* Right: Account, Shop, Codex, Leaderboard & Utilities */}
           <div className="lg:col-span-5 flex flex-col gap-3.5">
+            {(onSignInGoogle || onSignOutAccount) && (
+              <div className="bg-[#0d0f17] border border-white/10 rounded-xl p-4 flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`p-2 rounded-lg shrink-0 ${
+                        accountUser ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.06] text-slate-300'
+                      }`}
+                    >
+                      {accountUser ? <Cloud className="w-4 h-4" /> : <User className="w-4 h-4" />}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-souls text-sm font-semibold text-stone-100 tracking-wide truncate">
+                          {accountUser ? accountUser.displayName : 'Player Account'}
+                        </span>
+                        {accountUser && (
+                          <span
+                            className={`text-[10px] font-mono-num shrink-0 ${
+                              accountSyncStatus === 'syncing'
+                                ? 'text-amber-300'
+                                : accountSyncStatus === 'error'
+                                ? 'text-rose-400'
+                                : 'text-emerald-400'
+                            }`}
+                          >
+                            {accountSyncStatus === 'syncing'
+                              ? 'Syncing...'
+                              : accountSyncStatus === 'error'
+                              ? 'Sync Issue'
+                              : 'Saved'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-400 mt-0.5 truncate">
+                        {accountUser && cloudStats
+                          ? `Best ${cloudStats.bestScore.toLocaleString()} · Floor ${cloudStats.highestFloor} · ${cloudStats.totalRuns} Runs`
+                          : accountUser
+                          ? 'Progress synced to cloud'
+                          : 'Sign in with Google to save progress'}
+                      </div>
+                    </div>
+                  </div>
+                  {accountUser ? (
+                    onSignOutAccount && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.unlock();
+                          soundEngine.playUiClick();
+                          onSignOutAccount();
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Sign Out</span>
+                      </button>
+                    )
+                  ) : (
+                    onSignInGoogle && (
+                      <button
+                        type="button"
+                        disabled={accountSyncStatus === 'syncing'}
+                        onClick={() => {
+                          soundEngine.unlock();
+                          soundEngine.playUiClick();
+                          onSignInGoogle();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-amber-200 disabled:opacity-50 text-stone-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        <span>{accountSyncStatus === 'syncing' ? 'Signing In...' : 'Sign In'}</span>
+                      </button>
+                    )
+                  )}
+                </div>
+                {accountError && (
+                  <p className="text-[11px] text-rose-400 leading-snug">{accountError}</p>
+                )}
+              </div>
+            )}
+
             {onOpenSoulShop && (
               <button
                 type="button"
@@ -597,6 +732,8 @@ interface HeroSetupProps {
   savedCheckpoint?: OnlineCampaignCheckpoint | null;
   onResumeCheckpoint?: () => void;
   onDiscardCheckpoint?: () => void;
+  rejoinRoomHint?: { code: string; mode: GameMode; difficulty: DifficultyKey } | null;
+  onRejoinRoomHint?: () => void;
   onBack: () => void;
   onStart: () => void;
 }
@@ -649,6 +786,8 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
   savedCheckpoint,
   onResumeCheckpoint,
   onDiscardCheckpoint,
+  rejoinRoomHint,
+  onRejoinRoomHint,
   onBack,
   onStart,
 }) => {
@@ -1035,6 +1174,23 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
               </div>
             ) : (
               <div className="space-y-3 pt-1">
+                {!isOnlineConnected && rejoinRoomHint && onRejoinRoomHint && (
+                  <div className="rounded border border-cyan-500/60 bg-cyan-950/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono-num text-[11px] text-cyan-200">
+                      Previous Match: <strong>{rejoinRoomHint.code}</strong> — reclaim your slot &amp; loot
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onRejoinRoomHint();
+                      }}
+                      className="px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-mono-num text-[11px] font-bold cursor-pointer"
+                    >
+                      Rejoin {rejoinRoomHint.code}
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-2.5">
                   <input
                     type="text"

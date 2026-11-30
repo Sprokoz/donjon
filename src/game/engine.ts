@@ -19,6 +19,8 @@ import {
   CANVAS_WIDTH,
   CheatsConfig,
   ChestDrop,
+  ChestLootEntry,
+  ChestRarity,
   clampPlayerToArenaAndHallways,
   ClassSkillDef,
   CoinBurstEvent,
@@ -45,13 +47,20 @@ import {
   FloorMapHudSnapshot,
   GameMode,
   GateDir,
+  getDifficultyLootMultiplier,
   getGateHallwayBounds,
+  GroundLootDrop,
   HERO_CLASSES,
   HeroClassId,
   HollowBeamEffect,
   HudSnapshot,
   Knife,
   LeaderboardEntry,
+  LOOT_CATALOG,
+  LOOT_RARITY_META,
+  LootItem,
+  LootRarity,
+  MAX_INVENTORY_SLOTS,
   Medkit,
   OniCursedZone,
   OniShrine,
@@ -100,6 +109,7 @@ export interface PersistedRoomState {
   chests: ChestDrop[];
   weaponDrops: WeaponDrop[];
   scrollDrops: SkillScrollDrop[];
+  lootDrops: GroundLootDrop[];
   shopItems: ShopItem[];
   medkits: Medkit[];
   relics: RelicDrop[];
@@ -135,6 +145,7 @@ export interface GameRuntime {
   chests: ChestDrop[];
   weaponDrops: WeaponDrop[];
   scrollDrops: SkillScrollDrop[];
+  lootDrops: GroundLootDrop[];
   coinBursts: CoinBurstEvent[];
   skillZones: SkillZone[];
   gates: DungeonGate[];
@@ -222,6 +233,7 @@ export interface GameRuntime {
   bossDeadBeat: number;
   gameOver: boolean;
   victory: boolean;
+  extracted?: boolean;
   nextUid: number;
   p1SafeZone: SafeZone;
   p2SafeZone: SafeZone;
@@ -384,6 +396,8 @@ function createPlayer(
     heroClass,
     weapon: 'none',
     scrollBag: [],
+    lootBag: [],
+    recallRelics: 0,
     potions: usesWeapons ? 1 : 0,
     potionCooldownTimer: 0,
     swapCooldownTimer: 0,
@@ -426,6 +440,7 @@ function createPlayer(
     _lastPotionPressed: false,
     unlockedSkillTier: 1,
     learnedSkills: {},
+    skillLevels: {},
     skillCooldowns: [0, 0, 0, 0],
     skillMaxCooldowns: sMax,
     weaponCooldowns: {},
@@ -711,6 +726,7 @@ export function createInitialGameRuntime(params: {
     chests: [],
     weaponDrops: [],
     scrollDrops: [],
+    lootDrops: [],
     skillZones: [],
     gates: [],
     shopItems: [],
@@ -808,6 +824,7 @@ export function createInitialGameRuntime(params: {
     bossDeadBeat: 0,
     gameOver: false,
     victory: false,
+    extracted: false,
     nextUid: 1,
     p1SafeZone: isOnlineCampaign
       ? { x: Math.round(startW / 2 - 230), y: 40, width: 460, height: 185, color: 'rgba(56, 189, 248, 0.12)' }
@@ -3033,11 +3050,62 @@ export function hasLearnedSlot(p: Player, weaponId: WeaponClassId, slot: number)
   return getLearnedSlots(p, weaponId).includes(slot);
 }
 
+export function getSkillLevel(p: Player, weaponId: WeaponClassId, slot: number): number {
+  const arr = p.skillLevels?.[weaponId];
+  if (Array.isArray(arr) && typeof arr[slot - 1] === 'number' && arr[slot - 1] >= 1) {
+    return Math.min(5, Math.max(1, arr[slot - 1]));
+  }
+  return hasLearnedSlot(p, weaponId, slot) ? 1 : 0;
+}
+
+const WEAPON_DAMAGE_BUFF_MULT = 1.25;
+const weaponDamageCarry = new WeakMap<Player, number>();
+
+function resolveWeaponDamageInt(
+  p: Player | undefined,
+  exactDmg: number,
+  isWeaponEquipped = true
+): number {
+  if (!p || !isWeaponEquipped) return Math.max(1, Math.round(exactDmg));
+  const prev = weaponDamageCarry.get(p) ?? 0.5;
+  const total = prev + Math.max(0, exactDmg);
+  const whole = Math.floor(total + 1e-6);
+  const rem = Math.max(0, total - whole);
+  weaponDamageCarry.set(p, rem > 0.999 ? 0 : rem);
+  return Math.max(1, whole);
+}
+
+export function getSkillDamageMultiplier(p: Player, weaponId: WeaponClassId | undefined, slot: 1 | 2 | 3 | 4): number {
+  if (!weaponId) return 1;
+  const lv = Math.max(1, getSkillLevel(p, weaponId, slot));
+  return WEAPON_DAMAGE_BUFF_MULT * (1 + (lv - 1) * 0.35);
+}
+
+function ensureSkillLevelEntry(p: Player, weaponId: WeaponClassId): [number, number, number, number] {
+  if (!p.skillLevels) p.skillLevels = {};
+  if (!Array.isArray(p.skillLevels[weaponId])) {
+    p.skillLevels[weaponId] = [1, 1, 1, 1];
+  }
+  return p.skillLevels[weaponId]!;
+}
+
 function unlockSkillSlot(p: Player, weaponId: WeaponClassId, slot: 2 | 3 | 4): boolean {
   const current = getLearnedSlots(p, weaponId);
   if (current.includes(slot)) return false;
   p.learnedSkills[weaponId] = [...current, slot].sort((a, b) => a - b);
+  const levels = ensureSkillLevelEntry(p, weaponId);
+  levels[slot - 1] = Math.max(1, levels[slot - 1] || 1);
   return true;
+}
+
+function upgradeSkillSlot(p: Player, weaponId: WeaponClassId, slot: 2 | 3 | 4): number | null {
+  if (!hasLearnedSlot(p, weaponId, slot)) return null;
+  const levels = ensureSkillLevelEntry(p, weaponId);
+  const cur = Math.max(1, levels[slot - 1] || 1);
+  if (cur >= 5) return null;
+  const next = cur + 1;
+  levels[slot - 1] = next;
+  return next;
 }
 
 function pickSpecificScrollTarget(
@@ -3228,6 +3296,47 @@ export function dropEquippedWeapon(rt: GameRuntime, p: Player) {
   addFloatingText(rt, p.x + p.size / 2, p.y - 16, `DROPPED ${wDef?.shortTag || 'WEAPON'}`, '#94a3b8', 1.05);
 }
 
+export function getUsedInventorySlots(p: Player): number {
+  return (p.lootBag?.length || 0) + (p.scrollBag?.length || 0);
+}
+
+function canAddLootToBag(p: Player, item: LootItem): boolean {
+  if (p.lootBag.some((x) => x.templateId === item.templateId && x.soulValue === item.soulValue)) {
+    return true;
+  }
+  return getUsedInventorySlots(p) < MAX_INVENTORY_SLOTS;
+}
+
+function addLootToBag(p: Player, item: LootItem): boolean {
+  const qty = Math.max(1, item.quantity || 1);
+  const existing = p.lootBag.find((x) => x.templateId === item.templateId && x.soulValue === item.soulValue);
+  if (existing) {
+    existing.quantity = (existing.quantity || 1) + qty;
+    return true;
+  }
+  if (getUsedInventorySlots(p) >= MAX_INVENTORY_SLOTS) return false;
+  p.lootBag.push({ ...item, quantity: qty });
+  return true;
+}
+
+function canAddScrollToBag(p: Player, targetWeapon: WeaponClassId, skillSlot: 2 | 3 | 4): boolean {
+  if (p.scrollBag.some((s) => s.targetWeapon === targetWeapon && s.skillSlot === skillSlot)) {
+    return true;
+  }
+  return getUsedInventorySlots(p) < MAX_INVENTORY_SLOTS;
+}
+
+function addScrollToBag(rt: GameRuntime, p: Player, targetWeapon: WeaponClassId, skillSlot: 2 | 3 | 4): boolean {
+  const existing = p.scrollBag.find((s) => s.targetWeapon === targetWeapon && s.skillSlot === skillSlot);
+  if (existing) {
+    existing.quantity = (existing.quantity || 1) + 1;
+    return true;
+  }
+  if (getUsedInventorySlots(p) >= MAX_INVENTORY_SLOTS) return false;
+  p.scrollBag.push({ id: rt.nextUid++, targetWeapon, skillSlot, quantity: 1 });
+  return true;
+}
+
 export function useBagScroll(rt: GameRuntime, p: Player, scrollId: number): boolean {
   if (p.state !== 'alive') return false;
   const idx = p.scrollBag.findIndex((s) => s.id === scrollId);
@@ -3235,18 +3344,27 @@ export function useBagScroll(rt: GameRuntime, p: Player, scrollId: number): bool
   const item = p.scrollBag[idx];
   const wDef = WEAPONS_CATALOG.find((w) => w.id === item.targetWeapon);
   const sk = wDef?.skills[item.skillSlot - 1];
-  if (!unlockSkillSlot(p, item.targetWeapon, item.skillSlot)) {
-    addFloatingText(
-      rt,
-      p.x + p.size / 2,
-      p.y - 16,
-      `${wDef?.shortTag || 'SKILL'} [${sk?.keyLabel || 'Q'}] ALREADY LEARNED!`,
-      '#94a3b8',
-      1.0
-    );
-    return false;
+  const newlyUnlocked = unlockSkillSlot(p, item.targetWeapon, item.skillSlot);
+  let upgradedLevel: number | null = null;
+  if (!newlyUnlocked) {
+    upgradedLevel = upgradeSkillSlot(p, item.targetWeapon, item.skillSlot);
+    if (upgradedLevel === null) {
+      addFloatingText(
+        rt,
+        p.x + p.size / 2,
+        p.y - 16,
+        `${wDef?.shortTag || 'SKILL'} [${sk?.keyLabel || 'Q'}] ALREADY MAX LV.5!`,
+        '#94a3b8',
+        1.0
+      );
+      return false;
+    }
   }
-  p.scrollBag.splice(idx, 1);
+  if ((item.quantity || 1) > 1) {
+    item.quantity = (item.quantity || 1) - 1;
+  } else {
+    p.scrollBag.splice(idx, 1);
+  }
   if (p.weapon === item.targetWeapon) {
     p.unlockedSkillTier = getLearnedSlots(p, item.targetWeapon).length;
   }
@@ -3264,31 +3382,42 @@ export function useBagScroll(rt: GameRuntime, p: Player, scrollId: number): bool
     rt,
     p.x + p.size / 2,
     p.y - 18,
-    `LEARNED ${wDef?.shortTag || ''} [${sk?.keyLabel || ''}]: ${sk?.name.toUpperCase() || 'SKILL'}!`,
+    newlyUnlocked
+      ? `LEARNED ${wDef?.shortTag || ''} [${sk?.keyLabel || ''}]: ${sk?.name.toUpperCase() || 'SKILL'}!`
+      : `UPGRADED ${wDef?.shortTag || ''} [${sk?.keyLabel || ''}] -> LV.${upgradedLevel ?? 2} (+${Math.round(((upgradedLevel ?? 2) - 1) * 35)}% DMG)!`,
     wDef?.accent || '#c084fc',
-    1.2
+    1.22
   );
   return true;
 }
 
-export function dropBagScroll(rt: GameRuntime, p: Player, scrollId: number): boolean {
+export function dropBagScroll(rt: GameRuntime, p: Player, scrollId: number, dropAll = false): boolean {
   if (p.state !== 'alive') return false;
   const idx = p.scrollBag.findIndex((s) => s.id === scrollId);
   if (idx === -1) return false;
   const item = p.scrollBag[idx];
-  p.scrollBag.splice(idx, 1);
-  const dropX = Math.max(60, Math.min(rt.arenaWidth - 60, p.x + p.size / 2 + Math.cos(p.facingAngle) * 26));
-  const dropY = Math.max(70, Math.min(rt.arenaHeight - 70, p.y + p.size / 2 + Math.sin(p.facingAngle) * 26));
-  rt.scrollDrops.push({
-    id: rt.nextUid++,
-    targetWeapon: item.targetWeapon,
-    skillSlot: item.skillSlot,
-    x: dropX,
-    y: dropY,
-    size: 26,
-    bob: 0,
-    lockTimer: 0.95,
-  });
+  const qty = Math.max(1, item.quantity || 1);
+  const countToDrop = dropAll ? qty : 1;
+  if (dropAll || qty <= 1) {
+    p.scrollBag.splice(idx, 1);
+  } else {
+    item.quantity = qty - 1;
+  }
+  for (let d = 0; d < countToDrop; d++) {
+    const spread = countToDrop > 1 ? (d - (countToDrop - 1) / 2) * 10 : 0;
+    const dropX = Math.max(60, Math.min(rt.arenaWidth - 60, p.x + p.size / 2 + Math.cos(p.facingAngle) * 26 + spread));
+    const dropY = Math.max(70, Math.min(rt.arenaHeight - 70, p.y + p.size / 2 + Math.sin(p.facingAngle) * 26));
+    rt.scrollDrops.push({
+      id: rt.nextUid++,
+      targetWeapon: item.targetWeapon,
+      skillSlot: item.skillSlot,
+      x: dropX,
+      y: dropY,
+      size: 26,
+      bob: 0,
+      lockTimer: 0.95,
+    });
+  }
   const wDef = WEAPONS_CATALOG.find((w) => w.id === item.targetWeapon);
   const sk = wDef?.skills[item.skillSlot - 1];
   soundEngine.playUiClick();
@@ -3296,10 +3425,226 @@ export function dropBagScroll(rt: GameRuntime, p: Player, scrollId: number): boo
     rt,
     p.x + p.size / 2,
     p.y - 16,
-    `DROPPED ${wDef?.shortTag || ''} [${sk?.keyLabel || ''}] SCROLL`,
+    `DROPPED ${countToDrop > 1 ? `${countToDrop}x ` : ''}${wDef?.shortTag || ''} [${sk?.keyLabel || ''}] SCROLL`,
     '#fbbf24',
     1.0
   );
+  return true;
+}
+
+export function dropBagLoot(rt: GameRuntime, p: Player, lootUid: number, dropAll = false): boolean {
+  if (p.state !== 'alive') return false;
+  const idx = p.lootBag.findIndex((l) => l.uid === lootUid);
+  if (idx === -1) return false;
+  const item = p.lootBag[idx];
+  const qty = Math.max(1, item.quantity || 1);
+  let droppedItem: LootItem;
+  if (dropAll || qty <= 1) {
+    p.lootBag.splice(idx, 1);
+    droppedItem = { ...item, quantity: qty };
+  } else {
+    item.quantity = qty - 1;
+    droppedItem = { ...item, uid: rt.nextUid++, quantity: 1 };
+  }
+  const dropX = Math.max(60, Math.min(rt.arenaWidth - 60, p.x + p.size / 2 + Math.cos(p.facingAngle) * 28));
+  const dropY = Math.max(70, Math.min(rt.arenaHeight - 70, p.y + p.size / 2 + Math.sin(p.facingAngle) * 28));
+  rt.lootDrops.push({
+    id: rt.nextUid++,
+    lootItem: droppedItem,
+    x: dropX,
+    y: dropY,
+    bob: 0,
+    lockTimer: 0.95,
+  });
+  soundEngine.playUiClick();
+  addFloatingText(
+    rt,
+    p.x + p.size / 2,
+    p.y - 16,
+    `DROPPED ${droppedItem.quantity && droppedItem.quantity > 1 ? `${droppedItem.quantity}x ` : ''}${item.name.toUpperCase()}`,
+    LOOT_RARITY_META[item.rarity].color,
+    1.0
+  );
+  return true;
+}
+
+export function dropRecallRelic(rt: GameRuntime, p: Player): boolean {
+  if (p.state !== 'alive' || (p.recallRelics || 0) <= 0) return false;
+  p.recallRelics--;
+  const dropX = Math.max(60, Math.min(rt.arenaWidth - 60, p.x + p.size / 2 + Math.cos(p.facingAngle) * 28));
+  const dropY = Math.max(70, Math.min(rt.arenaHeight - 70, p.y + p.size / 2 + Math.sin(p.facingAngle) * 28));
+  rt.lootDrops.push({
+    id: rt.nextUid++,
+    recallRelic: true,
+    x: dropX,
+    y: dropY,
+    bob: 0,
+    lockTimer: 0.95,
+  });
+  soundEngine.playUiClick();
+  addFloatingText(rt, p.x + p.size / 2, p.y - 16, 'DROPPED RECALL RELIC', '#22d3ee', 1.0);
+  return true;
+}
+
+export function openChestById(rt: GameRuntime, p: Player, chestId: number): boolean {
+  if (p.state !== 'alive') return false;
+  const ch = rt.chests.find((c) => c.id === chestId);
+  if (!ch) return false;
+  if (!ch.opened) {
+    ch.opened = true;
+    ch.openAnim = 0.45;
+    ch.lootSpawned = false;
+    soundEngine.playUiClick();
+  }
+  populateChestEntries(rt, ch);
+  return true;
+}
+
+export function claimChestEntry(
+  rt: GameRuntime,
+  p: Player,
+  chestId: number,
+  entryId: number,
+  swapDropLootUid?: number
+): { ok: boolean; reason?: 'not_found' | 'not_owner' | 'already_claimed' | 'bag_full' | 'scroll_bag_full' | 'flasks_full' } {
+  if (p.state !== 'alive') return { ok: false, reason: 'not_found' };
+  const ch = rt.chests.find((c) => c.id === chestId);
+  if (!ch) return { ok: false, reason: 'not_found' };
+  if (!ch.opened) {
+    ch.opened = true;
+    ch.openAnim = 1;
+    ch.lootSpawned = true;
+  }
+  const entry = ch.entries?.find((e) => e.id === entryId);
+  if (!entry) return { ok: false, reason: 'not_found' };
+  if (entry.ownerId !== p.id) return { ok: false, reason: 'not_owner' };
+  if (entry.claimed) return { ok: false, reason: 'already_claimed' };
+
+  if (entry.kind === 'loot' && entry.lootItem) {
+    if (!canAddLootToBag(p, entry.lootItem)) {
+      if (swapDropLootUid === undefined) {
+        return { ok: false, reason: 'bag_full' };
+      }
+      const dropIdx = p.lootBag.findIndex((x) => x.uid === swapDropLootUid);
+      if (dropIdx === -1) return { ok: false, reason: 'bag_full' };
+      const dropped = p.lootBag.splice(dropIdx, 1)[0];
+      rt.lootDrops.push({
+        id: rt.nextUid++,
+        lootItem: dropped,
+        x: Math.max(60, Math.min(rt.arenaWidth - 60, p.x + p.size / 2 + (Math.random() - 0.5) * 32)),
+        y: Math.max(70, Math.min(rt.arenaHeight - 70, p.y + p.size / 2 + 24)),
+        bob: 0,
+        lockTimer: 1.0,
+      });
+    }
+    addLootToBag(p, entry.lootItem);
+    entry.claimed = true;
+    soundEngine.playPowerup();
+    addFloatingText(
+      rt,
+      p.x + p.size / 2,
+      p.y - 18,
+      `+${entry.lootItem.name.toUpperCase()} (${entry.lootItem.soulValue}S)`,
+      LOOT_RARITY_META[entry.lootItem.rarity].color,
+      1.12
+    );
+    return { ok: true };
+  }
+
+  if (entry.kind === 'weapon' && entry.weaponId) {
+    entry.claimed = true;
+    equipWeapon(rt, p, entry.weaponId);
+    return { ok: true };
+  }
+
+  if (entry.kind === 'skill_scroll' && entry.targetWeapon && entry.skillSlot) {
+    const wDef = WEAPONS_CATALOG.find((w) => w.id === entry.targetWeapon);
+    const sk = wDef?.skills[entry.skillSlot - 1];
+    if (addScrollToBag(rt, p, entry.targetWeapon, entry.skillSlot)) {
+      entry.claimed = true;
+      soundEngine.playPowerup();
+      addFloatingText(
+        rt,
+        p.x + p.size / 2,
+        p.y - 18,
+        `+SCROLL: ${wDef?.shortTag || ''} [${sk?.keyLabel || 'Q'}] -> BAG [I]`,
+        wDef?.accent || '#c084fc',
+        1.14
+      );
+      return { ok: true };
+    }
+    // Bag full: try immediate learn or skill upgrade
+    if (unlockSkillSlot(p, entry.targetWeapon, entry.skillSlot)) {
+      if (p.weapon === entry.targetWeapon) p.unlockedSkillTier = getLearnedSlots(p, entry.targetWeapon).length;
+      entry.claimed = true;
+      soundEngine.playBoonSelect();
+      addFloatingText(rt, p.x + p.size / 2, p.y - 18, `LEARNED ${wDef?.shortTag || ''} [${sk?.keyLabel || ''}]!`, wDef?.accent || '#c084fc', 1.15);
+      return { ok: true };
+    }
+    const lv = upgradeSkillSlot(p, entry.targetWeapon, entry.skillSlot);
+    if (lv !== null) {
+      entry.claimed = true;
+      soundEngine.playBoonSelect();
+      addFloatingText(rt, p.x + p.size / 2, p.y - 18, `UPGRADED ${wDef?.shortTag || ''} [${sk?.keyLabel || ''}] -> LV.${lv}!`, wDef?.accent || '#c084fc', 1.18);
+      return { ok: true };
+    }
+    return { ok: false, reason: 'scroll_bag_full' };
+  }
+
+  if (entry.kind === 'recall_relic') {
+    p.recallRelics = (p.recallRelics || 0) + 1;
+    entry.claimed = true;
+    soundEngine.playBoonSelect();
+    addFloatingText(rt, p.x + p.size / 2, p.y - 20, '+1 RECALL RELIC (EXTRACT VOTE [I])!', '#22d3ee', 1.18);
+    return { ok: true };
+  }
+
+  if (entry.kind === 'potion') {
+    if (p.potions < 2) {
+      p.potions++;
+      entry.claimed = true;
+      soundEngine.playMedkit();
+      addFloatingText(rt, p.x + p.size / 2, p.y - 16, `+1 FLASK (${p.potions}/2)`, '#34d399', 1.05);
+      return { ok: true };
+    }
+    if (p.hp < p.maxHp) {
+      p.hp = Math.min(p.maxHp, p.hp + 35);
+      entry.claimed = true;
+      soundEngine.playMedkit();
+      addFloatingText(rt, p.x + p.size / 2, p.y - 16, '+35 HP FLASK', '#34d399', 1.05);
+      return { ok: true };
+    }
+    return { ok: false, reason: 'flasks_full' };
+  }
+
+  return { ok: false, reason: 'not_found' };
+}
+
+export function initiateRecallVote(rt: GameRuntime, p: Player): boolean {
+  if (!rt.isOnlineCampaign || rt.gameOver || rt.victory || rt.finalVote?.active) return false;
+  if ((p.recallRelics || 0) <= 0) return false;
+  p.recallRelics--;
+  soundEngine.playCoopResonance();
+  const activeParty = rt.players.filter((pl) => pl.state !== 'spectator' && !pl.isBot);
+  if (activeParty.length <= 1) {
+    rt.finalVote = null;
+    rt.extracted = true;
+    rt.victory = true;
+    soundEngine.stopMusic();
+    soundEngine.playVictory();
+    rt.pendingEvent = { type: 'VICTORY' };
+    return true;
+  }
+  rt.finalVote = {
+    active: true,
+    timer: 16,
+    votes: { [p.id]: 'end' },
+    loopLevel: rt.loopLevel,
+    voteKind: 'recall',
+    initiatorName: p.name,
+  };
+  rt.finalVoteResolveDelay = 0;
+  showPhaseAnnounce(rt, `${(p.name || `P${p.id}`).toUpperCase()} ACTIVATED A RECALL RELIC!`, '#22d3ee', 2.8);
   return true;
 }
 
@@ -3373,6 +3718,298 @@ function spawnSkillScroll(
   });
 }
 
+function rollChestRarity(rt: GameRuntime, forcedKind?: 'coins' | 'weapon' | 'treasure'): ChestRarity {
+  const r = Math.random();
+  const depthBoost = Math.min(0.08, Math.max(0, (rt.floorNumber - 1) * 0.02 + (rt.loopLevel - 1) * 0.04));
+  if (forcedKind === 'treasure') {
+    if (r < 0.08 + depthBoost * 0.4) return 'mythical';
+    if (r < 0.28 + depthBoost) return 'legendary';
+    if (r < 0.64 + depthBoost) return 'epic';
+    return 'small';
+  }
+  if (forcedKind === 'weapon') {
+    if (r < 0.14 + depthBoost * 0.4) return 'mythical';
+    if (r < 0.52 + depthBoost) return 'legendary';
+    return 'epic';
+  }
+  if (r < 0.025 + depthBoost * 0.25) return 'mythical';
+  if (r < 0.105 + depthBoost * 0.6) return 'legendary';
+  if (r < 0.33 + depthBoost) return 'epic';
+  return 'small';
+}
+
+function rollLootRarityForChest(chestRarity: ChestRarity, difficulty: DifficultyKey): LootRarity {
+  const diffLuck =
+    difficulty === 'cataclysm' ? 0.04 : difficulty === 'hard' ? 0.02 : difficulty === 'easy' ? -0.02 : 0;
+  // Bias roll slightly upward on harder difficulties so rarer items feel noticeably more rewarding
+  const r = Math.max(0, Math.min(0.9999, Math.random() - diffLuck));
+  if (chestRarity === 'small') {
+    if (r < 0.004) return 'mythical';
+    if (r < 0.028) return 'legendary';
+    if (r < 0.105) return 'epic';
+    if (r < 0.32) return 'rare';
+    if (r < 0.68) return 'uncommon';
+    return 'common';
+  }
+  if (chestRarity === 'epic') {
+    if (r < 0.016) return 'mythical';
+    if (r < 0.09) return 'legendary';
+    if (r < 0.36) return 'epic';
+    if (r < 0.78) return 'rare';
+    return 'uncommon';
+  }
+  if (chestRarity === 'legendary') {
+    if (r < 0.055) return 'mythical';
+    if (r < 0.34) return 'legendary';
+    if (r < 0.78) return 'epic';
+    return 'rare';
+  }
+  // Mythical Chest: high quantity + significantly higher Mythical/Legendary odds (never guaranteed)
+  if (r < 0.13) return 'mythical';
+  if (r < 0.48) return 'legendary';
+  if (r < 0.84) return 'epic';
+  return 'rare';
+}
+
+function createLootItemFromTemplate(rt: GameRuntime, rarity: LootRarity): LootItem {
+  const pool = LOOT_CATALOG.filter((item) => item.rarity === rarity);
+  const picked = pool[Math.floor(Math.random() * pool.length)] || LOOT_CATALOG[0];
+  const diffMult = getDifficultyLootMultiplier(rt.difficulty);
+  return {
+    uid: rt.nextUid++,
+    templateId: picked.id,
+    name: picked.name,
+    rarity: picked.rarity,
+    soulValue: Math.max(4, Math.round(picked.soulValue * diffMult)),
+    icon: picked.icon,
+    desc: picked.desc,
+    quantity: 1,
+  };
+}
+
+function pickScrollForPlayer(p: Player, rt: GameRuntime): { targetWeapon: WeaponClassId; skillSlot: 2 | 3 | 4 } {
+  const allWeapons = WEAPONS_CATALOG.map((w) => w.id);
+  const slots: (2 | 3 | 4)[] = [2, 3, 4];
+  if (p.weapon !== 'none') {
+    const w = p.weapon as WeaponClassId;
+    const unlearned = slots.filter((sl) => !hasLearnedSlot(p, w, sl));
+    if (unlearned.length > 0 && Math.random() < 0.65) {
+      return { targetWeapon: w, skillSlot: unlearned[Math.floor(Math.random() * unlearned.length)] };
+    }
+    const upgradable = slots.filter((sl) => getSkillLevel(p, w, sl) < 5);
+    if (upgradable.length > 0 && Math.random() < 0.55) {
+      return { targetWeapon: w, skillSlot: upgradable[Math.floor(Math.random() * upgradable.length)] };
+    }
+  }
+  if (Math.random() < 0.5) return pickSpecificScrollTarget(rt);
+  return {
+    targetWeapon: allWeapons[Math.floor(Math.random() * allWeapons.length)],
+    skillSlot: slots[Math.floor(Math.random() * slots.length)],
+  };
+}
+
+function populateChestEntries(rt: GameRuntime, ch: ChestDrop) {
+  if (ch.entries && ch.entries.length > 0) return;
+  const activeParty = rt.players.filter((pl) => pl.state !== 'spectator' && !pl.isBot);
+  const targetParty = activeParty.length > 0 ? activeParty : rt.players.filter((pl) => pl.state !== 'spectator');
+  if (targetParty.length === 0) return;
+
+  const entries: ChestLootEntry[] = [];
+  const partyCount = targetParty.length;
+  const shuffledParty = [...targetParty].sort(() => Math.random() - 0.5);
+
+  // 1. Single-Chest Weapon Roll: normally 1 weapon max (very rarely 2), given to ONE player only
+  const unarmed = shuffledParty.filter((pl) => pl.weapon === 'none');
+  const firstWeaponChance =
+    ch.rewardKind === 'weapon'
+      ? 1.0
+      : unarmed.length > 0
+      ? 0.72
+      : ch.rarity === 'mythical'
+      ? 0.58
+      : ch.rarity === 'legendary'
+      ? 0.42
+      : ch.rarity === 'epic'
+      ? 0.28
+      : 0.18;
+
+  if (Math.random() < firstWeaponChance) {
+    const owner1 = unarmed.length > 0 ? unarmed[0] : shuffledParty[0];
+    const wid1 =
+      ch.rewardKind === 'weapon' && ch.weaponId && owner1.weapon === 'none'
+        ? ch.weaponId
+        : pickRandomWeaponId(rt, true);
+    entries.push({
+      id: rt.nextUid++,
+      ownerId: owner1.id,
+      ownerName: owner1.name || `P${owner1.id}`,
+      kind: 'weapon',
+      claimed: false,
+      weaponId: wid1,
+    });
+
+    // Very rare 2nd weapon roll (never duplicated to every player — assigned to 1 player)
+    const secondWeaponChance = ch.rarity === 'mythical' ? 0.065 : ch.rarity === 'legendary' ? 0.05 : 0.025;
+    if (Math.random() < secondWeaponChance) {
+      const otherCandidates = shuffledParty.filter((pl) => pl.id !== owner1.id);
+      const owner2 =
+        otherCandidates.length > 0
+          ? otherCandidates[Math.floor(Math.random() * otherCandidates.length)]
+          : owner1;
+      entries.push({
+        id: rt.nextUid++,
+        ownerId: owner2.id,
+        ownerName: owner2.name || `P${owner2.id}`,
+        kind: 'weapon',
+        claimed: false,
+        weaponId: pickRandomWeaponId(rt, true),
+      });
+    }
+  }
+
+  // 2. Single-Chest Skill Scroll Roll (does NOT multiply by party count; assigned to individual random players)
+  const scrollChance =
+    ch.rarity === 'mythical'
+      ? 0.88
+      : ch.rarity === 'legendary'
+      ? 0.68
+      : ch.rarity === 'epic'
+      ? 0.44
+      : ch.rewardKind === 'treasure'
+      ? 0.36
+      : 0.24;
+  if (ch.bonusScrollWeapon || Math.random() < scrollChance) {
+    const sOwner = shuffledParty[Math.floor(Math.random() * shuffledParty.length)];
+    const pickedScroll =
+      ch.bonusScrollWeapon && Math.random() < 0.55
+        ? { targetWeapon: ch.bonusScrollWeapon, skillSlot: (ch.bonusScrollSlot || 2) as 2 | 3 | 4 }
+        : pickScrollForPlayer(sOwner, rt);
+    entries.push({
+      id: rt.nextUid++,
+      ownerId: sOwner.id,
+      ownerName: sOwner.name || `P${sOwner.id}`,
+      kind: 'skill_scroll',
+      claimed: false,
+      targetWeapon: pickedScroll.targetWeapon,
+      skillSlot: pickedScroll.skillSlot,
+    });
+
+    // Occasional 2nd scroll in Epic+ chests for another player
+    const secondScrollChance =
+      ch.rarity === 'mythical' ? 0.45 : ch.rarity === 'legendary' ? 0.28 : ch.rarity === 'epic' ? 0.14 : 0;
+    if (Math.random() < secondScrollChance) {
+      const sOwner2 = shuffledParty[(shuffledParty.indexOf(sOwner) + 1) % partyCount];
+      const picked2 = pickScrollForPlayer(sOwner2, rt);
+      entries.push({
+        id: rt.nextUid++,
+        ownerId: sOwner2.id,
+        ownerName: sOwner2.name || `P${sOwner2.id}`,
+        kind: 'skill_scroll',
+        claimed: false,
+        targetWeapon: picked2.targetWeapon,
+        skillSlot: picked2.skillSlot,
+      });
+    }
+  }
+
+  // 3. Shared Sellable Loot Pool: partyCount * baseLootPerPlayer, divided evenly among players;
+  // Mythical & rare drops go to random individual players (Mythical Chest drops lots of loot!)
+  const baseLootPerPlayer =
+    ch.rarity === 'mythical'
+      ? 10 + Math.floor(Math.random() * 4) // 10-13 per player -> 20-26 in 2P, 30-39 in 3P!
+      : ch.rarity === 'legendary'
+      ? 6 + Math.floor(Math.random() * 3) // 6-8 per player
+      : ch.rarity === 'epic'
+      ? 5 + Math.floor(Math.random() * 2) // 5-6 per player
+      : 4 + Math.floor(Math.random() * 2); // 4-5 per player
+
+  const totalLootCount = baseLootPerPlayer * partyCount;
+  const rolledLoots: LootItem[] = [];
+  for (let i = 0; i < totalLootCount; i++) {
+    const lr = rollLootRarityForChest(ch.rarity, rt.difficulty);
+    rolledLoots.push(createLootItemFromTemplate(rt, lr));
+  }
+
+  // Put rarest loot first so random assignment distributes any Mythical/Legendary jackpot cleanly to a random player,
+  // then round-robin fills every player equally up to baseLootPerPlayer items!
+  rolledLoots.sort((a, b) => LOOT_RARITY_META[b.rarity].order - LOOT_RARITY_META[a.rarity].order);
+  const assignCounts: Record<number, number> = {};
+  for (const pl of shuffledParty) assignCounts[pl.id] = 0;
+
+  let rrIdx = Math.floor(Math.random() * partyCount);
+  for (const lootItem of rolledLoots) {
+    let chosen: Player | undefined;
+    if (lootItem.rarity === 'mythical' || lootItem.rarity === 'legendary') {
+      const eligible = shuffledParty.filter((pl) => assignCounts[pl.id] < baseLootPerPlayer);
+      if (eligible.length > 0) {
+        chosen = eligible[Math.floor(Math.random() * eligible.length)];
+      }
+    }
+    if (!chosen) {
+      for (let step = 0; step < partyCount; step++) {
+        const cand = shuffledParty[(rrIdx + step) % partyCount];
+        if (assignCounts[cand.id] < baseLootPerPlayer) {
+          chosen = cand;
+          rrIdx = (rrIdx + step + 1) % partyCount;
+          break;
+        }
+      }
+    }
+    const finalOwner = chosen || shuffledParty[rrIdx % partyCount];
+    assignCounts[finalOwner.id] = (assignCounts[finalOwner.id] || 0) + 1;
+    entries.push({
+      id: rt.nextUid++,
+      ownerId: finalOwner.id,
+      ownerName: finalOwner.name || `P${finalOwner.id}`,
+      kind: 'loot',
+      claimed: false,
+      lootItem,
+    });
+  }
+
+  // 4. Recall Relic (shared chest roll assigned to 1 random player)
+  const recallChance =
+    ch.rarity === 'mythical'
+      ? 0.78
+      : ch.rarity === 'legendary'
+      ? 0.52
+      : ch.rarity === 'epic'
+      ? 0.34
+      : ch.rewardKind === 'treasure'
+      ? 0.34
+      : 0.2;
+  if (Math.random() < recallChance) {
+    const rOwner = shuffledParty[Math.floor(Math.random() * partyCount)];
+    entries.push({
+      id: rt.nextUid++,
+      ownerId: rOwner.id,
+      ownerName: rOwner.name || `P${rOwner.id}`,
+      kind: 'recall_relic',
+      claimed: false,
+    });
+  }
+
+  // 5. Bonus Crimson Flask(s)
+  const flaskCount =
+    ch.bonusPotions && ch.bonusPotions > 0
+      ? Math.min(partyCount, ch.bonusPotions)
+      : Math.random() < (ch.rarity === 'mythical' || ch.rarity === 'legendary' ? 0.55 : 0.32)
+      ? 1
+      : 0;
+  for (let f = 0; f < flaskCount; f++) {
+    const fOwner = shuffledParty[(f + Math.floor(Math.random() * partyCount)) % partyCount];
+    entries.push({
+      id: rt.nextUid++,
+      ownerId: fOwner.id,
+      ownerName: fOwner.name || `P${fOwner.id}`,
+      kind: 'potion',
+      claimed: false,
+    });
+  }
+
+  ch.entries = entries;
+}
+
 function spawnRoomChest(
   rt: GameRuntime,
   x: number,
@@ -3384,50 +4021,41 @@ function spawnRoomChest(
   const rewardKind: 'coins' | 'weapon' | 'treasure' =
     forcedKind || (Math.random() < (noWeaponHeld ? 0.36 : 0.22) ? 'weapon' : 'coins');
 
+  const rarity = rollChestRarity(rt, forcedKind);
   const cx = Math.max(100, Math.min(rt.arenaWidth - 100, x));
   const cy = Math.max(120, Math.min(rt.arenaHeight - 120, y));
 
-  const basePerPlayer =
-    (rewardKind === 'treasure' ? 16 : rewardKind === 'coins' ? 10 : 6) +
-    Math.floor(Math.random() * 3) * 2 +
-    Math.min(10, Math.floor(rt.roomDepth * 1.2)) +
-    Math.max(0, rt.loopLevel - 1) * 6;
+  const rarityCoinMult =
+    rarity === 'mythical' ? 2.1 : rarity === 'legendary' ? 1.65 : rarity === 'epic' ? 1.3 : 1.0;
 
-  // Scrolls are genuinely RARE (6% on combat chests, 18% on vault chests)
-  const scrollRollChance = rewardKind === 'treasure' ? 0.18 : 0.06;
+  const basePerPlayer = Math.round(
+    ((rewardKind === 'treasure' ? 16 : rewardKind === 'coins' ? 10 : 6) +
+      Math.floor(Math.random() * 3) * 2 +
+      Math.min(10, Math.floor(rt.roomDepth * 1.2)) +
+      Math.max(0, rt.loopLevel - 1) * 6) *
+      rarityCoinMult
+  );
+
+  const scrollRollChance = rewardKind === 'treasure' ? 0.24 : 0.1;
   const scrollPick = Math.random() < scrollRollChance ? pickSpecificScrollTarget(rt) : undefined;
+  const weaponId = rewardKind === 'weapon' ? pickRandomWeaponId(rt, true) : undefined;
 
-  if (rewardKind === 'coins' || rewardKind === 'treasure') {
-    rt.chests.push({
-      id: rt.nextUid++,
-      x: cx,
-      y: cy,
-      size: 36,
-      opened: false,
-      openAnim: 0,
-      rewardKind,
-      coinsTotal: basePerPlayer * activeCount,
-      bonusPotions: rewardKind === 'treasure' ? (Math.random() < 0.55 ? 1 : 0) : Math.random() < 0.28 ? 1 : 0,
-      bonusScrollWeapon: scrollPick?.targetWeapon,
-      bonusScrollSlot: scrollPick?.skillSlot,
-    });
-  } else {
-    const weaponId = pickRandomWeaponId(rt, true);
-    rt.chests.push({
-      id: rt.nextUid++,
-      x: cx,
-      y: cy,
-      size: 36,
-      opened: false,
-      openAnim: 0,
-      rewardKind: 'weapon',
-      weaponId,
-      coinsTotal: basePerPlayer * activeCount,
-      bonusPotions: Math.random() < 0.26 ? 1 : 0,
-      bonusScrollWeapon: scrollPick?.targetWeapon,
-      bonusScrollSlot: scrollPick?.skillSlot,
-    });
-  }
+  rt.chests.push({
+    id: rt.nextUid++,
+    x: cx,
+    y: cy,
+    size: rarity === 'mythical' || rarity === 'legendary' ? 42 : rarity === 'epic' ? 39 : 36,
+    opened: false,
+    openAnim: 0,
+    rarity,
+    rewardKind,
+    weaponId,
+    coinsTotal: basePerPlayer * activeCount,
+    bonusPotions: rewardKind === 'treasure' ? (Math.random() < 0.55 ? 1 : 0) : Math.random() < 0.28 ? 1 : 0,
+    bonusScrollWeapon: scrollPick?.targetWeapon,
+    bonusScrollSlot: scrollPick?.skillSlot,
+    entries: [],
+  });
 }
 
 const OPPOSITE_DIR: Record<GateDir, GateDir> = {
@@ -3576,6 +4204,7 @@ function generateFloorGrid(rt: GameRuntime) {
       chests: [],
       weaponDrops: [],
       scrollDrops: [],
+      lootDrops: [],
       shopItems: [],
       medkits: [],
       relics: [],
@@ -3597,6 +4226,7 @@ function saveCurrentRoomState(rt: GameRuntime) {
   room.chests = [...rt.chests];
   room.weaponDrops = [...rt.weaponDrops];
   room.scrollDrops = [...rt.scrollDrops];
+  room.lootDrops = [...rt.lootDrops];
   room.shopItems = [...rt.shopItems];
   room.medkits = [...rt.medkits];
   room.relics = [...rt.relics];
@@ -3862,6 +4492,7 @@ function resetFloorWorkspace(rt: GameRuntime, combatStage: StageKey, healBonus: 
   rt.chests = [];
   rt.weaponDrops = [];
   rt.scrollDrops = [];
+  rt.lootDrops = [];
   rt.coinBursts = [];
   rt.skillZones = [];
   rt.gates = [];
@@ -3972,6 +4603,7 @@ export function advanceToNextLoop(rt: GameRuntime) {
   rt.chests = [];
   rt.weaponDrops = [];
   rt.scrollDrops = [];
+  rt.lootDrops = [];
   rt.coinBursts = [];
   rt.skillZones = [];
   rt.gates = [];
@@ -4076,6 +4708,7 @@ function enterDungeonGate(rt: GameRuntime, gate: DungeonGate) {
   rt.chests = [];
   rt.weaponDrops = [];
   rt.scrollDrops = [];
+  rt.lootDrops = [];
   rt.coinBursts = [];
   rt.skillZones = [];
   rt.gates = [];
@@ -4195,6 +4828,7 @@ function enterDungeonGate(rt: GameRuntime, gate: DungeonGate) {
     rt.chests = [...targetRoom.chests];
     rt.weaponDrops = [...targetRoom.weaponDrops];
     rt.scrollDrops = [...targetRoom.scrollDrops];
+    rt.lootDrops = [...(targetRoom.lootDrops || [])];
     rt.shopItems = [...targetRoom.shopItems];
     if (targetRoom.kind === 'shop') {
       rt.shopNpc = createShopNpc(rt);
@@ -4292,28 +4926,29 @@ function spawnWaveEnemies(rt: GameRuntime, stage: StageKey, wave: number) {
       : 1.05) * loopSpeedBoost;
   const diffHpScale =
     rt.difficulty === 'cataclysm'
-      ? 1.45
-      : rt.difficulty === 'hard'
       ? 1.12
+      : rt.difficulty === 'hard'
+      ? 0.90
       : rt.difficulty === 'medium'
-      ? 0.92
-      : 0.76;
+      ? 0.72
+      : 0.58;
   const activePartyCount = Math.max(
     1,
     rt.players.filter((pl) => pl.state !== 'spectator').length || rt.numPlayers || 1
   );
-  const floorHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.floorNumber - 1) * 0.32;
-  const depthHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.roomDepth - 1) * 0.08;
-  const loopHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.loopLevel - 1) * 0.45;
-  const partyHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, activePartyCount - 1) * 0.45;
-  const combinedHpScale = diffHpScale * floorHpMult * depthHpMult * loopHpMult * partyHpMult;
+  const floorHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.floorNumber - 1) * 0.28;
+  const depthHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.roomDepth - 1) * 0.06;
+  const loopHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, rt.loopLevel - 1) * 0.4;
+  const timeHpMult = rt.isTutorial ? 1 : 1 + Math.min(2.2, (rt.elapsedSeconds || 0) / 180);
+  const partyHpMult = rt.isTutorial ? 1 : 1 + Math.max(0, activePartyCount - 1) * 0.4;
+  const combinedHpScale = diffHpScale * floorHpMult * depthHpMult * loopHpMult * timeHpMult * partyHpMult;
   const baseMobHpMap: Record<EnemyType, number> = {
-    bouncer: 3,
-    void_stalker: 4,
-    oni_acolyte: 5,
-    splitter: 4,
-    charger: 5,
-    mini_spark: 2,
+    bouncer: 2,
+    void_stalker: 3,
+    oni_acolyte: 3,
+    splitter: 3,
+    charger: 3,
+    mini_spark: 1,
   };
 
   roster.forEach((type, idx) => {
@@ -4333,8 +4968,8 @@ function spawnWaveEnemies(rt: GameRuntime, stage: StageKey, wave: number) {
         ? 2.1
         : 2.7 + Math.random() * 1.2) * enemySpdMult;
 
-    const rawHp = (baseMobHpMap[type] ?? 3) + (isElite ? 3 : 0);
-    const hpMax = rt.isTutorial ? Math.max(2, Math.round(rawHp * 0.7)) : Math.max(2, Math.round(rawHp * combinedHpScale));
+    const rawHp = (baseMobHpMap[type] ?? 2) + (isElite ? 2 : 0);
+    const hpMax = rt.isTutorial ? Math.max(1, Math.round(rawHp * 0.6)) : Math.max(2, Math.round(rawHp * combinedHpScale));
 
     rt.enemies.push({
       id: rt.nextUid++,
@@ -4368,6 +5003,7 @@ export function transitionToStage(rt: GameRuntime, targetStage: StageKey) {
   rt.chests = [];
   rt.weaponDrops = [];
   rt.scrollDrops = [];
+  rt.lootDrops = [];
   rt.skillZones = [];
   rt.gates = [];
   rt.shopItems = [];
@@ -4905,13 +5541,13 @@ function purchaseShopItem(rt: GameRuntime, p: Player, item: ShopItem): boolean {
     const tw = item.targetWeapon || (p.weapon !== 'none' ? p.weapon : undefined);
     const slot = item.skillSlot || 2;
     if (!tw) {
-      if (p.scrollBag.length >= 8) {
-        addFloatingText(rt, p.x + p.size / 2, p.y - 20, 'SCROLL BAG FULL!', '#94a3b8', 0.9);
+      if (getUsedInventorySlots(p) >= MAX_INVENTORY_SLOTS) {
+        addFloatingText(rt, p.x + p.size / 2, p.y - 20, 'INVENTORY FULL (40/40)!', '#94a3b8', 0.9);
         return false;
       }
-    } else if (hasLearnedSlot(p, tw, slot) && p.scrollBag.length >= 8) {
+    } else if (hasLearnedSlot(p, tw, slot) && getSkillLevel(p, tw, slot) >= 5 && !canAddScrollToBag(p, tw, slot)) {
       const wDef = WEAPONS_CATALOG.find((w) => w.id === tw);
-      addFloatingText(rt, p.x + p.size / 2, p.y - 20, `${wDef?.shortTag || 'SKILL'} ALREADY LEARNED!`, '#c084fc', 0.9);
+      addFloatingText(rt, p.x + p.size / 2, p.y - 20, `${wDef?.shortTag || 'SKILL'} MAX LV.5!`, '#c084fc', 0.9);
       return false;
     }
   }
@@ -4965,8 +5601,7 @@ function purchaseShopItem(rt: GameRuntime, p: Player, item: ShopItem): boolean {
         wDef?.accent || '#c084fc',
         1.15
       );
-    } else if (p.scrollBag.length < 8) {
-      p.scrollBag.push({ id: rt.nextUid++, targetWeapon: tw, skillSlot: slot });
+    } else if (addScrollToBag(rt, p, tw, slot)) {
       addFloatingText(
         rt,
         p.x + p.size / 2,
@@ -4975,6 +5610,18 @@ function purchaseShopItem(rt: GameRuntime, p: Player, item: ShopItem): boolean {
         wDef?.accent || '#c084fc',
         1.1
       );
+    } else {
+      const nextLv = upgradeSkillSlot(p, tw, slot);
+      if (nextLv !== null) {
+        addFloatingText(
+          rt,
+          p.x + p.size / 2,
+          p.y - 20,
+          `UPGRADED ${wDef?.shortTag || ''} [${sk?.keyLabel || ''}] -> LV.${nextLv}!`,
+          wDef?.accent || '#c084fc',
+          1.2
+        );
+      }
     }
   } else if (item.kind === 'shield') {
     item.purchasedBy.push(p.id);
@@ -5111,6 +5758,11 @@ function purgeEnemyEffectsInRadius(
   const fxId = p.skillEffectId || null;
   const fxCol = (fallback: string) => resolveFxColor(rt, fxId, fallback);
   const projAng = p.aimAngle !== undefined && Number.isFinite(p.aimAngle) ? p.aimAngle : p.facingAngle;
+  const skillDamageMult = getSkillDamageMultiplier(
+    p,
+    usesWeaponSystem(rt) && p.weapon !== 'none' ? (p.weapon as WeaponClassId) : undefined,
+    slot
+  );
 
   if (usesWeaponSystem(rt)) {
     // === HOLY STAFF (RADIANT CLERIC: HEALING POOL + SINGLE-TARGET HOLLOW BEAM + MIASMA PURIFIER) ===
@@ -5126,13 +5778,15 @@ function purgeEnemyEffectsInRadius(
         soundEngine.playMedkit();
         rt.energyWaves.push({ x: cx, y: cy, radius: 14, maxRadius: 280, alpha: 0.9, speed: 460, color: fxCol('#fde047'), effectId: fxId });
         let count = 0;
+        const healScale = skillDamageMult / WEAPON_DAMAGE_BUFF_MULT;
+        const healAmt = Math.round(16 * healScale);
         rt.players.forEach((ally) => {
           if (ally.state === 'spectator') return;
           if (Math.hypot(ally.x + ally.size / 2 - cx, ally.y + ally.size / 2 - cy) <= 280) {
             if (ally.state === 'alive') {
-              ally.hp = Math.min(ally.maxHp, ally.hp + 16);
+              ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
               count++;
-              addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, '+16 HP', '#fde047', 1.0);
+              addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, `+${healAmt} HP`, '#fde047', 1.0);
             } else if (ally.state === 'down') {
               ally.reviveProgress = Math.min(REVIVE_TIME, ally.reviveProgress + REVIVE_TIME * 0.3);
               count++;
@@ -5156,6 +5810,7 @@ function purgeEnemyEffectsInRadius(
           triggered: false,
           color: fxCol('#fde047'),
           effectId: fxId,
+          damageMult: skillDamageMult,
         });
         addFloatingText(rt, cx, p.y - 20, 'SANCTUM POOL (+6 HP)!', '#fde047', 1.18);
       } else if (slot === 3) {
@@ -5214,20 +5869,34 @@ function purgeEnemyEffectsInRadius(
           const ei = rt.enemies.findIndex((e) => e.id === target.enemyId);
           if (ei !== -1) {
             rt.enemies[ei].stunTimer = Math.max(rt.enemies[ei].stunTimer || 0, 1.1);
-            damageEnemy(rt, ei, p.id, 3, Math.PI / 2, fxCol('#fde047'));
+            damageEnemy(
+              rt,
+              ei,
+              p.id,
+              resolveWeaponDamageInt(p, 3 * skillDamageMult, true),
+              Math.PI / 2,
+              fxCol('#fde047')
+            );
           }
         } else if (target.isBoss) {
-          handleBossHit(rt, p, false, 2);
+          handleBossHit(
+            rt,
+            p,
+            false,
+            Math.max(0, resolveWeaponDamageInt(p, 2 * skillDamageMult, true) - 1)
+          );
           registerBossInterrupt(rt, p, 1);
         }
         addFloatingText(rt, cx, p.y - 24, 'HOLLOW BEAM (SINGLE)!', '#fde047', 1.12);
       } else {
         soundEngine.playCoopResonance();
         rt.energyWaves.push({ x: cx, y: cy, radius: 20, maxRadius: 460, alpha: 0.96, speed: 600, color: fxCol('#fde047'), effectId: fxId });
+        const healScale = skillDamageMult / WEAPON_DAMAGE_BUFF_MULT;
+        const reviveHeal = Math.round(24 * healScale);
         rt.players.forEach((ally) => {
           if (ally.state === 'alive') {
-            ally.hp = Math.min(ally.maxHp, ally.hp + 24);
-            addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, '+24 HP DAWN!', '#fef08a', 1.05);
+            ally.hp = Math.min(ally.maxHp, ally.hp + reviveHeal);
+            addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, `+${reviveHeal} HP DAWN!`, '#fef08a', 1.05);
           } else if (ally.state === 'down') {
             ally.reviveProgress = Math.min(REVIVE_TIME, ally.reviveProgress + REVIVE_TIME * 0.7);
             addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, '+70% REVIVE!', '#34d399', 1.1);
@@ -5270,20 +5939,21 @@ function purgeEnemyEffectsInRadius(
         soundEngine.playCloak();
         p.invulnFrames = Math.max(p.invulnFrames, 0.35);
         p.hasShield = true;
-        rt.energyWaves.push({ x: cx, y: cy, radius: 18, maxRadius: 285, alpha: 0.72, speed: 520, color: fxCol('#38bdf8'), effectId: fxId });
+        rt.energyWaves.push({ x: cx, y: cy, radius: 18, maxRadius: 295, alpha: 0.72, speed: 520, color: fxCol('#38bdf8'), effectId: fxId });
         rt.skillZones.push({
           id: rt.nextUid++,
           ownerId: p.id,
           kind: 'tank_vacuum',
           x: cx,
           y: cy,
-          radius: 285,
+          radius: 295,
           timer: 0.82,
           maxTimer: 0.82,
           tickTimer: 0.2,
           color: fxCol('#38bdf8'),
           triggered: false,
           effectId: fxId,
+          damageMult: skillDamageMult,
         });
         addFloatingText(rt, cx, p.y - 22, 'MOBILE VORTEX! (0.8s)', '#38bdf8', 1.15);
       } else if (slot === 3) {
@@ -5304,16 +5974,25 @@ function purgeEnemyEffectsInRadius(
           tickTimer: 0.5,
           color: fxCol('#22d3ee'),
           effectId: fxId,
+          damageMult: skillDamageMult,
         });
         const { purgedCount, cleansedCount } = purgeEnemyEffectsInRadius(rt, cx, cy, 290, 280);
-        rt.enemies.forEach((e) => {
-          if (Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 280) {
+        const domeDmg = resolveWeaponDamageInt(p, 1 * skillDamageMult, true);
+        for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
+          const e = rt.enemies[ei];
+          if (e && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 280) {
             e.stunTimer = Math.max(e.stunTimer || 0, 2.4);
+            damageEnemy(rt, ei, p.id, domeDmg, Math.PI / 2, fxCol('#22d3ee'));
           }
-        });
+        }
         if (rt.isBossLevel && rt.boss.health > 0 && rt.boss.state !== 'comic_intro' && rt.boss.state !== 'dead' && rt.boss.state !== 'phase_transition') {
           if (Math.hypot(rt.boss.x + rt.boss.size / 2 - cx, rt.boss.y + rt.boss.size / 2 - cy) <= 285) {
-            handleBossHit(rt, p, false, 1);
+            handleBossHit(
+              rt,
+              p,
+              false,
+              Math.max(0, resolveWeaponDamageInt(p, 1 * skillDamageMult, true) - 1)
+            );
             registerBossInterrupt(rt, p, 1);
           }
         }
@@ -5336,14 +6015,25 @@ function purgeEnemyEffectsInRadius(
           tickTimer: 0.5,
           color: fxCol('#38bdf8'),
           effectId: fxId,
+          damageMult: skillDamageMult,
         });
         const { purgedCount } = purgeEnemyEffectsInRadius(rt, cx, cy, 400, 9999);
-        rt.enemies.forEach((e) => {
-          if (Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 400) e.stunTimer = 3.8;
-        });
+        const colDmg = resolveWeaponDamageInt(p, 2 * skillDamageMult, true);
+        for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
+          const e = rt.enemies[ei];
+          if (e && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 400) {
+            e.stunTimer = 3.8;
+            damageEnemy(rt, ei, p.id, colDmg, Math.PI / 2, fxCol('#38bdf8'));
+          }
+        }
         if (rt.isBossLevel && rt.boss.health > 0 && rt.boss.state !== 'comic_intro' && rt.boss.state !== 'dead' && rt.boss.state !== 'phase_transition') {
           if (Math.hypot(rt.boss.x + rt.boss.size / 2 - cx, rt.boss.y + rt.boss.size / 2 - cy) <= 405) {
-            handleBossHit(rt, p, false, 2);
+            handleBossHit(
+              rt,
+              p,
+              false,
+              Math.max(0, resolveWeaponDamageInt(p, 2 * skillDamageMult, true) - 1)
+            );
             registerBossInterrupt(rt, p, 2);
           }
         }
@@ -5396,6 +6086,7 @@ function purgeEnemyEffectsInRadius(
             lifetime: 0.95,
             pierce: 3,
             bossDamage: 2,
+            skillDamageMult,
             effectId: fxId,
           });
         }
@@ -5405,14 +6096,15 @@ function purgeEnemyEffectsInRadius(
         soundEngine.playShockwave();
         const startX = cx;
         const startY = cy;
-        p.x = Math.max(18, Math.min(rt.arenaWidth - p.size - 18, p.x + Math.cos(p.facingAngle) * 265));
-        p.y = Math.max(18, Math.min(rt.arenaHeight - p.size - 18, p.y + Math.sin(p.facingAngle) * 265));
+        p.x = Math.max(18, Math.min(rt.arenaWidth - p.size - 18, p.x + Math.cos(projAng) * 265));
+        p.y = Math.max(18, Math.min(rt.arenaHeight - p.size - 18, p.y + Math.sin(projAng) * 265));
         const endX = p.x + p.size / 2;
         const endY = p.y + p.size / 2;
         p.invulnFrames = Math.max(p.invulnFrames, 0.65);
         p.dashReady = true;
         p.dashCooldownTimer = 0;
         p.critBuffTimer = Math.max(p.critBuffTimer, 3.2);
+        p.hasKnife = true;
         rt.screenShake = Math.max(rt.screenShake, 12);
         rt.skillZones.push({
           id: rt.nextUid++,
@@ -5425,19 +6117,20 @@ function purgeEnemyEffectsInRadius(
           radius: 76,
           timer: 2.0,
           maxTimer: 2.0,
-          tickTimer: 0.14,
+          tickTimer: 0.08,
           color: fxCol('#e879f9'),
           effectId: fxId,
+          damageMult: skillDamageMult,
         });
         for (let step = 0; step < 4; step++) {
           const t = step / 3;
           const sx = startX + (endX - startX) * t;
           const sy = startY + (endY - startY) * t;
-          addSlashArc(rt, sx, sy, p.facingAngle + (step % 2 === 0 ? 0.5 : -0.5), fxCol('#e879f9'), 64, fxId);
+          addSlashArc(rt, sx, sy, projAng + (step % 2 === 0 ? 0.5 : -0.5), fxCol('#e879f9'), 64, fxId);
           rt.comicSlashes.push({
             x: sx,
             y: sy,
-            angle: p.facingAngle + (Math.random() - 0.5) * 1.4,
+            angle: projAng + (Math.random() - 0.5) * 1.4,
             length: 130,
             alpha: 0.95,
             thickness: 3.5,
@@ -5448,11 +6141,12 @@ function purgeEnemyEffectsInRadius(
         rt.bossProjectiles = rt.bossProjectiles.filter(
           (bp) => bp.type === 'phantom_clone' || pointToSegmentDist(bp.x + bp.size / 2, bp.y + bp.size / 2, startX, startY, endX, endY) > 76
         );
+        const trailBurst = resolveWeaponDamageInt(p, 1 * skillDamageMult, true);
         for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
           const e = rt.enemies[ei];
           if (!e) continue;
           if (pointToSegmentDist(e.x + e.size / 2, e.y + e.size / 2, startX, startY, endX, endY) <= 76 + e.size * 0.4) {
-            damageEnemy(rt, ei, p.id, 1, p.facingAngle, fxCol('#e879f9'), false);
+            damageEnemy(rt, ei, p.id, trailBurst, projAng, fxCol('#e879f9'), false);
           }
         }
         addFloatingText(rt, endX, p.y - 18, 'ALECTO SLASH TRAIL!', '#e879f9', 1.2);
@@ -5463,6 +6157,7 @@ function purgeEnemyEffectsInRadius(
         p.dashReady = true;
         p.dashCooldownTimer = 0;
         p.critBuffTimer = Math.max(p.critBuffTimer, 10.0);
+        p.hasKnife = true;
         rt.energyWaves.push({ x: cx, y: cy, radius: 14, maxRadius: 185, alpha: 0.95, speed: 540, color: fxCol('#e879f9'), effectId: fxId });
         addFloatingText(rt, cx, p.y - 22, 'PHANTOM RUSH: 10x DASH (10s)!', '#e879f9', 1.25);
       }
@@ -5486,6 +6181,7 @@ function purgeEnemyEffectsInRadius(
           color: fxCol(p.color),
           lifetime: 1.25,
           pierce: 99,
+          skillDamageMult,
           effectId: fxId,
         });
         addSlashArc(rt, cx, cy, projAng, fxCol('#ef4444'), 58, fxId);
@@ -5515,6 +6211,7 @@ function purgeEnemyEffectsInRadius(
             color: fxCol('#fb923c'),
             lifetime: 1.2,
             pierce: 99,
+            skillDamageMult,
             effectId: fxId,
           });
         }
@@ -5544,6 +6241,7 @@ function purgeEnemyEffectsInRadius(
           lifetime: 1.55,
           pierce: 99,
           bossDamage: 6,
+          skillDamageMult,
           effectId: fxId,
         });
         for (const off of [-0.2, 0.2]) {
@@ -5562,13 +6260,15 @@ function purgeEnemyEffectsInRadius(
             lifetime: 1.3,
             pierce: 99,
             bossDamage: 3,
+            skillDamageMult,
             effectId: fxId,
           });
         }
+        const catDmg = resolveWeaponDamageInt(p, 6 * skillDamageMult, true);
         for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
           const e = rt.enemies[ei];
           if (e && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 185) {
-            damageEnemy(rt, ei, p.id, 6, projAng, fxCol('#ef4444'));
+            damageEnemy(rt, ei, p.id, catDmg, projAng, fxCol('#ef4444'));
           }
         }
         addSlashArc(rt, cx, cy, projAng, fxCol('#fde047'), 92, fxId);
@@ -5597,6 +6297,7 @@ function purgeEnemyEffectsInRadius(
             color: fxCol('#34d399'),
             lifetime: 1.2,
             pierce: 2,
+            skillDamageMult,
             effectId: fxId,
           });
         }
@@ -5620,6 +6321,7 @@ function purgeEnemyEffectsInRadius(
           tickTimer: 0.35,
           color: fxCol('#38bdf8'),
           effectId: fxId,
+          damageMult: skillDamageMult,
         });
         addFloatingText(rt, cx, p.y - 16, 'FROST SNARE TRAP!', '#38bdf8', 1.12);
       } else if (slot === 3) {
@@ -5639,6 +6341,7 @@ function purgeEnemyEffectsInRadius(
           lifetime: 1.05,
           pierce: 99,
           bossDamage: 4,
+          skillDamageMult,
           effectId: fxId,
         });
         addFloatingText(rt, cx, p.y - 20, 'PIERCING RAILSHOT!', '#fde047', 1.24);
@@ -5658,6 +6361,7 @@ function purgeEnemyEffectsInRadius(
           tickTimer: 0.18,
           color: fxCol('#34d399'),
           effectId: fxId,
+          damageMult: skillDamageMult,
         });
         addFloatingText(rt, tx, ty - 20, 'TEMPEST ARROW RAIN!', '#34d399', 1.24);
       }
@@ -5682,6 +6386,7 @@ function purgeEnemyEffectsInRadius(
         color: fxCol(p.color),
         lifetime: 1.15,
         pierce: 99,
+        skillDamageMult,
         effectId: fxId,
       });
       addSlashArc(rt, cx, cy, projAng, p.color, 46, fxId);
@@ -5707,6 +6412,7 @@ function purgeEnemyEffectsInRadius(
           color: fxCol(p.color),
           lifetime: 1.15,
           pierce: 99,
+          skillDamageMult,
           effectId: fxId,
         });
       }
@@ -5734,12 +6440,14 @@ function purgeEnemyEffectsInRadius(
         lifetime: 1.5,
         pierce: 99,
         bossDamage: 6,
+        skillDamageMult,
         effectId: fxId,
       });
+      const catDmg = Math.max(6, Math.round(6 * skillDamageMult));
       for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
         const e = rt.enemies[ei];
         if (e && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 180) {
-          damageEnemy(rt, ei, p.id, 6, projAng, fxCol('#ef4444'));
+          damageEnemy(rt, ei, p.id, catDmg, projAng, fxCol('#ef4444'));
         }
       }
       addSlashArc(rt, cx, cy, projAng, fxCol('#fde047'), 90, fxId);
@@ -5770,6 +6478,7 @@ function purgeEnemyEffectsInRadius(
           lifetime: 0.95,
           pierce: 3,
           bossDamage: 2,
+          skillDamageMult,
           effectId: fxId,
         });
       }
@@ -5778,14 +6487,15 @@ function purgeEnemyEffectsInRadius(
       soundEngine.playShockwave();
       const startX = cx;
       const startY = cy;
-      p.x = Math.max(18, Math.min(rt.arenaWidth - p.size - 18, p.x + Math.cos(p.facingAngle) * 255));
-      p.y = Math.max(18, Math.min(rt.arenaHeight - p.size - 18, p.y + Math.sin(p.facingAngle) * 255));
+      p.x = Math.max(18, Math.min(rt.arenaWidth - p.size - 18, p.x + Math.cos(projAng) * 255));
+      p.y = Math.max(18, Math.min(rt.arenaHeight - p.size - 18, p.y + Math.sin(projAng) * 255));
       const endX = p.x + p.size / 2;
       const endY = p.y + p.size / 2;
       p.invulnFrames = Math.max(p.invulnFrames, 0.6);
       p.dashReady = true;
       p.dashCooldownTimer = 0;
       p.critBuffTimer = Math.max(p.critBuffTimer, 3.2);
+      p.hasKnife = true;
       rt.skillZones.push({
         id: rt.nextUid++,
         ownerId: p.id,
@@ -5797,14 +6507,16 @@ function purgeEnemyEffectsInRadius(
         radius: 74,
         timer: 2.0,
         maxTimer: 2.0,
-        tickTimer: 0.14,
+        tickTimer: 0.08,
         color: fxCol('#e879f9'),
         effectId: fxId,
+        damageMult: skillDamageMult,
       });
+      const trailDmg = resolveWeaponDamageInt(p, 1 * skillDamageMult, p.weapon !== 'none');
       for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
         const e = rt.enemies[ei];
         if (e && pointToSegmentDist(e.x + e.size / 2, e.y + e.size / 2, startX, startY, endX, endY) <= 74 + e.size * 0.4) {
-          damageEnemy(rt, ei, p.id, 1, p.facingAngle, fxCol('#e879f9'), false);
+          damageEnemy(rt, ei, p.id, trailDmg, projAng, fxCol('#e879f9'), false);
         }
       }
       addFloatingText(rt, endX, p.y - 18, 'ALECTO SLASH TRAIL!', '#e879f9', 1.18);
@@ -5815,6 +6527,7 @@ function purgeEnemyEffectsInRadius(
       p.dashReady = true;
       p.dashCooldownTimer = 0;
       p.critBuffTimer = Math.max(p.critBuffTimer, 10.0);
+      p.hasKnife = true;
       rt.energyWaves.push({ x: cx, y: cy, radius: 14, maxRadius: 185, alpha: 0.95, speed: 540, color: fxCol('#e879f9'), effectId: fxId });
       addFloatingText(rt, cx, p.y - 22, 'PHANTOM RUSH: 10x DASH (10s)!', '#e879f9', 1.25);
     }
@@ -5837,20 +6550,21 @@ function purgeEnemyEffectsInRadius(
       soundEngine.playCloak();
       p.invulnFrames = Math.max(p.invulnFrames, 0.35);
       p.hasShield = true;
-      rt.energyWaves.push({ x: cx, y: cy, radius: 18, maxRadius: 285, alpha: 0.72, speed: 520, color: fxCol('#38bdf8'), effectId: fxId });
+      rt.energyWaves.push({ x: cx, y: cy, radius: 18, maxRadius: 295, alpha: 0.72, speed: 520, color: fxCol('#38bdf8'), effectId: fxId });
       rt.skillZones.push({
         id: rt.nextUid++,
         ownerId: p.id,
         kind: 'tank_vacuum',
         x: cx,
         y: cy,
-        radius: 285,
+        radius: 295,
         timer: 0.82,
         maxTimer: 0.82,
         tickTimer: 0.2,
         color: fxCol('#38bdf8'),
         triggered: false,
         effectId: fxId,
+        damageMult: skillDamageMult,
       });
       addFloatingText(rt, cx, p.y - 20, 'MOBILE VORTEX! (0.8s)', '#38bdf8', 1.15);
     } else if (slot === 3) {
@@ -5871,6 +6585,7 @@ function purgeEnemyEffectsInRadius(
         tickTimer: 0.5,
         color: fxCol('#22d3ee'),
         effectId: fxId,
+        damageMult: skillDamageMult,
       });
       const { purgedCount } = purgeEnemyEffectsInRadius(rt, cx, cy, 265, 265);
       rt.enemies.forEach((e) => {
@@ -5878,7 +6593,7 @@ function purgeEnemyEffectsInRadius(
       });
       if (rt.isBossLevel && rt.boss.health > 0 && rt.boss.state !== 'comic_intro' && rt.boss.state !== 'dead' && rt.boss.state !== 'phase_transition') {
         if (Math.hypot(rt.boss.x + rt.boss.size / 2 - cx, rt.boss.y + rt.boss.size / 2 - cy) <= 270) {
-          handleBossHit(rt, p, false, 1);
+          handleBossHit(rt, p, false, Math.max(1, Math.round(1 * skillDamageMult)));
           registerBossInterrupt(rt, p, 1);
         }
       }
@@ -5899,6 +6614,7 @@ function purgeEnemyEffectsInRadius(
         tickTimer: 0.5,
         color: fxCol('#38bdf8'),
         effectId: fxId,
+        damageMult: skillDamageMult,
       });
       rt.bossProjectiles = rt.bossProjectiles.filter(
         (bp) => bp.type === 'phantom_clone' || Math.hypot(bp.x + bp.size / 2 - cx, bp.y + bp.size / 2 - cy) > 360
@@ -5911,7 +6627,7 @@ function purgeEnemyEffectsInRadius(
       });
       if (rt.isBossLevel && rt.boss.health > 0 && rt.boss.state !== 'comic_intro' && rt.boss.state !== 'dead' && rt.boss.state !== 'phase_transition') {
         if (Math.hypot(rt.boss.x + rt.boss.size / 2 - cx, rt.boss.y + rt.boss.size / 2 - cy) <= 365) {
-          handleBossHit(rt, p, false, 2);
+          handleBossHit(rt, p, false, Math.max(2, Math.round(2 * skillDamageMult)));
           registerBossInterrupt(rt, p, 2);
         }
       }
@@ -5947,6 +6663,7 @@ function purgeEnemyEffectsInRadius(
           color: fxCol('#facc15'),
           lifetime: 1.0,
           pierce: 2,
+          skillDamageMult,
           effectId: fxId,
         });
       }
@@ -5965,6 +6682,7 @@ function purgeEnemyEffectsInRadius(
         tickTimer: 0.35,
         color: fxCol('#facc15'),
         effectId: fxId,
+        damageMult: skillDamageMult,
       });
       addFloatingText(rt, cx, p.y - 16, 'STATIC FIELD!', '#facc15', 1.15);
     } else {
@@ -5984,6 +6702,7 @@ function purgeEnemyEffectsInRadius(
         lifetime: 1.0,
         pierce: 99,
         bossDamage: 3,
+        skillDamageMult,
         effectId: fxId,
       });
       addFloatingText(rt, cx, p.y - 20, 'RAILGUN OVERLOAD!', '#fde047', 1.25);
@@ -6398,6 +7117,19 @@ function updatePlayer(
       interacted = true;
     }
 
+    if (!interacted && rt.isOnlineCampaign && rt.chests.length > 0) {
+      const nearChest = rt.chests.find((ch) => Math.hypot(ch.x - pcx, ch.y - pcy) <= 58);
+      if (nearChest) {
+        if (!nearChest.opened) {
+          nearChest.opened = true;
+          nearChest.openAnim = 0;
+          nearChest.lootSpawned = false;
+          soundEngine.playUiClick();
+        }
+        interacted = true;
+      }
+    }
+
     if (!interacted && rt.isOnlineCampaign && rt.weaponDrops.length > 0) {
       const dropIdx = rt.weaponDrops.findIndex(
         (w) => w.swapLockTimer <= 0 && Math.hypot(w.x - pcx, w.y - pcy) <= 44
@@ -6466,9 +7198,11 @@ function updatePlayer(
       soundEngine.playDash();
 
       if ((!usesWeaponSystem(rt) && p.heroClass === 'phantom') || p.weapon === 'assassin_blades') {
+        p.hasKnife = true;
         p.critBuffTimer = Math.max(p.critBuffTimer, 3.2);
         if (!isUltCharge) {
-          addFloatingText(rt, p.x + p.size / 2, p.y - 16, 'KUNAI CRIT!', '#e879f9', 0.92);
+          soundEngine.playBladePickup();
+          addFloatingText(rt, p.x + p.size / 2, p.y - 16, 'BLADE + KUNAI CRIT!', '#e879f9', 0.96);
         }
         rt.voidDecoys.push({
           x: p.x + p.size / 2,
@@ -6633,8 +7367,13 @@ function handleBossHit(
   const isAssassin =
     player.weapon === 'assassin_blades' || (!usesWeaponSystem(rt) && player.heroClass === 'phantom');
   const isAssassinCrit = player.critBuffTimer > 0 && isAssassin;
+  const rawBladeDmg = consumeKnife ? (isAssassin ? 1 : 2) : 1;
+  const scaledBladeDmg =
+    consumeKnife && player.weapon !== 'none'
+      ? resolveWeaponDamageInt(player, rawBladeDmg * WEAPON_DAMAGE_BUFF_MULT, true)
+      : rawBladeDmg;
   let baseDmg =
-    (consumeKnife ? (isAssassin ? 1 : 2) : 1) +
+    scaledBladeDmg +
     (hasBoon(rt, 'berserker_blade') ? 1 : 0) +
     bonusDamage;
   if (wasEmpowered) {
@@ -6767,8 +7506,10 @@ function handleBossHit(
   }
   rt.screenShake = Math.max(rt.screenShake, crossDetonated ? 20 : isWeakened ? 16 : 12);
   if (rt.hitstopCooldown <= 0 || crossDetonated) {
-    rt.freezeTime = Math.min(0.08, crossDetonated ? 0.08 : isWeakened ? 0.06 : 0.045);
-    rt.hitstopCooldown = 0.35;
+    if (rt.bossProjectiles.length <= 55 && rt.enemies.length <= 16 && rt.numPlayers <= 2) {
+      rt.freezeTime = Math.min(0.06, crossDetonated ? 0.06 : isWeakened ? 0.045 : 0.035);
+    }
+    rt.hitstopCooldown = 0.45;
   }
   rt.stylePoints = Math.min(100, rt.stylePoints + (crossDetonated ? 20 : isWeakened ? 14 : 10));
   rt.score += Math.round((260 * dmg + (crossDetonated ? 450 : 0)) * getScoreMult(rt));
@@ -7344,10 +8085,10 @@ function updateMechaBoss(rt: GameRuntime, dt: number) {
           soundEngine.playBossAttackExecuteSfx('forge_laser_grid');
         }
       } else if (b.attackPattern === 'rotary_spiral') {
-        const iv = isNightmare ? 0.13 : 0.16 / diffPace;
+        const iv = isExtreme ? 0.11 : isNightmare ? 0.13 : 0.16 / diffPace;
         if (Math.floor(b.attackTimer / iv) > Math.floor((b.attackTimer - dt) / iv)) {
-          const arms = isP2 ? 4 : 3;
-          const baseAng = b.attackTimer * (isNightmare ? 2.85 : 2.6);
+          const arms = (isP2 ? 4 : 3) + (isExtreme ? 1 : 0);
+          const baseAng = b.attackTimer * (isExtreme ? 3.15 : isNightmare ? 2.85 : 2.6);
           for (let i = 0; i < arms; i++) {
             const ang = baseAng + (i / arms) * Math.PI * 2;
             pushBossProj(rt, {
@@ -7363,18 +8104,18 @@ function updateMechaBoss(rt: GameRuntime, dt: number) {
               shape: 'orb',
             });
           }
-          // Nightmare counter-rotating outer helix creates weaving dodge lanes
+          // Nightmare+ counter-rotating outer helix creates weaving dodge lanes without inflating boss HP
           if (isNightmare) {
-            const counterArms = isP2 ? 4 : 3;
-            const revAng = -b.attackTimer * 1.95;
+            const counterArms = (isP2 ? 4 : 3) + (isExtreme ? 1 : 0);
+            const revAng = -b.attackTimer * 2.05;
             for (let i = 0; i < counterArms; i++) {
               const ang = revAng + (i / counterArms) * Math.PI * 2;
               pushBossProj(rt, {
                 uid: rt.nextUid++,
                 x: cx,
                 y: cy,
-                dx: Math.cos(ang) * 4.15 * spdMult,
-                dy: Math.sin(ang) * 4.15 * spdMult,
+                dx: Math.cos(ang) * 4.25 * spdMult,
+                dy: Math.sin(ang) * 4.25 * spdMult,
                 size: 13,
                 speed: 1,
                 color: '#ef4444',
@@ -7386,10 +8127,10 @@ function updateMechaBoss(rt: GameRuntime, dt: number) {
           if (Math.random() < 0.4) soundEngine.playBossAttackExecuteSfx('rotary_spiral');
         }
       } else if (b.attackPattern === 'cannon_spread') {
-        const iv = isNightmare ? 0.42 : 0.6 / diffPace;
+        const iv = isExtreme ? 0.36 : isNightmare ? 0.42 : 0.6 / diffPace;
         if (Math.floor(b.attackTimer / iv) > Math.floor((b.attackTimer - dt) / iv)) {
           const wave = Math.floor(b.attackTimer / iv);
-          const np = isNightmare ? (isP2 ? 15 : 13) : isP2 ? 13 : 10;
+          const np = isExtreme ? 17 : isNightmare ? (isP2 ? 15 : 13) : isP2 ? 13 : 10;
           const shift = (wave % 2) * 0.09;
           for (let i = 0; i < np; i++) {
             const ang = Math.PI * 0.08 + shift + (i / (np - 1)) * Math.PI * 0.84;
@@ -7905,13 +8646,19 @@ function updateVoidBoss(rt: GameRuntime, dt: number) {
         }
       } else if (b.attackPattern === 'void_vortex') {
         if (b.attackTimer - dt <= 0) strikeTentacles(rt, isNightmare ? 5 : 3);
-        const iv = isNightmare ? 0.13 : 0.16 / diffPace;
+        const iv = isExtreme ? 0.11 : isNightmare ? 0.13 : 0.16 / diffPace;
         if (Math.floor(b.attackTimer / iv) > Math.floor((b.attackTimer - dt) / iv)) {
-          const spiralAng = b.attackTimer * (isNightmare ? 7.8 : 7.2);
-          const arms = isNightmare ? 3 : 2;
+          const spiralAng = b.attackTimer * (isExtreme ? 8.4 : isNightmare ? 7.8 : 7.2);
+          const arms = isExtreme ? 4 : isNightmare ? 3 : 2;
           for (let a = 0; a < arms; a++) {
             const ang = spiralAng + (a / arms) * Math.PI * 2;
             pushBossProj(rt, { uid: rt.nextUid++, x: cx, y: cy, dx: Math.cos(ang) * 6.5 * nSpd, dy: Math.sin(ang) * 6.5 * nSpd, size: 15, speed: 1, color: a % 2 === 0 ? '#f43f5e' : '#a855f7', damage: 18, shape: 'shard' });
+          }
+          if (isNightmare && Math.floor(b.attackTimer / 0.85) > Math.floor((b.attackTimer - dt) / 0.85)) {
+            for (let r = 0; r < (isExtreme ? 16 : 12); r++) {
+              const ringA = (r / (isExtreme ? 16 : 12)) * Math.PI * 2;
+              pushBossProj(rt, { uid: rt.nextUid++, x: cx, y: cy, dx: Math.cos(ringA) * 4.4 * nSpd, dy: Math.sin(ringA) * 4.4 * nSpd, size: 14, speed: 1, color: '#22d3ee', damage: 16, shape: 'orb' });
+            }
           }
         }
       }
@@ -8391,13 +9138,13 @@ function updateOniBoss(rt: GameRuntime, dt: number) {
           soundEngine.playBossAttackExecuteSfx('katana_wave');
         }
       } else if (b.attackPattern === 'oni_barrage') {
-        const iv = isNightmare ? 0.36 : 0.5 / diffPace;
+        const iv = isExtreme ? 0.31 : isNightmare ? 0.36 : 0.5 / diffPace;
         if (Math.floor(b.attackTimer / iv) > Math.floor((b.attackTimer - dt) / iv)) {
           const isFast = Math.floor(b.attackTimer / iv) % 2 === 0;
-          const count = isNightmare ? 14 : 10;
+          const count = isExtreme ? 18 : isNightmare ? 14 : 10;
           for (let i = 0; i < count; i++) {
             const ang = (i / count) * Math.PI * 2 + b.attackTimer * 0.55;
-            pushBossProj(rt, { uid: rt.nextUid++, x: cx, y: cy, dx: Math.cos(ang) * (isFast ? 7.5 * spd : 3.0 * spd), dy: Math.sin(ang) * (isFast ? 7.5 * spd : 3.0 * spd), size: isFast ? 14 : 18, speed: 1, color: isFast ? '#fbbf24' : '#ef4444', damage: isFast ? 16 : 24, shape: isFast ? 'lance' : 'ember' });
+            pushBossProj(rt, { uid: rt.nextUid++, x: cx, y: cy, dx: Math.cos(ang) * (isFast ? 7.5 * spd : 3.2 * spd), dy: Math.sin(ang) * (isFast ? 7.5 * spd : 3.2 * spd), size: isFast ? 14 : 18, speed: 1, color: isFast ? '#fbbf24' : '#ef4444', damage: isFast ? 16 : 24, shape: isFast ? 'lance' : 'ember' });
           }
           soundEngine.playBossAttackExecuteSfx('oni_barrage');
         }
@@ -9343,15 +10090,15 @@ function updateEclipseBoss(rt: GameRuntime, dt: number) {
           soundEngine.playBossAttackExecuteSfx('eclipse_cross_sweep');
         }
       } else if (b.attackPattern === 'eclipse_convergence') {
-        const iv = isNightmare ? 0.16 : 0.22 / diffPace;
+        const iv = isExtreme ? 0.13 : isNightmare ? 0.16 : 0.22 / diffPace;
         if (Math.floor(b.attackTimer / iv) > Math.floor((b.attackTimer - dt) / iv)) {
           const step = Math.floor(b.attackTimer / iv);
-          const orbitAng = b.animationTimer * (isNightmare ? 2.65 : 2.2);
+          const orbitAng = b.animationTimer * (isExtreme ? 2.9 : isNightmare ? 2.65 : 2.2);
           const solarX = cx + Math.cos(orbitAng) * 95;
           const solarY = cy + Math.sin(orbitAng) * 95;
           const lunarX = cx - Math.cos(orbitAng) * 95;
           const lunarY = cy - Math.sin(orbitAng) * 95;
-          const arms = isNightmare ? 4 : 3;
+          const arms = isExtreme ? 5 : isNightmare ? 4 : 3;
           for (let arm = 0; arm < arms; arm++) {
             const sa = step * 0.34 + (arm / arms) * Math.PI * 2;
             const la = -step * 0.34 + (arm / arms) * Math.PI * 2;
@@ -9676,7 +10423,7 @@ function damageEnemy(
     e.isElite ? 1.15 : 1.0
   );
 
-  if (e.type === 'splitter') {
+  if (e.type === 'splitter' && rt.enemies.length < 36) {
     const activeCnt = Math.max(1, rt.players.filter((pl) => pl.state !== 'spectator').length || rt.numPlayers || 1);
     const sparkScale = rt.isTutorial
       ? 1
@@ -9733,13 +10480,13 @@ export function stepGame(
   if (rt.pendingEvent) return;
   const dt = Math.max(0, Math.min(Number.isFinite(rawDt) ? rawDt : 0.016, 0.05));
 
-  // Post-Eclipse Abyssal Vote handling in Online Campaign
+  // Post-Eclipse / Recall Relic Extraction Vote handling in Online Campaign
   if (rt.finalVote && rt.finalVote.active) {
     rt.finalVote.timer = Math.max(0, rt.finalVote.timer - dt);
     if (rt.finalVoteResolveDelay > 0) {
       rt.finalVoteResolveDelay -= dt;
     }
-    const activeParty = rt.players.filter((p) => p.state !== 'spectator');
+    const activeParty = rt.players.filter((p) => p.state !== 'spectator' && !p.isBot);
     const allVoted = activeParty.length > 0 && activeParty.every((p) => rt.finalVote!.votes[p.id]);
     const shouldResolve = rt.finalVote.timer <= 0 || (allVoted && rt.finalVoteResolveDelay <= 0);
     if (shouldResolve) {
@@ -9750,7 +10497,19 @@ export function stepGame(
         if (v === 'deeper') deeperCount++;
         else if (v === 'end') endCount++;
       });
-      if (deeperCount > endCount) {
+      if (rt.finalVote.voteKind === 'recall') {
+        if (endCount > deeperCount) {
+          rt.finalVote = null;
+          rt.extracted = true;
+          rt.victory = true;
+          soundEngine.stopMusic();
+          soundEngine.playVictory();
+          rt.pendingEvent = { type: 'VICTORY' };
+        } else {
+          rt.finalVote = null;
+          showPhaseAnnounce(rt, 'RECALL VOTE DECLINED — PRESS ON!', '#38bdf8', 2.4);
+        }
+      } else if (deeperCount > endCount) {
         advanceToNextLoop(rt);
       } else {
         rt.finalVote = null;
@@ -10019,7 +10778,8 @@ export function stepGame(
 
       // Detonate Mobile Tank Vacuum Pull around casting Tank!
       const vacuumFx = z.effectId || getOwnerSkillEffect(rt, z.ownerId);
-      const dmg = owner && hasBoon(rt, 'berserker_blade') ? 3 : 2;
+      const baseVacDmg = owner && hasBoon(rt, 'berserker_blade') ? 4 : 3;
+      const dmg = Math.max(3, Math.round(baseVacDmg * (z.damageMult || 1)));
       soundEngine.playShockwave();
       rt.screenShake = Math.max(rt.screenShake, 14);
       rt.deathEffects.push({
@@ -10046,7 +10806,7 @@ export function stepGame(
           const jitterDist = 20 + Math.random() * 14;
           e.x = Math.max(12, Math.min(rt.arenaWidth - e.size - 12, z.x + Math.cos(jitterAng) * jitterDist - e.size / 2));
           e.y = Math.max(12, Math.min(rt.arenaHeight - e.size - 12, z.y + Math.sin(jitterAng) * jitterDist - e.size / 2));
-          e.stunTimer = Math.max(e.stunTimer || 0, 2.6);
+          e.stunTimer = Math.max(e.stunTimer || 0, 2.8);
           e.chargeState = e.type === 'charger' ? 'roam' : e.chargeState;
           pulledCount++;
           const pullAng = Math.atan2(z.y - ey, z.x - ex);
@@ -10071,7 +10831,7 @@ export function stepGame(
           const tugAng = Math.atan2(z.y - bcy, z.x - bcx);
           rt.boss.x = Math.max(40, Math.min(rt.arenaWidth - rt.boss.size - 40, rt.boss.x + Math.cos(tugAng) * pullStep));
           rt.boss.y = Math.max(60, Math.min(rt.arenaHeight - rt.boss.size - 60, rt.boss.y + Math.sin(tugAng) * pullStep));
-          handleBossHit(rt, owner, false, 1);
+          handleBossHit(rt, owner, false, Math.max(1, Math.round(1 * (z.damageMult || 1))));
           registerBossInterrupt(rt, owner, 2);
           pulledCount++;
         }
@@ -10100,26 +10860,33 @@ export function stepGame(
           const staffOwner = rt.players.find((pl) => pl.id === z.ownerId) || rt.players[0];
           if (staffOwner) registerMiasmaPurge(rt, staffOwner, true);
         }
+        const zHeal = Math.round(6 * ((z.damageMult || 1) / WEAPON_DAMAGE_BUFF_MULT));
         rt.players.forEach((ally) => {
           if (Math.hypot(ally.x + ally.size / 2 - z.x, ally.y + ally.size / 2 - z.y) <= z.radius) {
             if (ally.state === 'alive') {
-              ally.hp = Math.min(ally.maxHp, ally.hp + 6);
-              addFloatingText(rt, ally.x + ally.size / 2, ally.y - 10, '+6 HP', '#fde047', 0.85);
+              ally.hp = Math.min(ally.maxHp, ally.hp + zHeal);
+              addFloatingText(rt, ally.x + ally.size / 2, ally.y - 10, `+${zHeal} HP`, '#fde047', 0.85);
             } else if (ally.state === 'down') {
               ally.reviveProgress = Math.min(REVIVE_TIME, ally.reviveProgress + REVIVE_TIME * 0.1);
             }
           }
         });
         if (z.triggered) {
+          const zOwner = rt.players.find((pl) => pl.id === z.ownerId);
+          const holyDmg = resolveWeaponDamageInt(
+            zOwner,
+            1 * (z.damageMult || 1),
+            Boolean(zOwner && zOwner.weapon !== 'none')
+          );
           for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
             const e = rt.enemies[ei];
             if (e && Math.hypot(e.x + e.size / 2 - z.x, e.y + e.size / 2 - z.y) <= z.radius) {
-              damageEnemy(rt, ei, z.ownerId, 1, Math.PI / 2, z.color);
+              damageEnemy(rt, ei, z.ownerId, holyDmg, Math.PI / 2, z.color);
             }
           }
         }
       } else if (z.kind === 'shadow_slash_trail') {
-        z.tickTimer = 0.38;
+        z.tickTimer = 0.17;
         const x2 = z.x2 ?? z.x;
         const y2 = z.y2 ?? z.y;
         const owner = rt.players.find((pl) => pl.id === z.ownerId) || rt.players[0];
@@ -10131,11 +10898,16 @@ export function stepGame(
         rt.bossProjectiles = rt.bossProjectiles.filter(
           (bp) => bp.type === 'phantom_clone' || pointToSegmentDist(bp.x + bp.size / 2, bp.y + bp.size / 2, z.x, z.y, x2, y2) > z.radius
         );
+        const trailDmg = resolveWeaponDamageInt(
+          owner,
+          1 * (z.damageMult || 1),
+          Boolean(owner && owner.weapon !== 'none')
+        );
         for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
           const e = rt.enemies[ei];
           if (!e) continue;
           if (pointToSegmentDist(e.x + e.size / 2, e.y + e.size / 2, z.x, z.y, x2, y2) <= z.radius + e.size * 0.35) {
-            damageEnemy(rt, ei, z.ownerId, 1, segAng, z.color, false);
+            damageEnemy(rt, ei, z.ownerId, trailDmg, segAng, z.color, false);
           }
         }
         if (
@@ -10152,21 +10924,32 @@ export function stepGame(
             (rt.bossProjBurstCooldowns[z.ownerId] || 0) <= 0 &&
             owner
           ) {
-            handleBossHit(rt, owner, false, 0);
+            const bossTrailDmg = resolveWeaponDamageInt(
+              owner,
+              1 * (z.damageMult || 1),
+              owner.weapon !== 'none'
+            );
+            handleBossHit(rt, owner, false, Math.max(0, bossTrailDmg - 1));
             registerBossInterrupt(rt, owner, 1);
-            rt.bossProjBurstCooldowns[z.ownerId] = 0.55;
+            rt.bossProjBurstCooldowns[z.ownerId] = 0.22;
           }
         }
       } else if (z.kind === 'frost_trap') {
         z.tickTimer = 0.45;
         let hitTarget: { x: number; y: number } | null = null;
+        const trapOwner = rt.players.find((pl) => pl.id === z.ownerId);
+        const trapDmg = resolveWeaponDamageInt(
+          trapOwner,
+          1 * (z.damageMult || 1),
+          Boolean(trapOwner && trapOwner.weapon !== 'none')
+        );
         for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
           const e = rt.enemies[ei];
           if (!e) continue;
           if (Math.hypot(e.x + e.size / 2 - z.x, e.y + e.size / 2 - z.y) <= z.radius) {
             e.stunTimer = Math.max(e.stunTimer || 0, 0.75);
             if (!hitTarget) hitTarget = { x: e.x + e.size / 2, y: e.y + e.size / 2 };
-            damageEnemy(rt, ei, z.ownerId, 1, Math.PI / 2, z.color);
+            damageEnemy(rt, ei, z.ownerId, trapDmg, Math.PI / 2, z.color);
           }
         }
         if (!hitTarget && rt.isBossLevel && rt.boss.health > 0 && rt.boss.state !== 'comic_intro' && rt.boss.state !== 'dead') {
@@ -10192,17 +10975,24 @@ export function stepGame(
             color: z.color,
             lifetime: 0.85,
             pierce: 2,
+            skillDamageMult: z.damageMult,
             effectId: trapFx,
           });
         }
       } else if (z.kind === 'arrow_rain') {
         z.tickTimer = 0.24;
         let rainHits = 0;
+        const rainOwner = rt.players.find((pl) => pl.id === z.ownerId);
+        const rainDmg = resolveWeaponDamageInt(
+          rainOwner,
+          2 * (z.damageMult || 1),
+          Boolean(rainOwner && rainOwner.weapon !== 'none')
+        );
         for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
           const e = rt.enemies[ei];
           if (!e) continue;
           if (Math.hypot(e.x + e.size / 2 - z.x, e.y + e.size / 2 - z.y) <= z.radius) {
-            damageEnemy(rt, ei, z.ownerId, 2, Math.PI / 2, '#34d399');
+            damageEnemy(rt, ei, z.ownerId, rainDmg, Math.PI / 2, '#34d399');
             rainHits++;
             if (rainHits >= 3) break;
           }
@@ -10213,7 +11003,8 @@ export function stepGame(
           const isBowCh = rt.boss.channelKind === 'bow_weakpoint' || rt.boss.channelKind === 'sky_battery';
           if (Math.hypot(bcx - z.x, bcy - z.y) <= z.radius + rt.boss.size / 2 && rt.bossHitCooldowns[z.ownerId] <= 0) {
             const owner = rt.players.find((pl) => pl.id === z.ownerId) || rt.players[0];
-            handleBossHit(rt, owner, false, 0, true);
+            const bossRainDmg = resolveWeaponDamageInt(owner, 1 * (z.damageMult || 1), owner.weapon !== 'none');
+            handleBossHit(rt, owner, false, Math.max(0, bossRainDmg - 1), true);
             registerBossInterrupt(rt, owner, 1);
             rt.bossHitCooldowns[z.ownerId] = isBowCh ? 0.28 : 0.42;
           }
@@ -10228,7 +11019,13 @@ export function stepGame(
     const pcx = pl.x + pl.size / 2;
     const pcy = pl.y + pl.size / 2;
     if (pl.whirlwindTimer > 0) {
-      const whirlDmg = pl.weapon === 'warrior_greatsword' || (!usesWeaponSystem(rt) && pl.heroClass === 'ronin') ? 2 : 1;
+      const whirlMult = getSkillDamageMultiplier(
+        pl,
+        usesWeaponSystem(rt) && pl.weapon !== 'none' ? (pl.weapon as WeaponClassId) : undefined,
+        2
+      );
+      const baseWhirl = pl.weapon === 'warrior_greatsword' || (!usesWeaponSystem(rt) && pl.heroClass === 'ronin') ? 2 : 1;
+      const whirlDmg = resolveWeaponDamageInt(pl, baseWhirl * whirlMult, usesWeaponSystem(rt) && pl.weapon !== 'none');
       for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
         const e = rt.enemies[ei];
         if (!e || (e.hitFlashTimer || 0) > 0) continue;
@@ -10246,7 +11043,7 @@ export function stepGame(
         const bcx = rt.boss.x + rt.boss.size / 2;
         const bcy = rt.boss.y + rt.boss.size / 2;
         if (Math.hypot(bcx - pcx, bcy - pcy) <= rt.boss.size / 2 + 84 && rt.bossHitCooldowns[pl.id] <= 0) {
-          handleBossHit(rt, pl, false, 1);
+          handleBossHit(rt, pl, false, Math.max(1, Math.round(1 * whirlMult)));
           registerBossInterrupt(rt, pl, 1);
           rt.bossHitCooldowns[pl.id] = 0.42;
         }
@@ -10290,20 +11087,25 @@ export function stepGame(
       continue;
     }
 
-    // Hit enemies (multi-HP aware + Assassin 100% Dash Crit scaling)
+    // Hit enemies (multi-HP aware + Assassin 100% Dash Crit scaling + Skill Level scaling)
     const projOwner = rt.players.find((pl) => pl.id === pp.ownerId);
     const isProjCrit = Boolean(
       projOwner &&
         projOwner.critBuffTimer > 0 &&
         (projOwner.weapon === 'assassin_blades' || (!usesWeaponSystem(rt) && projOwner.heroClass === 'phantom'))
     );
-    const baseProjDmg =
+    const rawBaseProjDmg =
       pp.bossDamage ||
       (pp.kind === 'sniper_arrow'
         ? 4
         : pp.kind === 'crescent' || pp.kind === 'cataclysm' || pp.kind === 'ranger_arrow' || pp.kind === 'shadow_kunai'
         ? 2
         : 1);
+    const baseProjDmg = resolveWeaponDamageInt(
+      projOwner,
+      rawBaseProjDmg * (pp.skillDamageMult || 1),
+      Boolean(projOwner && projOwner.weapon !== 'none')
+    );
     const projDmg = isProjCrit ? Math.max(baseProjDmg + 1, Math.round(baseProjDmg * 1.75)) : baseProjDmg;
     for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
       const e = rt.enemies[ei];
@@ -10388,11 +11190,16 @@ export function stepGame(
         const isBowCh = rt.boss.channelKind === 'bow_weakpoint' || rt.boss.channelKind === 'sky_battery';
         const allowBurstBypass = pp.kind === 'ranger_arrow' || (isBowCh && isBowShot);
         if ((rt.bossProjBurstCooldowns[pp.ownerId] || 0) <= 0 || allowBurstBypass) {
+          const bossProjDmg = resolveWeaponDamageInt(
+            owner,
+            (pp.bossDamage || 1) * (pp.skillDamageMult || 1),
+            owner.weapon !== 'none'
+          );
           handleBossHit(
             rt,
             owner,
             false,
-            Math.max(0, (pp.bossDamage || 1) - 1),
+            Math.max(0, bossProjDmg - 1),
             isBowShot,
             pp.kind === 'shadow_kunai'
           );
@@ -10966,11 +11773,15 @@ export function stepGame(
           const isAssassinBlade =
             player.weapon === 'assassin_blades' || (!usesWeaponSystem(rt) && player.heroClass === 'phantom');
           const isBladeCrit = player.critBuffTimer > 0 && isAssassinBlade;
-          const baseStrikeDmg =
+          const rawStrikeDmg =
             (isAssassinBlade ? 1 : 2) +
             (player.empoweredStrike ? (isAssassinBlade ? 1 : 2) : 0) +
             (hasBoon(rt, 'berserker_blade') ? 1 : 0) +
             (player.weapon === 'warrior_greatsword' || (!usesWeaponSystem(rt) && player.heroClass === 'ronin') ? 1 : 0);
+          const baseStrikeDmg =
+            player.weapon !== 'none'
+              ? resolveWeaponDamageInt(player, rawStrikeDmg * WEAPON_DAMAGE_BUFF_MULT, true)
+              : rawStrikeDmg;
           // Held Blade strikes cleanly 1-tap normal dungeon enemies regardless of floor/party HP scaling
           const strikeDmg = !e.isElite
             ? Math.max(baseStrikeDmg, e.hp || 1)
@@ -10987,9 +11798,14 @@ export function stepGame(
           }
           player.postDashInvulnerability = Math.max(player.postDashInvulnerability, 0.28);
           rt.screenShake = Math.max(rt.screenShake, 8);
-          if (rt.hitstopCooldown <= 0) {
-            rt.freezeTime = 0.045;
-            rt.hitstopCooldown = 0.35;
+          if (
+            rt.hitstopCooldown <= 0 &&
+            rt.bossProjectiles.length <= 55 &&
+            rt.enemies.length <= 16 &&
+            rt.numPlayers <= 2
+          ) {
+            rt.freezeTime = 0.04;
+            rt.hitstopCooldown = 0.4;
           }
           const hitX = e.x + e.size / 2;
           const hitY = e.y + e.size / 2;
@@ -11005,7 +11821,9 @@ export function stepGame(
           for (const target of cleaveTargets) {
             const tIdx = rt.enemies.indexOf(target);
             if (tIdx === -1) continue;
-            const killedCleave = damageEnemy(rt, tIdx, player.id, 1, player.facingAngle, player.color);
+            const cleaveDmg =
+              player.weapon !== 'none' ? resolveWeaponDamageInt(player, WEAPON_DAMAGE_BUFF_MULT, true) : 1;
+            const killedCleave = damageEnemy(rt, tIdx, player.id, cleaveDmg, player.facingAngle, player.color);
             if (killedCleave && tIdx < i) {
               i--;
             }
@@ -11116,26 +11934,21 @@ export function stepGame(
         (tm) =>
           tm.state === 'alive' &&
           tm.weapon === tw &&
-          tm.scrollBag.length < 8 &&
+          canAddScrollToBag(tm, tw, slot) &&
           !hasLearnedSlot(tm, tw, slot)
       );
       const picker = rt.players.find((pl) => {
         if (pl.state !== 'alive') return false;
-        if (pl.scrollBag.length >= 8) return false;
+        if (!canAddScrollToBag(pl, tw, slot)) return false;
         if (Math.hypot(pl.x + pl.size / 2 - sd.x, pl.y + pl.size / 2 - sd.y) > 40) return false;
         if (holderNeedsIt && pl.weapon !== tw) return false;
         return true;
       });
-      if (picker) {
+      if (picker && addScrollToBag(rt, picker, tw, slot)) {
         rt.scrollDrops.splice(si, 1);
         soundEngine.playPowerup();
         const scrollColor = wDef?.accent || '#c084fc';
         rt.energyWaves.push({ x: sd.x, y: sd.y, radius: 10, maxRadius: 110, alpha: 0.9, speed: 360, color: scrollColor });
-        picker.scrollBag.push({
-          id: rt.nextUid++,
-          targetWeapon: tw,
-          skillSlot: slot,
-        });
         addFloatingText(
           rt,
           sd.x,
@@ -11147,14 +11960,58 @@ export function stepGame(
       }
     }
 
-    // 2. Chests (pre-open tremble -> spring lid burst -> pop-out drops & flying gold coin burst)
+    // 1c. Dropped Loot Pouches & Recall Relics (from player bag drops)
+    for (let li = rt.lootDrops.length - 1; li >= 0; li--) {
+      const ld = rt.lootDrops[li];
+      ld.bob += dt * 4.0;
+      if (ld.lockTimer > 0) {
+        ld.lockTimer = Math.max(0, ld.lockTimer - dt);
+        continue;
+      }
+      const picker = rt.players.find((pl) => {
+        if (pl.state !== 'alive') return false;
+        if (Math.hypot(pl.x + pl.size / 2 - ld.x, pl.y + pl.size / 2 - ld.y) > 40) return false;
+        if (ld.lootItem && !canAddLootToBag(pl, ld.lootItem)) return false;
+        return true;
+      });
+      if (picker) {
+        if (ld.recallRelic) {
+          rt.lootDrops.splice(li, 1);
+          soundEngine.playPowerup();
+          picker.recallRelics = (picker.recallRelics || 0) + 1;
+          addFloatingText(rt, ld.x, ld.y - 18, '+1 RECALL RELIC!', '#22d3ee', 1.15);
+        } else if (ld.lootItem && addLootToBag(picker, ld.lootItem)) {
+          rt.lootDrops.splice(li, 1);
+          soundEngine.playPowerup();
+          const qText = (ld.lootItem.quantity || 1) > 1 ? `${ld.lootItem.quantity}x ` : '';
+          addFloatingText(
+            rt,
+            ld.x,
+            ld.y - 18,
+            `+${qText}${ld.lootItem.name.toUpperCase()} (${ld.lootItem.soulValue}S)`,
+            LOOT_RARITY_META[ld.lootItem.rarity].color,
+            1.1
+          );
+        }
+      }
+    }
+
+    // 2. Chests (Albion-style per-player loot chest inventory — items stay in chest modal until claimed)
     rt.chests.forEach((ch) => {
       if (ch.opened) {
         ch.openAnim = Math.min(1, ch.openAnim + dt * 1.55);
         if (ch.openAnim >= 0.4 && !ch.lootSpawned) {
           ch.lootSpawned = true;
           soundEngine.playBoonSelect();
-          rt.energyWaves.push({ x: ch.x, y: ch.y - 4, radius: 10, maxRadius: 165, alpha: 0.95, speed: 360, color: '#fbbf24' });
+          const rarityCol =
+            ch.rarity === 'mythical'
+              ? '#f43f5e'
+              : ch.rarity === 'legendary'
+              ? '#fbbf24'
+              : ch.rarity === 'epic'
+              ? '#a855f7'
+              : '#94a3b8';
+          rt.energyWaves.push({ x: ch.x, y: ch.y - 4, radius: 10, maxRadius: 175, alpha: 0.95, speed: 360, color: rarityCol });
           for (let k = 0; k < 18; k++) {
             const a = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7 + (Math.random() - 0.5) * 0.9;
             const sp = 95 + Math.random() * 190;
@@ -11165,7 +12022,7 @@ export function stepGame(
               dy: Math.sin(a) * sp - 35,
               alpha: 1,
               size: 3 + Math.random() * 2.5,
-              color: k % 3 === 0 ? '#ffffff' : k % 2 === 0 ? '#fde047' : '#fb923c',
+              color: k % 3 === 0 ? '#ffffff' : k % 2 === 0 ? rarityCol : '#fbbf24',
             });
           }
 
@@ -11182,71 +12039,16 @@ export function stepGame(
             ttl: 0.7,
           });
 
-          if (ch.rewardKind === 'weapon') {
-            const wid = ch.weaponId || pickRandomWeaponId(rt, true);
-            const dropAngle = (Math.random() - 0.5) * 0.9 + Math.PI / 2;
-            const destX = Math.max(80, Math.min(rt.arenaWidth - 80, ch.x + Math.cos(dropAngle) * 44));
-            const destY = Math.max(95, Math.min(rt.arenaHeight - 95, ch.y + 38));
-            rt.weaponDrops.push({
-              id: rt.nextUid++,
-              weaponId: wid,
-              x: destX,
-              y: destY,
-              size: 28,
-              bob: 0,
-              swapLockTimer: 0.58,
-              popTimer: 0.58,
-              popDuration: 0.58,
-              popFromX: ch.x,
-              popFromY: ch.y - 6,
-              popArcHeight: 48,
-            });
-            const wDef = WEAPONS_CATALOG.find((w) => w.id === wid);
-            addFloatingText(
-              rt,
-              ch.x,
-              ch.y - 28,
-              `CHEST: ${wDef?.name.toUpperCase() || 'WEAPON'} +${perPlayer}g EACH!`,
-              wDef?.accent || '#38bdf8',
-              1.25
-            );
-          } else {
-            addFloatingText(
-              rt,
-              ch.x,
-              ch.y - 28,
-              ch.rewardKind === 'treasure' ? `VAULT TREASURE: +${perPlayer}g EACH!` : `+${perPlayer}g EACH PLAYER!`,
-              '#fbbf24',
-              1.3
-            );
-          }
-
-          const opener =
-            rt.players.find((pl) => pl.state === 'alive' && Math.hypot(pl.x + pl.size / 2 - ch.x, pl.y + pl.size / 2 - ch.y) <= 95) ||
-            rt.players.find((pl) => pl.state === 'alive') ||
-            rt.players[0];
-
-          if (ch.bonusPotions && ch.bonusPotions > 0) {
-            if (ch.rewardKind === 'treasure') {
-              activeParty.forEach((pl) => {
-                pl.potions = Math.min(2, pl.potions + ch.bonusPotions!);
-              });
-              addFloatingText(rt, ch.x, ch.y - 44, `+${ch.bonusPotions} PARTY FLASK (MAX 2)!`, '#34d399', 1.15);
-            } else if (opener) {
-              opener.potions = Math.min(2, opener.potions + ch.bonusPotions);
-              addFloatingText(rt, opener.x + opener.size / 2, opener.y - 22, `+${ch.bonusPotions} FLASK [C] (MAX 2)`, '#34d399', 1.15);
-            }
-          }
-
-          if (ch.bonusScrollWeapon) {
-            spawnSkillScroll(rt, ch.x + 62, ch.y + 16, ch.bonusScrollWeapon, ch.bonusScrollSlot || 2, {
-              popFromX: ch.x,
-              popFromY: ch.y - 8,
-              popDuration: 0.62,
-              popArcHeight: 54,
-              lockTimer: 0.62,
-            });
-          }
+          populateChestEntries(rt, ch);
+          const rarityLabel = ch.rarity.toUpperCase();
+          addFloatingText(
+            rt,
+            ch.x,
+            ch.y - 28,
+            `${rarityLabel} CHEST OPENED! +${perPlayer}g · INSPECT LOOT [E]`,
+            rarityCol,
+            1.28
+          );
         }
         return;
       }
@@ -11851,7 +12653,9 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
     if (activeGate) {
       coopPrompt = `${activeGate.dir.toUpperCase()} GATE (${activeGate.label}): ${activeGate.playersInside.length}/${aliveCnt} IN POSITION`;
     } else if (rt.chests.some((c) => !c.opened)) {
-      coopPrompt = 'WALK OVER CHEST TO OPEN · PRESS [I] FOR INVENTORY · CHOOSE A GATE!';
+      coopPrompt = 'WALK OVER CHEST TO UNLOCK · PRESS [E] TO LOOT · [I] INVENTORY';
+    } else if (rt.chests.some((c) => c.entries?.some((e) => !e.claimed))) {
+      coopPrompt = 'CHEST HAS UNCLAIMED LOOT — WALK NEAR & PRESS [E] TO CLAIM!';
     } else if (rt.weaponDrops.length > 0) {
       coopPrompt = '1 WEAPON MAX · WALK OVER OR PRESS [E] TO SWAP WEAPON · [I] INVENTORY';
     } else if (rt.roomKind === 'shop' && rt.shopNpc) {
@@ -11880,69 +12684,101 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
     total: tutBase.total,
   };
 
-  const toPlayerHud = (pl: Player): PlayerHudState => ({
-    id: pl.id,
-    name: pl.name || `P${pl.id}`,
-    isBot: pl.isBot,
-    heroClass: pl.heroClass,
-    weapon: pl.weapon,
-    scrollBag: pl.scrollBag.map((s) => ({ ...s })),
-    potions: pl.potions,
-    potionCooldown: Math.ceil(pl.potionCooldownTimer),
-    potionCooldownExact: Math.round((pl.potionCooldownTimer || 0) * 10) / 10,
-    coins: pl.coins,
-    color: pl.color,
-    hp: Math.round(pl.hp),
-    maxHp: pl.maxHp,
-    bonusMaxHp: pl.bonusMaxHp,
-    state: pl.state,
-    dashReady: pl.dashReady,
-    dashCooldown: Math.ceil(pl.dashCooldownTimer),
-    dashCooldownExact: Math.round((pl.dashCooldownTimer || 0) * 10) / 10,
-    dashMaxCooldown: pl.dashCooldown || 8.8,
-    dash2Active: pl.dash2Active,
-    dash2Ready: pl.dash2Ready,
-    dash2Cooldown: Math.ceil(pl.dash2CooldownTimer),
-    abilityReady: pl.abilityReady,
-    abilityCooldown: Math.ceil(pl.abilityCooldownTimer),
-    unlockedSkillTier: pl.unlockedSkillTier,
-    learnedSkills: { ...pl.learnedSkills },
-    nearMerchant: Boolean(
-      rt.shopNpc &&
-        pl.state === 'alive' &&
-        Math.hypot(pl.x + pl.size / 2 - rt.shopNpc.x, pl.y + pl.size / 2 - rt.shopNpc.y) <= 95
-    ),
-    skillCooldowns: [
-      Math.ceil(pl.skillCooldowns[0] || 0),
-      Math.ceil(pl.skillCooldowns[1] || 0),
-      Math.ceil(pl.skillCooldowns[2] || 0),
-      Math.ceil(pl.skillCooldowns[3] || 0),
-    ],
-    skillCooldownsExact: [
-      Math.round((pl.skillCooldowns[0] || 0) * 10) / 10,
-      Math.round((pl.skillCooldowns[1] || 0) * 10) / 10,
-      Math.round((pl.skillCooldowns[2] || 0) * 10) / 10,
-      Math.round((pl.skillCooldowns[3] || 0) * 10) / 10,
-    ],
-    skillMaxCooldowns: [
-      pl.skillMaxCooldowns[0] || 12,
-      pl.skillMaxCooldowns[1] || 15,
-      pl.skillMaxCooldowns[2] || 18,
-      pl.skillMaxCooldowns[3] || 22,
-    ],
-    hasKnife: pl.hasKnife,
-    hasShield: pl.hasShield,
-    frontShield: Math.round(pl.frontShieldTimer * 10) / 10,
-    berserk: Math.round((pl.berserkTimer || 0) * 10) / 10,
-    critBuff: Math.round((pl.critBuffTimer || 0) * 10) / 10,
-    assassinUltCharges: pl.assassinUltCharges || 0,
-    assassinUltTimer: Math.round((pl.assassinUltTimer || 0) * 10) / 10,
-    empowered: pl.empoweredStrike,
-    overdrive: pl.overdriveTimer,
-    cloak: pl.cloakTimer,
-    sealed: pl.sealed,
-    combo: rt.playerCombos[pl.id]?.count || 0,
-  });
+  const toPlayerHud = (pl: Player): PlayerHudState => {
+    const px = pl.x + pl.size / 2;
+    const py = pl.y + pl.size / 2;
+    let nearbyChestId: number | null = null;
+    if (pl.state === 'alive') {
+      let bestDist = 72;
+      for (const ch of rt.chests) {
+        const d = Math.hypot(px - ch.x, py - ch.y);
+        if (d <= 72 && (!ch.opened || ch.entries?.some((e) => e.ownerId === pl.id && !e.claimed) || ch.entries?.some((e) => !e.claimed))) {
+          if (d < bestDist) {
+            bestDist = d;
+            nearbyChestId = ch.id;
+          }
+        }
+      }
+    }
+    const skillLevelsCopy: Partial<Record<WeaponClassId, [number, number, number, number]>> = {};
+    for (const [wk, lvArr] of Object.entries(pl.skillLevels || {})) {
+      if (Array.isArray(lvArr)) {
+        skillLevelsCopy[wk as WeaponClassId] = [
+          lvArr[0] || 1,
+          lvArr[1] || 1,
+          lvArr[2] || 1,
+          lvArr[3] || 1,
+        ];
+      }
+    }
+    return {
+      id: pl.id,
+      name: pl.name || `P${pl.id}`,
+      isBot: pl.isBot,
+      heroClass: pl.heroClass,
+      weapon: pl.weapon,
+      scrollBag: pl.scrollBag.map((s) => ({ ...s })),
+      lootBag: pl.lootBag.map((l) => ({ ...l })),
+      recallRelics: pl.recallRelics || 0,
+      skillLevels: skillLevelsCopy,
+      nearbyChestId,
+      potions: pl.potions,
+      potionCooldown: Math.ceil(pl.potionCooldownTimer),
+      potionCooldownExact: Math.round((pl.potionCooldownTimer || 0) * 10) / 10,
+      coins: pl.coins,
+      color: pl.color,
+      hp: Math.round(pl.hp),
+      maxHp: pl.maxHp,
+      bonusMaxHp: pl.bonusMaxHp,
+      state: pl.state,
+      dashReady: pl.dashReady,
+      dashCooldown: Math.ceil(pl.dashCooldownTimer),
+      dashCooldownExact: Math.round((pl.dashCooldownTimer || 0) * 10) / 10,
+      dashMaxCooldown: pl.dashCooldown || 8.8,
+      dash2Active: pl.dash2Active,
+      dash2Ready: pl.dash2Ready,
+      dash2Cooldown: Math.ceil(pl.dash2CooldownTimer),
+      abilityReady: pl.abilityReady,
+      abilityCooldown: Math.ceil(pl.abilityCooldownTimer),
+      unlockedSkillTier: pl.unlockedSkillTier,
+      learnedSkills: { ...pl.learnedSkills },
+      nearMerchant: Boolean(
+        rt.shopNpc &&
+          pl.state === 'alive' &&
+          Math.hypot(px - rt.shopNpc.x, py - rt.shopNpc.y) <= 95
+      ),
+      skillCooldowns: [
+        Math.ceil(pl.skillCooldowns[0] || 0),
+        Math.ceil(pl.skillCooldowns[1] || 0),
+        Math.ceil(pl.skillCooldowns[2] || 0),
+        Math.ceil(pl.skillCooldowns[3] || 0),
+      ],
+      skillCooldownsExact: [
+        Math.round((pl.skillCooldowns[0] || 0) * 10) / 10,
+        Math.round((pl.skillCooldowns[1] || 0) * 10) / 10,
+        Math.round((pl.skillCooldowns[2] || 0) * 10) / 10,
+        Math.round((pl.skillCooldowns[3] || 0) * 10) / 10,
+      ],
+      skillMaxCooldowns: [
+        pl.skillMaxCooldowns[0] || 12,
+        pl.skillMaxCooldowns[1] || 15,
+        pl.skillMaxCooldowns[2] || 18,
+        pl.skillMaxCooldowns[3] || 22,
+      ],
+      hasKnife: pl.hasKnife,
+      hasShield: pl.hasShield,
+      frontShield: Math.round(pl.frontShieldTimer * 10) / 10,
+      berserk: Math.round((pl.berserkTimer || 0) * 10) / 10,
+      critBuff: Math.round((pl.critBuffTimer || 0) * 10) / 10,
+      assassinUltCharges: pl.assassinUltCharges || 0,
+      assassinUltTimer: Math.round((pl.assassinUltTimer || 0) * 10) / 10,
+      empowered: pl.empoweredStrike,
+      overdrive: pl.overdriveTimer,
+      cloak: pl.cloakTimer,
+      sealed: pl.sealed,
+      combo: rt.playerCombos[pl.id]?.count || 0,
+    };
+  };
 
   const activePlayerHuds = rt.players
     .filter((pl) => pl.state !== 'spectator')
@@ -12012,8 +12848,16 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
           timer: Math.ceil(rt.finalVote.timer),
           votes: { ...rt.finalVote.votes },
           loopLevel: rt.finalVote.loopLevel,
+          voteKind: rt.finalVote.voteKind,
+          initiatorName: rt.finalVote.initiatorName,
         }
       : null,
+    extracted: rt.extracted,
+    chests: rt.chests.map((c) => ({
+      ...c,
+      entries: c.entries ? c.entries.map((e) => ({ ...e, lootItem: e.lootItem ? { ...e.lootItem } : undefined })) : [],
+    })),
+    lootDrops: rt.lootDrops.map((l) => ({ ...l, lootItem: l.lootItem ? { ...l.lootItem } : undefined })),
     bossesDefeatedCount: rt.bossesDefeatedCount,
     gatesActive: rt.gates.length > 0,
     enemiesRemaining: rt.enemies.length,
@@ -12084,7 +12928,10 @@ export interface OnlineCheckpointPlayerData {
   color: string;
   weapon: WeaponId;
   scrollBag: SkillScrollItem[];
+  lootBag?: LootItem[];
+  recallRelics?: number;
   learnedSkills: Partial<Record<WeaponClassId, number[]>>;
+  skillLevels?: Partial<Record<WeaponClassId, [number, number, number, number]>>;
   potions: number;
   coins: number;
   hp: number;
@@ -12116,11 +12963,22 @@ export function createOnlineCampaignCheckpoint(
     return null;
   }
   const players: OnlineCheckpointPlayerData[] = rt.players
-    .filter((p) => !p.isBot && (p.state !== 'spectator' || p.weapon !== 'none' || p.coins > 0 || p.scrollBag.length > 0))
+    .filter((p) => !p.isBot && (p.state !== 'spectator' || p.weapon !== 'none' || p.coins > 0 || p.scrollBag.length > 0 || p.lootBag.length > 0))
     .map((p) => {
       const learnedSkills: Partial<Record<WeaponClassId, number[]>> = {};
       for (const [k, v] of Object.entries(p.learnedSkills || {})) {
         if (Array.isArray(v)) learnedSkills[k as WeaponClassId] = [...v];
+      }
+      const skillLevels: Partial<Record<WeaponClassId, [number, number, number, number]>> = {};
+      for (const [wk, lvArr] of Object.entries(p.skillLevels || {})) {
+        if (Array.isArray(lvArr)) {
+          skillLevels[wk as WeaponClassId] = [
+            lvArr[0] || 1,
+            lvArr[1] || 1,
+            lvArr[2] || 1,
+            lvArr[3] || 1,
+          ];
+        }
       }
       return {
         id: p.id,
@@ -12129,7 +12987,10 @@ export function createOnlineCampaignCheckpoint(
         color: p.color,
         weapon: p.weapon,
         scrollBag: p.scrollBag.map((s) => ({ ...s })),
+        lootBag: p.lootBag.map((l) => ({ ...l })),
+        recallRelics: p.recallRelics || 0,
         learnedSkills,
+        skillLevels,
         potions: p.potions,
         coins: p.coins,
         hp: Math.round(p.hp),
@@ -12212,6 +13073,8 @@ export function applyOnlineCheckpointToRuntime(rt: GameRuntime, cp: OnlineCampai
     pl.coins = Math.max(0, saved.coins || 0);
     pl.potions = Math.max(0, Math.min(2, saved.potions ?? 2));
     pl.scrollBag = Array.isArray(saved.scrollBag) ? saved.scrollBag.map((s) => ({ ...s })) : [];
+    pl.lootBag = Array.isArray(saved.lootBag) ? saved.lootBag.map((l) => ({ ...l })) : [];
+    pl.recallRelics = saved.recallRelics || 0;
     if (saved.weapon && saved.weapon !== 'none') {
       equipWeapon(rt, pl, saved.weapon);
     }
@@ -12225,6 +13088,20 @@ export function applyOnlineCheckpointToRuntime(rt: GameRuntime, cp: OnlineCampai
         const tiers = copied[pl.weapon] || [1];
         pl.unlockedSkillTier = Math.max(1, Math.min(4, Math.max(...tiers)));
       }
+    }
+    if (saved.skillLevels) {
+      const copiedLv: Partial<Record<WeaponClassId, [number, number, number, number]>> = {};
+      for (const [wk, lvArr] of Object.entries(saved.skillLevels)) {
+        if (Array.isArray(lvArr)) {
+          copiedLv[wk as WeaponClassId] = [
+            lvArr[0] || 1,
+            lvArr[1] || 1,
+            lvArr[2] || 1,
+            lvArr[3] || 1,
+          ];
+        }
+      }
+      pl.skillLevels = copiedLv;
     }
   }
 
@@ -12265,6 +13142,8 @@ export function kickOnlinePlayerSlot(rt: GameRuntime, playerId: PlayerId): void 
   slot.state = 'spectator';
   slot.weapon = 'none';
   slot.scrollBag = [];
+  slot.lootBag = [];
+  slot.recallRelics = 0;
   slot.hasKnife = false;
   slot.vx = 0;
   slot.vy = 0;

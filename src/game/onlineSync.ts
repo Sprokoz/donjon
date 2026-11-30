@@ -33,10 +33,12 @@ import {
   FloatingText,
   FloorMapHudSnapshot,
   GameMode,
+  GroundLootDrop,
   HeroClassId,
   HollowBeamEffect,
   Knife,
   LobbyPlayerInfo,
+  LootItem,
   Medkit,
   OniCursedZone,
   OniShrine,
@@ -140,6 +142,8 @@ export interface SyncedPlayer {
   skillEffectId?: SkillEffectId | null;
   weapon: WeaponId;
   scrollBag: SkillScrollItem[];
+  lootBag: LootItem[];
+  recallRelics: number;
   potions: number;
   potionCooldownTimer: number;
   coins: number;
@@ -175,6 +179,7 @@ export interface SyncedPlayer {
   invulnFrames: number;
   unlockedSkillTier: number;
   learnedSkills: Partial<Record<WeaponClassId, number[]>>;
+  skillLevels: Partial<Record<WeaponClassId, [number, number, number, number]>>;
   skillCooldowns: [number, number, number, number];
   skillMaxCooldowns: [number, number, number, number];
   abilityReady: boolean;
@@ -201,6 +206,7 @@ export interface SyncedPlayer {
   berserkTimer: number;
   assassinUltCharges: number;
   assassinUltTimer: number;
+  nearbyChestId: number | null;
 }
 
 export interface SyncedRuntimeSnapshot {
@@ -222,12 +228,14 @@ export interface SyncedRuntimeSnapshot {
   chests: ChestDrop[];
   weaponDrops: WeaponDrop[];
   scrollDrops: SkillScrollDrop[];
+  lootDrops: GroundLootDrop[];
   coinBursts: CoinBurstEvent[];
   skillZones: SkillZone[];
   gates: DungeonGate[];
   shopNpc: ShopNpc | null;
   shopItems: ShopItem[];
   finalVote: FinalVoteState | null;
+  extracted?: boolean;
   pingByPlayer: Record<number, number | null>;
   playerColors: Record<number, string>;
   playerClasses: Record<number, HeroClassId>;
@@ -338,8 +346,11 @@ export type OnlineMessage =
       summary?: RunSummary | null;
       pausedBy?: PlayerId;
     }
-  | { type: 'cmd'; action: 'skip_intro' | 'pause' | 'resume' | 'leave' | 'use_potion' | 'drop_weapon' | 'resync_me' | 'optimize_all' }
-  | { type: 'cmd'; action: 'use_scroll' | 'drop_scroll'; scrollId: number }
+  | { type: 'cmd'; action: 'skip_intro' | 'pause' | 'resume' | 'leave' | 'use_potion' | 'drop_weapon' | 'resync_me' | 'optimize_all' | 'drop_recall_relic' | 'start_recall_vote' }
+  | { type: 'cmd'; action: 'use_scroll' | 'drop_scroll'; scrollId: number; dropAll?: boolean }
+  | { type: 'cmd'; action: 'open_chest'; chestId: number }
+  | { type: 'cmd'; action: 'claim_chest_entry'; chestId: number; entryId: number; swapDropLootUid?: number }
+  | { type: 'cmd'; action: 'drop_loot'; lootUid: number; dropAll?: boolean }
   | { type: 'cmd'; action: 'buy_shop_item'; itemId: number }
   | { type: 'cmd'; action: 'switch_practice_weapon'; weaponId: WeaponId }
   | { type: 'cmd'; action: 'trigger_practice_attack'; kind?: BossChannelKind }
@@ -422,6 +433,10 @@ export function serializeRuntimeForSync(
       x: r0(c.x),
       y: r0(c.y),
       openAnim: r2(c.openAnim),
+      entries: (c.entries || []).map((e) => ({
+        ...e,
+        lootItem: e.lootItem ? { ...e.lootItem } : undefined,
+      })),
     })),
     weaponDrops: rt.weaponDrops.map((w) => ({
       ...w,
@@ -436,6 +451,14 @@ export function serializeRuntimeForSync(
       y: r0(sd.y),
       bob: r2(sd.bob),
       lockTimer: r2(sd.lockTimer),
+    })),
+    lootDrops: (rt.lootDrops || []).map((ld) => ({
+      ...ld,
+      x: r0(ld.x),
+      y: r0(ld.y),
+      bob: r2(ld.bob),
+      lockTimer: r2(ld.lockTimer),
+      lootItem: ld.lootItem ? { ...ld.lootItem } : undefined,
     })),
     coinBursts: rt.coinBursts.map((cb) => ({
       id: cb.id,
@@ -471,8 +494,11 @@ export function serializeRuntimeForSync(
           timer: r1(rt.finalVote.timer),
           votes: { ...rt.finalVote.votes },
           loopLevel: rt.finalVote.loopLevel,
+          voteKind: rt.finalVote.voteKind,
+          initiatorName: rt.finalVote.initiatorName,
         }
       : null,
+    extracted: Boolean(rt.extracted),
     pingByPlayer: { ...rt.pingByPlayer },
     playerColors: { ...rt.playerColors },
     playerClasses: { ...rt.playerClasses },
@@ -500,6 +526,8 @@ export function serializeRuntimeForSync(
       skillEffectId: p.skillEffectId ?? null,
       weapon: p.weapon,
       scrollBag: p.scrollBag.map((s) => ({ ...s })),
+      lootBag: (p.lootBag || []).map((it) => ({ ...it })),
+      recallRelics: p.recallRelics || 0,
       potions: p.potions,
       potionCooldownTimer: r1(p.potionCooldownTimer),
       coins: p.coins,
@@ -545,6 +573,12 @@ export function serializeRuntimeForSync(
       learnedSkills: Object.fromEntries(
         Object.entries(p.learnedSkills || {}).map(([k, v]) => [k, Array.isArray(v) ? [...v] : [1]])
       ),
+      skillLevels: Object.fromEntries(
+        Object.entries(p.skillLevels || {}).map(([k, v]) => [
+          k,
+          Array.isArray(v) ? [v[0] || 1, v[1] || 1, v[2] || 1, v[3] || 1] : [1, 1, 1, 1],
+        ])
+      ) as Partial<Record<WeaponClassId, [number, number, number, number]>>,
       skillCooldowns: [
         r1(p.skillCooldowns[0] || 0),
         r1(p.skillCooldowns[1] || 0),
@@ -581,6 +615,7 @@ export function serializeRuntimeForSync(
       berserkTimer: r2(p.berserkTimer || 0),
       assassinUltCharges: p.assassinUltCharges || 0,
       assassinUltTimer: r2(p.assassinUltTimer || 0),
+      nearbyChestId: p.nearbyChestId ?? null,
     })),
     playerProjectiles: (heavyBossLoad ? rt.playerProjectiles.slice(-18) : rt.playerProjectiles).map((pp) => ({
       ...pp,
@@ -877,6 +912,14 @@ function hydratePlayer(sp: SyncedPlayer, prev?: Player): Player {
       if (Array.isArray(v)) learnedCopy[k as WeaponClassId] = [...v];
     }
   }
+  const skillLevelsCopy: Partial<Record<WeaponClassId, [number, number, number, number]>> = {};
+  if (sp.skillLevels) {
+    for (const [k, v] of Object.entries(sp.skillLevels)) {
+      if (Array.isArray(v)) {
+        skillLevelsCopy[k as WeaponClassId] = [v[0] || 1, v[1] || 1, v[2] || 1, v[3] || 1];
+      }
+    }
+  }
   const base: Player = {
     ...sp,
     name: sp.name || `P${sp.id}`,
@@ -884,6 +927,8 @@ function hydratePlayer(sp: SyncedPlayer, prev?: Player): Player {
     cosmeticId: sp.cosmeticId ?? null,
     skillEffectId: sp.skillEffectId ?? null,
     scrollBag: Array.isArray(sp.scrollBag) ? sp.scrollBag.map((s) => ({ ...s })) : [],
+    lootBag: Array.isArray(sp.lootBag) ? sp.lootBag.map((it) => ({ ...it })) : [],
+    recallRelics: sp.recallRelics ?? 0,
     potions: sp.potions ?? 0,
     potionCooldownTimer: sp.potionCooldownTimer ?? 0,
     frontShieldTimer: sp.frontShieldTimer ?? 0,
@@ -894,6 +939,8 @@ function hydratePlayer(sp: SyncedPlayer, prev?: Player): Player {
     assassinUltBladeGranted: false,
     swapCooldownTimer: 0,
     learnedSkills: learnedCopy,
+    skillLevels: skillLevelsCopy,
+    nearbyChestId: sp.nearbyChestId ?? null,
     grazedIds: prev ? prev.grazedIds : new Set<number>(),
     _lastDashPressed: false,
     _lastAbilityPressed: false,
@@ -933,6 +980,7 @@ function hydrateFloorGrid(floorMap: FloorMapHudSnapshot | null | undefined, stag
       chests: [],
       weaponDrops: [],
       scrollDrops: [],
+      lootDrops: [],
       shopItems: [],
       medkits: [],
       relics: [],
@@ -1334,9 +1382,19 @@ export function applySyncedSnapshotToGuest(
       floorMapRev: initialFloorRev,
       floorGrid: initialFloorGrid,
       bossesDefeatedCount: snap.bossesDefeatedCount,
-      chests: snap.chests.map((c) => ({ ...c })),
+      chests: snap.chests.map((c) => ({
+        ...c,
+        entries: (c.entries || []).map((e) => ({
+          ...e,
+          lootItem: e.lootItem ? { ...e.lootItem } : undefined,
+        })),
+      })),
       weaponDrops: snap.weaponDrops.map((w) => ({ ...w })),
       scrollDrops: snap.scrollDrops.map((sd) => ({ ...sd })),
+      lootDrops: (snap.lootDrops || []).map((ld) => ({
+        ...ld,
+        lootItem: ld.lootItem ? { ...ld.lootItem } : undefined,
+      })),
       coinBursts: (snap.coinBursts || []).map((b) => ({ ...b })),
       skillZones: snap.skillZones.map((sz) => ({ ...sz })),
       gates: snap.gates.map((g) => ({ ...g, playersInside: [...g.playersInside] })),
@@ -1345,6 +1403,7 @@ export function applySyncedSnapshotToGuest(
       lastKilledPos: null,
       finalVote: snap.finalVote ? { ...snap.finalVote, votes: { ...snap.finalVote.votes } } : null,
       finalVoteResolveDelay: 0,
+      extracted: Boolean(snap.extracted),
       pingByPlayer: { ...snap.pingByPlayer },
       playerColors: { ...snap.playerColors },
       playerClasses: { ...snap.playerClasses },
@@ -1477,15 +1536,26 @@ export function applySyncedSnapshotToGuest(
     displayRt.floorMapRev = guestFloorCache.rev;
   }
   displayRt.bossesDefeatedCount = snap.bossesDefeatedCount;
-  displayRt.chests = snap.chests.map((c) => ({ ...c }));
+  displayRt.chests = snap.chests.map((c) => ({
+    ...c,
+    entries: (c.entries || []).map((e) => ({
+      ...e,
+      lootItem: e.lootItem ? { ...e.lootItem } : undefined,
+    })),
+  }));
   displayRt.weaponDrops = snap.weaponDrops.map((w) => ({ ...w }));
   displayRt.scrollDrops = snap.scrollDrops.map((sd) => ({ ...sd }));
+  displayRt.lootDrops = (snap.lootDrops || []).map((ld) => ({
+    ...ld,
+    lootItem: ld.lootItem ? { ...ld.lootItem } : undefined,
+  }));
   displayRt.coinBursts = (snap.coinBursts || []).map((b) => ({ ...b }));
   displayRt.skillZones = snap.skillZones.map((sz) => ({ ...sz }));
   displayRt.gates = snap.gates.map((g) => ({ ...g, playersInside: [...g.playersInside] }));
   displayRt.shopNpc = snap.shopNpc ? { ...snap.shopNpc } : null;
   displayRt.shopItems = snap.shopItems.map((s) => ({ ...s, purchasedBy: [...s.purchasedBy] }));
   displayRt.finalVote = snap.finalVote ? { ...snap.finalVote, votes: { ...snap.finalVote.votes } } : null;
+  displayRt.extracted = Boolean(snap.extracted);
   displayRt.pingByPlayer = { ...snap.pingByPlayer };
   displayRt.playerColors = { ...snap.playerColors };
   displayRt.playerClasses = { ...snap.playerClasses };
@@ -2053,8 +2123,8 @@ export class OnlineSession {
   send(msg: OnlineMessage, targetPlayerId?: PlayerId, reliable = false): boolean {
     if (this.destroyed) return false;
     const isStreamMsg = !reliable && (msg.type === 'sync' || msg.type === 'input');
-    const syncLimit = this.lowBandwidth ? 5120 : 12288;
-    const inputLimit = this.lowBandwidth ? 3072 : 6144;
+    const syncLimit = this.lowBandwidth ? 24576 : 98304;
+    const inputLimit = this.lowBandwidth ? 3072 : 8192;
     const now = performance.now();
 
     if (msg.type === 'sync') {
@@ -2067,13 +2137,13 @@ export class OnlineSession {
         const hasOpenStream = Boolean(slot.streamConn?.open);
         if (msg.type === 'sync' && !hasOpenStream) {
           // Never choke reliable ctrlConn when streamConn is closed/rebuilding; throttle tiny fallback only
-          if (getBufferedAmount(slot.conn) > 256 || now - this.lastCtrlSyncFallbackAt < 180) {
+          if (getBufferedAmount(slot.conn) > 1024 || now - this.lastCtrlSyncFallbackAt < 180) {
             return false;
           }
           this.lastCtrlSyncFallbackAt = now;
         }
         const targetConn = isStreamMsg && hasOpenStream ? slot.streamConn! : slot.conn;
-        if (msg.type === 'sync' && hasOpenStream && getBufferedAmount(targetConn) > syncLimit) {
+        if (msg.type === 'sync' && getBufferedAmount(targetConn) > syncLimit) {
           return false;
         }
         try {
@@ -2340,24 +2410,20 @@ export class OnlineSession {
             assignedSlot = prevSlot;
           }
         }
-        // 2. Match persistent room token (survives tab close/reopen on same browser)
+        // 2. Match persistent room token (survives F5, browser reset, or tab close/reopen on same browser)
         if (assignedSlot === null && meta.roomToken && this.slotByRoomToken.has(meta.roomToken)) {
           const tokSlot = this.slotByRoomToken.get(meta.roomToken)!;
           if (tokSlot <= this.maxPlayers) {
-            const active = this.guests.get(tokSlot);
-            // If same tab reloaded OR previous connection closed/stale (>3.5s) reuse exact slot
-            if (!active || !active.conn.open || performance.now() - active.lastHeardAt > 3500) {
-              assignedSlot = tokSlot;
-            }
+            assignedSlot = tokSlot;
           }
         }
-        // 3. Fallback: match disconnected slot with identical custom playerName
+        // 3. Fallback: match disconnected or stale slot with identical custom playerName
         const incomingName = (meta.playerName || '').trim().toLowerCase();
         if (assignedSlot === null && incomingName && !/^player\s*\d+$/i.test(incomingName)) {
           for (const [sid, prevName] of this.slotNameBySlotId.entries()) {
             if (sid <= this.maxPlayers && prevName.toLowerCase() === incomingName) {
               const active = this.guests.get(sid);
-              if (!active || !active.conn.open || performance.now() - active.lastHeardAt > 3500) {
+              if (!active || !active.conn.open || performance.now() - active.lastHeardAt > 1200) {
                 assignedSlot = sid;
                 break;
               }

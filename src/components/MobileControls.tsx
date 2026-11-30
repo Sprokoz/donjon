@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Briefcase, FastForward, FlaskConical, Lock, Sparkles, Store, Wind, X } from 'lucide-react';
-import { HERO_CLASSES, MobileSkillAimState, PlayerHudState, WEAPONS_CATALOG } from '../game/types';
+import { Briefcase, FastForward, FlaskConical, Lock, PackageOpen, Sparkles, Store, Wind, X } from 'lucide-react';
+import { HERO_CLASSES, MAX_INVENTORY_SLOTS, MobileSkillAimState, PlayerHudState, WEAPONS_CATALOG } from '../game/types';
 import { soundEngine } from '../game/soundEngine';
 
 interface MobileControlsProps {
@@ -18,6 +18,7 @@ interface MobileControlsProps {
   onUsePotion?: () => void;
   onOpenInventory?: () => void;
   onOpenShop?: () => void;
+  onOpenChest?: (chestId: number) => void;
   onSkipIntro?: () => void;
 }
 
@@ -52,6 +53,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onUsePotion,
   onOpenInventory,
   onOpenShop,
+  onOpenChest,
   onSkipIntro,
 }) => {
   const clsDef = HERO_CLASSES.find((c) => c.id === p1.heroClass);
@@ -546,8 +548,23 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         className="pointer-events-auto fixed right-2 sm:right-4 bottom-2 sm:bottom-3 z-25 flex flex-col items-end gap-1.5 select-none touch-none"
         style={{ touchAction: 'none' }}
       >
-        {(onUsePotion || (isOnlineCampaign && onOpenInventory) || (isOnlineCampaign && p1.nearMerchant && onOpenShop)) && (
+        {(onUsePotion || (isOnlineCampaign && onOpenInventory) || (isOnlineCampaign && p1.nearMerchant && onOpenShop) || (isOnlineCampaign && p1.nearbyChestId != null && onOpenChest)) && (
           <div className="flex items-center gap-1.5">
+            {isOnlineCampaign && p1.nearbyChestId != null && onOpenChest && (
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  soundEngine.unlock();
+                  onOpenChest(p1.nearbyChestId!);
+                }}
+                className="min-h-[42px] min-w-[44px] px-2.5 rounded-full bg-amber-950/45 border border-amber-400/85 text-amber-100 font-mono-num text-[10px] font-bold flex items-center justify-center gap-1 touch-none cursor-pointer [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]"
+                style={{ touchAction: 'none' }}
+              >
+                <PackageOpen className="w-4 h-4 text-amber-300" />
+                <span>CHEST</span>
+              </button>
+            )}
             {isOnlineCampaign && p1.nearMerchant && onOpenShop && (
               <button
                 type="button"
@@ -575,7 +592,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 style={{ touchAction: 'none' }}
               >
                 <Briefcase className="w-3.5 h-3.5 text-amber-300" />
-                <span>{(p1.scrollBag || []).length}/8</span>
+                <span>{((p1.lootBag?.length || 0) + (p1.scrollBag?.length || 0))}/{MAX_INVENTORY_SLOTS}</span>
               </button>
             )}
             {onUsePotion && (

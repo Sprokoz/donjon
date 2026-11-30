@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RotateCcw, Home, Play, Sparkles, Trophy, Volume2, VolumeX, Skull, Flame, AlertTriangle, Shield, Swords, Zap, Clock, HeartPulse, X, Maximize2, Minimize2, Gamepad2, CheckCircle2, Briefcase, Coins, FlaskConical, ScrollText, Store, Trash2, Wifi, RefreshCw, SlidersHorizontal, Keyboard, Map as MapIcon, Users, Eye, Lightbulb, Lock, Smartphone, Crosshair, Film, Pause } from 'lucide-react';
-import { BoonDef, CheatsConfig, ControlsConfig, DEFAULT_CHEATS, DEFAULT_HUD_SETTINGS, FinalVoteState, GAME_VERSION, HudSettings, PlayerControls, PlayerHudState, PlayerId, RunSummary, ShopItem, StageKey, WEAPONS_CATALOG, WeaponClassId } from '../game/types';
+import { RotateCcw, Home, Play, Sparkles, Trophy, Volume2, VolumeX, Skull, Flame, AlertTriangle, Shield, Swords, Zap, Clock, HeartPulse, X, Maximize2, Minimize2, Gamepad2, CheckCircle2, Briefcase, Coins, FlaskConical, ScrollText, Store, Trash2, Wifi, RefreshCw, SlidersHorizontal, Keyboard, Map as MapIcon, Users, Eye, Lightbulb, Lock, Smartphone, Crosshair, Film, Pause, Gem, PackageOpen } from 'lucide-react';
+import { BoonDef, CheatsConfig, ChestDrop, ChestLootEntry, ChestRarity, ControlsConfig, DEFAULT_CHEATS, DEFAULT_HUD_SETTINGS, DIFFICULTY_SETTINGS, DifficultyKey, FinalVoteState, GAME_VERSION, getDifficultyLootMultiplier, HERO_CLASSES, HudSettings, LOOT_RARITY_META, LootItem, MAX_INVENTORY_SLOTS, PlayerControls, PlayerHudState, PlayerId, RunSummary, ShopItem, SkillScrollItem, StageKey, WEAPONS_CATALOG, WeaponClassId } from '../game/types';
 import { formatDuration } from './PixelHeart';
 import { soundEngine } from '../game/soundEngine';
 
@@ -1316,6 +1316,9 @@ export const StageTransitionModal: React.FC<StageTransitionModalProps> = ({ next
 interface EndScreenModalProps {
   summary: RunSummary;
   onlineRole?: 'none' | 'host' | 'guest';
+  localPlayerId?: PlayerId;
+  extractedLootSold?: boolean;
+  onSellExtractedLoot?: () => void;
   onPlayAgain: () => void;
   onMainMenu: () => void;
 }
@@ -1323,35 +1326,59 @@ interface EndScreenModalProps {
 export const EndScreenModal: React.FC<EndScreenModalProps> = ({
   summary,
   onlineRole = 'none',
+  localPlayerId = 1,
+  extractedLootSold = false,
+  onSellExtractedLoot,
   onPlayAgain,
   onMainMenu,
 }) => {
+  const isVictory = summary.victory || Boolean(summary.extracted);
+  const myExtractedLoot = summary.extractedLootByPlayer?.[localPlayerId] || [];
+  const allExtractedLoot = summary.extractedLootByPlayer
+    ? Object.values(summary.extractedLootByPlayer).flat()
+    : [];
+  const sellableLoot = myExtractedLoot.length > 0 ? myExtractedLoot : allExtractedLoot;
+  const sellableTotal = sellableLoot.reduce((acc, it) => acc + it.soulValue * (it.quantity || 1), 0);
+  const sellableCount = sellableLoot.reduce((acc, it) => acc + (it.quantity || 1), 0);
+  const myLostLoot = summary.lostLootByPlayer?.[localPlayerId] || [];
+  const allLostLoot = summary.lostLootByPlayer
+    ? Object.values(summary.lostLootByPlayer).flat()
+    : [];
+  const lostLoot = myLostLoot.length > 0 ? myLostLoot : allLostLoot;
+  const lostCount = lostLoot.reduce((acc, it) => acc + (it.quantity || 1), 0);
+
   return (
     <div className="fixed inset-0 z-40 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-[#0b0a0e] border border-stone-700 rounded p-6 space-y-5 text-center">
+      <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto bg-[#0b0a0e] border border-stone-700 rounded p-5 sm:p-6 space-y-4 text-center">
         <div className="space-y-2">
           <div className="flex items-center justify-center gap-2">
-            <Trophy className={`w-6 h-6 ${summary.victory ? 'text-amber-400' : 'text-red-600'}`} />
+            <Trophy className={`w-6 h-6 ${isVictory ? 'text-amber-400' : 'text-red-600'}`} />
           </div>
           <div
             className={`py-2 border-y bg-gradient-to-r from-transparent to-transparent ${
-              summary.victory
+              isVictory
                 ? 'via-amber-950/50 border-amber-600/60'
                 : 'via-red-950/70 border-red-800/70'
             }`}
           >
             <h2
               className={`font-souls text-3xl font-extrabold tracking-widest ${
-                summary.victory ? 'text-amber-300' : 'text-red-500'
+                isVictory ? 'text-amber-300' : 'text-red-500'
               }`}
             >
-              {summary.victory ? 'VICTORY ACHIEVED' : 'YOU DIED'}
+              {summary.extracted
+                ? 'RECALLED SAFELY'
+                : summary.victory
+                ? 'VICTORY ACHIEVED'
+                : 'YOU DIED'}
             </h2>
           </div>
           <p className="text-xs text-stone-400">
-            {summary.victory
+            {summary.extracted
+              ? 'Your party channeled the Recall Relic and extracted with carried dungeon loot.'
+              : summary.victory
               ? 'All four lords of ash—including the Twin Sovereigns—have fallen before your blade.'
-              : 'Your ember fades into the dark. Rise again at the bonfire.'}
+              : 'Your party fell in the dark. Any carried dungeon loot was dropped on the floor.'}
           </p>
           {summary.cheated && (
             <div className="mt-2 py-1.5 px-3 rounded border border-red-600/80 bg-red-950/60 text-red-300 font-souls text-xs font-bold tracking-widest">
@@ -1429,6 +1456,89 @@ export const EndScreenModal: React.FC<EndScreenModalProps> = ({
                 No Souls awarded in Practice, Tutorial, or when Forbidden Cheats are active.
               </div>
             ) : null}
+          </div>
+        )}
+
+        {/* Extracted Dungeon Loot (Sellable for Souls) or Lost Loot on Wipeout */}
+        {isVictory && sellableLoot.length > 0 && (
+          <div className="bg-emerald-950/20 border border-emerald-500/45 rounded p-3 text-left space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-200 uppercase tracking-wide">
+                <Gem className="w-4 h-4 text-emerald-400" />
+                Extracted Loot ({sellableCount})
+              </span>
+              <span className="font-mono-num text-sm font-extrabold text-amber-300 tabular-nums">
+                Value: +{sellableTotal} Souls
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 max-h-32 overflow-y-auto pr-0.5">
+              {sellableLoot.map((item) => {
+                const meta = LOOT_RARITY_META[item.rarity];
+                const qty = Math.max(1, item.quantity || 1);
+                return (
+                  <div
+                    key={item.uid}
+                    className="rounded border px-2 py-1.5 bg-black/70 flex items-center justify-between gap-1.5 font-mono-num text-[10px]"
+                    style={{ borderColor: `${meta.color}66` }}
+                  >
+                    <span className="truncate text-stone-100">
+                      <span style={{ color: meta.color }}>{item.icon}</span> {item.name}
+                      {qty > 1 ? ` x${qty}` : ''}
+                    </span>
+                    <span className="text-amber-300 font-bold shrink-0 tabular-nums">
+                      +{item.soulValue * qty}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            {onSellExtractedLoot && (
+              <button
+                type="button"
+                disabled={extractedLootSold}
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onSellExtractedLoot();
+                }}
+                className={`w-full py-2 rounded border font-mono-num text-xs font-bold transition-colors ${
+                  extractedLootSold
+                    ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-300 cursor-default'
+                    : 'bg-emerald-700 hover:bg-emerald-600 border-emerald-400 text-white cursor-pointer'
+                }`}
+              >
+                {extractedLootSold
+                  ? `SOLD EXTRACTED LOOT (+${sellableTotal} SOULS BANKED)`
+                  : `SELL EXTRACTED LOOT (+${sellableTotal} SOULS)`}
+              </button>
+            )}
+          </div>
+        )}
+
+        {!isVictory && lostLoot.length > 0 && (
+          <div className="bg-red-950/25 border border-red-700/50 rounded p-3 text-left space-y-2">
+            <div className="flex items-center justify-between gap-2 font-mono-num text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-red-300 uppercase">
+                <Skull className="w-4 h-4 text-red-400" />
+                Loot Lost on Wipeout ({lostCount})
+              </span>
+              <span className="text-red-400 font-bold">0 SOULS</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {lostLoot.map((item) => {
+                const meta = LOOT_RARITY_META[item.rarity];
+                const qty = Math.max(1, item.quantity || 1);
+                return (
+                  <span
+                    key={item.uid}
+                    className="px-2 py-0.5 rounded border bg-black/60 font-mono-num text-[10px] text-stone-400 line-through"
+                    style={{ borderColor: `${meta.color}44` }}
+                  >
+                    {item.icon} {item.name}
+                    {qty > 1 ? ` x${qty}` : ''}
+                  </span>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -1595,22 +1705,37 @@ export const FinalBossVoteModal: React.FC<FinalBossVoteModalProps> = ({
   const endVotes = Object.values(finalVote.votes).filter((v) => v === 'end').length;
   const deeperVotes = Object.values(finalVote.votes).filter((v) => v === 'deeper').length;
   const nextLoop = finalVote.loopLevel + 1;
+  const isRecall = finalVote.voteKind === 'recall';
 
   return (
     <div className="fixed inset-0 z-40 bg-black/82 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl bg-[#09090e] border border-amber-500/70 rounded-lg p-5 sm:p-6 space-y-5 shadow-[0_0_50px_rgba(245,158,11,0.2)]">
+      <div
+        className={`w-full max-w-2xl bg-[#09090e] rounded-lg p-5 sm:p-6 space-y-5 border ${
+          isRecall
+            ? 'border-cyan-500/70 shadow-[0_0_50px_rgba(34,211,238,0.2)]'
+            : 'border-amber-500/70 shadow-[0_0_50px_rgba(245,158,11,0.2)]'
+        }`}
+      >
         <div className="flex items-start justify-between gap-3 border-b border-stone-800 pb-3">
           <div>
-            <div className="font-mono-num text-[10px] font-bold tracking-widest text-amber-400 uppercase">
-              ECLIPSE CONQUERED · PARTY VOTE
+            <div
+              className={`font-mono-num text-[10px] font-bold tracking-widest uppercase ${
+                isRecall ? 'text-cyan-400' : 'text-amber-400'
+              }`}
+            >
+              {isRecall
+                ? `RECALL RELIC EXTRACTION · ${finalVote.initiatorName || 'PARTY MEMBER'}`
+                : 'ECLIPSE CONQUERED · PARTY VOTE'}
             </div>
             <h2 className="font-souls text-xl sm:text-2xl font-bold text-white mt-0.5">
-              END THE RUN OR DESCEND DEEPER?
+              {isRecall
+                ? 'EXTRACT WITH YOUR LOOT OR STAY IN THE DUNGEON?'
+                : 'END THE RUN OR DESCEND DEEPER?'}
             </h2>
           </div>
           <div className="px-3 py-1.5 rounded bg-stone-900 border border-amber-500/60 font-mono-num text-xs font-bold text-amber-300 flex items-center gap-1.5 shrink-0">
             <Clock className="w-3.5 h-3.5" />
-            <span>{Math.max(0, finalVote.timer)}s</span>
+            <span>{Math.max(0, Math.ceil(finalVote.timer))}s</span>
           </div>
         </div>
 
@@ -1624,25 +1749,45 @@ export const FinalBossVoteModal: React.FC<FinalBossVoteModalProps> = ({
             }}
             className={`text-left p-4 rounded-md border-2 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
               myVote === 'end'
-                ? 'bg-amber-950/45 border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.25)]'
+                ? isRecall
+                  ? 'bg-cyan-950/45 border-cyan-400 shadow-[0_0_24px_rgba(34,211,238,0.25)]'
+                  : 'bg-amber-950/45 border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.25)]'
                 : 'bg-black/75 border-stone-700 hover:border-amber-500/70'
             }`}
           >
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-arcade text-xs text-amber-300">
-                  <Trophy className="w-4 h-4" />
-                  CLAIM VICTORY
+                <span
+                  className={`inline-flex items-center gap-1.5 font-arcade text-xs ${
+                    isRecall ? 'text-cyan-300' : 'text-amber-300'
+                  }`}
+                >
+                  {isRecall ? <Gem className="w-4 h-4" /> : <Trophy className="w-4 h-4" />}
+                  {isRecall ? 'RECALL & EXTRACT' : 'CLAIM VICTORY'}
                 </span>
                 <span className="font-mono-num text-xs font-bold text-amber-200">{endVotes} VOTE(S)</span>
               </div>
               <p className="text-xs text-stone-300 leading-relaxed">
-                Seal the Eclipse Sanctum, record your party score on the Leaderboard, and celebrate Victory now.
+                {isRecall
+                  ? 'Channel the Recall Relic to exit safely right now. All carried Loot Bag treasures extract safely and can be sold for Souls!'
+                  : 'Seal the Eclipse Sanctum, extract carried Loot Bag treasures, and record your Victory now.'}
               </p>
             </div>
-            <div className="font-mono-num text-[11px] font-bold text-amber-400 flex items-center gap-1">
+            <div
+              className={`font-mono-num text-[11px] font-bold flex items-center gap-1 ${
+                isRecall ? 'text-cyan-300' : 'text-amber-400'
+              }`}
+            >
               {myVote === 'end' && <CheckCircle2 className="w-3.5 h-3.5" />}
-              <span>{myVote === 'end' ? 'YOUR VOTE: END RUN' : 'VOTE TO END RUN →'}</span>
+              <span>
+                {myVote === 'end'
+                  ? isRecall
+                    ? 'YOUR VOTE: EXTRACT'
+                    : 'YOUR VOTE: END RUN'
+                  : isRecall
+                  ? 'VOTE TO RECALL →'
+                  : 'VOTE TO END RUN →'}
+              </span>
             </div>
           </button>
 
@@ -1662,17 +1807,27 @@ export const FinalBossVoteModal: React.FC<FinalBossVoteModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-arcade text-xs text-rose-300">
                   <Flame className="w-4 h-4" />
-                  GO DEEPER (LOOP {nextLoop})
+                  {isRecall ? 'KEEP FIGHTING' : `GO DEEPER (LOOP ${nextLoop})`}
                 </span>
                 <span className="font-mono-num text-xs font-bold text-rose-200">{deeperVotes} VOTE(S)</span>
               </div>
               <p className="text-xs text-stone-300 leading-relaxed">
-                Keep your Equipped Weapon, Flasks, coins, Scroll Bag, Learned Skills &amp; HP buffs. Loop {nextLoop} unleashes <strong className="text-rose-300">Multi-Wave Chambers, Multi-HP &amp; Elite Mobs</strong>, and Boss Teamwork Counters (+50% Score)!
+                {isRecall
+                  ? 'Cancel the extraction and continue delving for higher-rarity chests and bosses. Careful—wipeout drops carried loot!'
+                  : `Keep your Equipped Weapon, Flasks, coins, Scroll Bag, Learned Skills & HP buffs. Loop ${nextLoop} unleashes Multi-Wave Chambers and Elite Mobs!`}
               </p>
             </div>
             <div className="font-mono-num text-[11px] font-bold text-rose-400 flex items-center gap-1">
               {myVote === 'deeper' && <CheckCircle2 className="w-3.5 h-3.5" />}
-              <span>{myVote === 'deeper' ? `YOUR VOTE: LOOP ${nextLoop}` : `VOTE TO DESCEND →`}</span>
+              <span>
+                {myVote === 'deeper'
+                  ? isRecall
+                    ? 'YOUR VOTE: STAY'
+                    : `YOUR VOTE: LOOP ${nextLoop}`
+                  : isRecall
+                  ? 'VOTE TO STAY →'
+                  : 'VOTE TO DESCEND →'}
+              </span>
             </div>
           </button>
         </div>
@@ -1681,7 +1836,7 @@ export const FinalBossVoteModal: React.FC<FinalBossVoteModalProps> = ({
         <div className="bg-black/70 border border-stone-800 rounded p-3 space-y-2">
           <div className="flex items-center justify-between text-[10px] font-mono-num text-stone-400 uppercase tracking-wider">
             <span>PARTY BALLOTS ({Object.keys(finalVote.votes).length}/{activePlayers.length})</span>
-            <span>Majority wins · Ties go Deeper</span>
+            <span>{isRecall ? 'Majority wins · Ties stay' : 'Majority wins · Ties go Deeper'}</span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {activePlayers.map((pl) => {
@@ -1700,11 +1855,21 @@ export const FinalBossVoteModal: React.FC<FinalBossVoteModalProps> = ({
                       v === 'deeper'
                         ? 'text-rose-300'
                         : v === 'end'
-                        ? 'text-amber-300'
+                        ? isRecall
+                          ? 'text-cyan-300'
+                          : 'text-amber-300'
                         : 'text-stone-500 animate-pulse'
                     }`}
                   >
-                    {v === 'deeper' ? 'GO DEEPER' : v === 'end' ? 'END RUN' : 'VOTING...'}
+                    {v === 'deeper'
+                      ? isRecall
+                        ? 'STAY'
+                        : 'GO DEEPER'
+                      : v === 'end'
+                      ? isRecall
+                        ? 'EXTRACT'
+                        : 'END RUN'
+                      : 'VOTING...'}
                   </div>
                 </div>
               );
@@ -1721,14 +1886,32 @@ interface InventoryModalProps {
   partyPlayers?: PlayerHudState[];
   onSelectPlayer?: (pid: PlayerId) => void;
   isOnlineCampaign: boolean;
-  onDropWeapon: () => void;
-  onUseScroll: (scrollId: number) => void;
-  onDropScroll: (scrollId: number) => void;
-  onUsePotion: () => void;
+  onDropWeapon?: () => void;
+  onUseScroll?: (scrollId: number) => void;
+  onDropScroll?: (scrollId: number, dropAll?: boolean) => void;
+  onDropLoot?: (lootUid: number, dropAll?: boolean) => void;
+  onDropRecallRelic?: () => void;
+  onStartRecallVote?: () => void;
+  onUsePotion?: () => void;
   onClose: () => void;
 }
 
-export const InventoryModal: React.FC<InventoryModalProps> = ({
+type UnifiedBagEntry =
+  | { kind: 'scroll'; scroll: SkillScrollItem }
+  | { kind: 'loot'; loot: LootItem };
+
+const RARITY_SHORT_TAG: Record<LootItem['rarity'], string> = {
+  common: 'C',
+  uncommon: 'U',
+  rare: 'R',
+  epic: 'E',
+  legendary: 'L',
+  mythical: 'M',
+};
+
+const AlbionInventoryPanel: React.FC<
+  InventoryModalProps & { showClose?: boolean; className?: string }
+> = ({
   player,
   partyPlayers,
   onSelectPlayer,
@@ -1736,264 +1919,1128 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   onDropWeapon,
   onUseScroll,
   onDropScroll,
+  onDropLoot,
+  onDropRecallRelic,
+  onStartRecallVote,
   onUsePotion,
   onClose,
+  showClose = true,
+  className = '',
 }) => {
+  const [selectedGear, setSelectedGear] = useState<'weapon' | 'potion' | 'relic' | 'class'>('weapon');
+  const [selectedSlotKey, setSelectedSlotKey] = useState<string | null>(null);
+
   const wDef =
     player.weapon !== 'none'
       ? WEAPONS_CATALOG.find((w) => w.id === player.weapon)
       : undefined;
+  const clsDef = HERO_CLASSES.find((c) => c.id === player.heroClass);
   const learnedForEquipped = wDef ? player.learnedSkills?.[wDef.id] || [1] : [];
   const scrollBag = player.scrollBag || [];
+  const lootBag = player.lootBag || [];
+  const recallRelics = player.recallRelics || 0;
+  const usedSlots = scrollBag.length + lootBag.length;
+  const capacityPct = Math.min(100, Math.round((usedSlots / MAX_INVENTORY_SLOTS) * 100));
+  const totalLootSouls = lootBag.reduce((acc, it) => acc + it.soulValue * (it.quantity || 1), 0);
   const canUsePotion =
     player.potions > 0 && player.potionCooldown <= 0 && player.hp < player.maxHp && player.state === 'alive';
 
+  // Unified 40-slot bag: Skill Scrolls + Dungeon Loot in the same 40 slots
+  const bagEntries: UnifiedBagEntry[] = [
+    ...scrollBag.map((scroll): UnifiedBagEntry => ({ kind: 'scroll', scroll })),
+    ...lootBag.map((loot): UnifiedBagEntry => ({ kind: 'loot', loot })),
+  ];
+
+  const selectedBagItem = bagEntries.find((entry) =>
+    entry.kind === 'scroll'
+      ? `scroll-${entry.scroll.id}` === selectedSlotKey
+      : `loot-${entry.loot.uid}` === selectedSlotKey
+  );
+
   return (
     <div
-      className="fixed inset-0 z-45 bg-black/82 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
+      className={`bg-gradient-to-b from-[#dfc8a2] via-[#d3b689] to-[#bfa072] border-2 border-[#46311f] rounded-lg shadow-[inset_0_0_0_2px_rgba(255,244,218,0.4),0_20px_50px_rgba(0,0,0,0.88)] text-[#25170c] flex flex-col overflow-hidden ${className}`}
+      onClick={(e) => e.stopPropagation()}
     >
-      <div
-        className="w-full max-w-2xl bg-[#0d0c12] border-2 border-stone-600/80 rounded-lg p-5 space-y-4 shadow-[0_0_50px_rgba(0,0,0,0.9)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-stone-800 pb-3">
-          <div className="flex items-center gap-2.5">
-            <Briefcase className="w-5 h-5 text-amber-400" />
-            <div>
-              <h2 className="font-souls text-base sm:text-lg font-bold text-stone-100 tracking-wider">
-                ADVENTURER INVENTORY [I]
-              </h2>
-              <p className="font-mono-num text-[11px] text-stone-400">
-                1 Equipped Weapon Slot · Learn or Drop Specific Skill Scrolls for Teammates
-              </p>
-            </div>
+      {/* Top Parchment Header */}
+      <div className="px-3.5 py-2.5 bg-gradient-to-b from-[#cbb084]/90 to-[#b9996b]/85 border-b-2 border-[#6e5034] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className="w-9 h-9 rounded-full border-2 border-[#4b3421] bg-[#2a1f17] flex items-center justify-center shrink-0 shadow-[inset_0_2px_6px_rgba(0,0,0,0.8)]"
+            style={{ boxShadow: `inset 0 0 8px ${player.color}55` }}
+          >
+            <Briefcase className="w-4 h-4" style={{ color: player.color || '#f59e0b' }} />
           </div>
-          <div className="flex items-center gap-2">
-            {partyPlayers && partyPlayers.length > 1 && onSelectPlayer && (
-              <div className="flex items-center gap-1 mr-1">
-                {partyPlayers.map((pl) => (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    onClick={() => onSelectPlayer(pl.id)}
-                    className={`px-2 py-1 rounded border font-mono-num text-[10px] font-bold cursor-pointer ${
-                      pl.id === player.id
-                        ? 'bg-amber-600 border-amber-400 text-white'
-                        : 'bg-stone-900 border-stone-700 text-stone-300 hover:text-white'
-                    }`}
-                  >
-                    {pl.name || `P${pl.id}`}
-                  </button>
-                ))}
-              </div>
-            )}
-            {isOnlineCampaign && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-950/50 border border-amber-500/60 font-mono-num text-xs font-bold text-amber-300">
-                <Coins className="w-3.5 h-3.5" />
-                {player.coins}g
-              </span>
-            )}
+          <div className="min-w-0 leading-tight">
+            <div className="font-mono-num text-[10px] font-bold text-[#523923] truncate">
+              {player.name || `Player ${player.id}`}&apos;s
+            </div>
+            <h2 className="font-souls text-base sm:text-lg font-extrabold text-[#231409] tracking-wide truncate">
+              Inventory
+            </h2>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {partyPlayers && partyPlayers.length > 1 && onSelectPlayer && (
+            <div className="flex items-center gap-1">
+              {partyPlayers.map((pl) => (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedSlotKey(null);
+                    onSelectPlayer(pl.id);
+                  }}
+                  className={`px-2 py-0.5 rounded border font-mono-num text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                    pl.id === player.id
+                      ? 'bg-[#462f1c] border-[#f5d08a] text-[#fff2d6]'
+                      : 'bg-[#2a2018]/80 border-[#6d5135] text-[#dec8a6] hover:text-white'
+                  }`}
+                >
+                  {pl.name || `P${pl.id}`}
+                </button>
+              ))}
+            </div>
+          )}
+          {showClose && (
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-300 cursor-pointer"
+              className="w-7 h-7 rounded-full bg-[#2a1f17] hover:bg-[#3f2e22] border border-[#6e5236] text-[#ebd7b7] flex items-center justify-center cursor-pointer shrink-0"
               aria-label="Close Inventory"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
-          </div>
+          )}
         </div>
+      </div>
 
-        {/* Top Row: Equipped Weapon (1 Slot) + Crimson Flasks */}
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-          {/* Single Weapon Slot */}
-          <div
-            className="sm:col-span-7 rounded-md bg-black/75 border-2 p-3.5 flex flex-col justify-between gap-2.5"
-            style={{ borderColor: wDef ? `${wDef.accent}99` : '#3f3f46' }}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="font-mono-num text-[10px] text-stone-400 uppercase tracking-wider">
-                  EQUIPPED WEAPON (MAX 1)
-                </div>
-                <div
-                  className="font-arcade text-xs sm:text-sm mt-1 truncate"
-                  style={{ color: wDef ? wDef.accent : '#78716c' }}
-                >
-                  {wDef ? wDef.name.toUpperCase() : 'UNARMED'}
-                </div>
-                <div className="font-mono-num text-[11px] text-stone-300 mt-0.5 truncate">
-                  {wDef
-                    ? `${wDef.roleLabel} · ${learnedForEquipped.length}/4 Skills Learned`
-                    : 'Walk over a Weapon Drop on the floor to equip'}
-                </div>
-              </div>
-              {wDef && (
-                <button
-                  type="button"
-                  disabled={player.state !== 'alive'}
-                  onClick={() => {
-                    soundEngine.playUiClick();
-                    onDropWeapon();
-                  }}
-                  className="px-3 py-1.5 rounded bg-rose-950/70 hover:bg-rose-900/80 disabled:opacity-40 border border-rose-500/75 text-rose-200 font-mono-num text-[11px] font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>DROP</span>
-                </button>
-              )}
-            </div>
-
-            {wDef && (
-              <div className="grid grid-cols-4 gap-1 pt-1 border-t border-stone-800/80">
-                {wDef.skills.map((sk, idx) => {
-                  const slotNum = idx + 1;
-                  const unlocked = slotNum === 1 || learnedForEquipped.includes(slotNum);
-                  return (
-                    <div
-                      key={sk.slot}
-                      className={`px-1.5 py-1 rounded border text-center font-mono-num text-[9px] truncate ${
-                        unlocked
-                          ? 'bg-stone-900/90 border-stone-600 text-stone-100'
-                          : 'bg-stone-950/50 border-stone-800/60 text-stone-500'
-                      }`}
-                      style={{ borderColor: unlocked ? `${wDef.accent}88` : undefined }}
-                      title={`${sk.keyLabel}: ${sk.name} — ${sk.desc}`}
-                    >
-                      [{sk.keyLabel}] {unlocked ? sk.shortName : 'LOCKED'}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Flask & Vitality Slot */}
-          <div className="sm:col-span-5 rounded-md bg-black/75 border border-stone-700 p-3.5 flex flex-col justify-between gap-2.5">
-            <div>
-              <div className="font-mono-num text-[10px] text-stone-400 uppercase tracking-wider">
-                BELT · CRIMSON FLASKS [C]
-              </div>
-              <div className="flex items-center justify-between mt-1.5 font-mono-num">
-                <span className="inline-flex items-center gap-1.5 text-sm font-bold text-rose-300">
-                  <FlaskConical className="w-4 h-4" />
-                  x{player.potions} / 2
-                </span>
-                <span className="text-xs text-stone-300">
-                  HP {player.hp}/{player.maxHp}
-                </span>
-              </div>
-              <p className="text-[11px] text-stone-400 mt-1">
-                Restores +45 HP instantly (90s CD · Max 2 carried).
-              </p>
-            </div>
+      {/* Scrollable Inner Content */}
+      <div className="p-3 space-y-2.5 overflow-y-auto">
+        {/* Albion Paperdoll Equipment Frame */}
+        <div className="relative rounded-md bg-gradient-to-b from-[#bda074] to-[#a9895b] border border-[#725437] p-2.5 shadow-[inset_0_2px_10px_rgba(44,28,14,0.28)]">
+          <div className="grid grid-cols-3 gap-2 relative z-10">
+            {/* Slot 1: Bag / Storage */}
             <button
               type="button"
-              disabled={!canUsePotion}
-              onClick={() => {
-                soundEngine.playUiClick();
-                onUsePotion();
-              }}
-              className={`w-full py-2 rounded border font-mono-num text-xs font-bold transition-colors ${
-                canUsePotion
-                  ? 'bg-rose-700 hover:bg-rose-600 border-rose-400 text-white cursor-pointer'
-                  : 'bg-stone-900 border-stone-800 text-stone-500 cursor-not-allowed'
+              onClick={() => setSelectedGear('class')}
+              className={`rounded border-2 bg-gradient-to-b from-[#2b2119] to-[#1a130e] p-1.5 flex items-center gap-2 text-left cursor-pointer transition-all ${
+                selectedGear === 'class' ? 'ring-2 ring-amber-300 border-amber-400' : 'border-[#5a432d] hover:border-[#9e7850]'
               }`}
+              title={`Storage Bag · ${usedSlots}/${MAX_INVENTORY_SLOTS} Unified Slots`}
             >
-              {player.potionCooldown > 0
-                ? `COOLDOWN (${player.potionCooldown}s)`
-                : player.hp >= player.maxHp
-                ? 'HP FULL'
-                : player.potions <= 0
-                ? 'NO FLASKS LEFT'
-                : 'DRINK FLASK (+45 HP)'}
+              <div className="w-8 h-8 rounded bg-[#140f0b] border border-[#4c3826] flex items-center justify-center shrink-0">
+                <Briefcase className="w-4 h-4 text-amber-300" />
+              </div>
+              <div className="min-w-0 leading-tight">
+                <div className="font-mono-num text-[9px] font-bold text-[#c7b08e] uppercase">Bag</div>
+                <div className="font-mono-num text-[11px] font-extrabold text-[#f8ead0] tabular-nums truncate">
+                  {usedSlots}/{MAX_INVENTORY_SLOTS}
+                </div>
+              </div>
+            </button>
+
+            {/* Slot 2: Class & Cosmetic */}
+            <button
+              type="button"
+              onClick={() => setSelectedGear('class')}
+              className={`rounded border-2 bg-gradient-to-b from-[#2b2119] to-[#1a130e] p-1.5 flex items-center gap-2 text-left cursor-pointer transition-all ${
+                selectedGear === 'class' ? 'ring-2 ring-amber-300 border-amber-400' : 'border-[#5a432d] hover:border-[#9e7850]'
+              }`}
+              title={`${clsDef?.name || 'Adventurer'} · Cosmetics always visible`}
+            >
+              <div className="w-8 h-8 rounded bg-[#140f0b] border border-[#4c3826] flex items-center justify-center shrink-0">
+                <Shield className="w-4 h-4" style={{ color: player.color || '#38bdf8' }} />
+              </div>
+              <div className="min-w-0 leading-tight">
+                <div className="font-mono-num text-[9px] font-bold text-[#c7b08e] uppercase">Class</div>
+                <div className="font-mono-num text-[10px] font-bold text-[#f8ead0] truncate">
+                  {clsDef?.name || 'Hero'}
+                </div>
+              </div>
+            </button>
+
+            {/* Slot 3: Recall Relic */}
+            <button
+              type="button"
+              onClick={() => setSelectedGear('relic')}
+              className={`rounded border-2 bg-gradient-to-b from-[#2b2119] to-[#1a130e] p-1.5 flex items-center gap-2 text-left cursor-pointer transition-all ${
+                selectedGear === 'relic'
+                  ? 'ring-2 ring-cyan-300 border-cyan-400'
+                  : recallRelics > 0
+                  ? 'border-cyan-500/70 hover:border-cyan-300'
+                  : 'border-[#5a432d] hover:border-[#9e7850]'
+              }`}
+              title="Recall Relic · Start party Extraction Vote"
+            >
+              <div className="w-8 h-8 rounded bg-[#140f0b] border border-[#4c3826] flex items-center justify-center shrink-0 text-sm text-cyan-300">
+                ◈
+              </div>
+              <div className="min-w-0 leading-tight">
+                <div className="font-mono-num text-[9px] font-bold text-cyan-200/80 uppercase">Relic</div>
+                <div className="font-mono-num text-[11px] font-extrabold text-cyan-300 tabular-nums">
+                  x{recallRelics}
+                </div>
+              </div>
+            </button>
+
+            {/* Slot 4: Equipped Weapon */}
+            <button
+              type="button"
+              onClick={() => setSelectedGear('weapon')}
+              className={`col-span-2 rounded border-2 bg-gradient-to-b from-[#2b2119] to-[#1a130e] p-1.5 flex items-center gap-2 text-left cursor-pointer transition-all ${
+                selectedGear === 'weapon' ? 'ring-2 ring-amber-300' : 'hover:brightness-110'
+              }`}
+              style={{ borderColor: wDef ? wDef.accent : '#5a432d' }}
+              title={wDef ? `${wDef.name} (${wDef.roleLabel})` : 'Unarmed — Equip weapon from chest or floor'}
+            >
+              <div
+                className="w-8 h-8 rounded bg-[#140f0b] border flex items-center justify-center shrink-0"
+                style={{ borderColor: wDef ? `${wDef.accent}99` : '#4c3826' }}
+              >
+                <Swords className="w-4 h-4" style={{ color: wDef?.accent || '#a8a29e' }} />
+              </div>
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-mono-num text-[9px] font-bold text-[#c7b08e] uppercase">Main Hand</span>
+                  {wDef && (
+                    <span className="font-mono-num text-[9px] font-bold text-amber-300 tabular-nums">
+                      {learnedForEquipped.length}/4 Skills
+                    </span>
+                  )}
+                </div>
+                <div
+                  className="font-mono-num text-[11px] font-extrabold truncate"
+                  style={{ color: wDef ? wDef.accent : '#a8a29e' }}
+                >
+                  {wDef ? wDef.name : 'Unarmed'}
+                </div>
+              </div>
+            </button>
+
+            {/* Slot 5: Crimson Flask Belt */}
+            <button
+              type="button"
+              onClick={() => setSelectedGear('potion')}
+              className={`rounded border-2 bg-gradient-to-b from-[#2b2119] to-[#1a130e] p-1.5 flex items-center gap-2 text-left cursor-pointer transition-all ${
+                selectedGear === 'potion'
+                  ? 'ring-2 ring-rose-300 border-rose-400'
+                  : player.potions > 0
+                  ? 'border-rose-500/70 hover:border-rose-300'
+                  : 'border-[#5a432d] hover:border-[#9e7850]'
+              }`}
+              title={`Crimson Flasks [C] · HP ${player.hp}/${player.maxHp}`}
+            >
+              <div className="w-8 h-8 rounded bg-[#140f0b] border border-[#4c3826] flex items-center justify-center shrink-0">
+                <FlaskConical className="w-4 h-4 text-rose-400" />
+              </div>
+              <div className="min-w-0 leading-tight">
+                <div className="font-mono-num text-[9px] font-bold text-rose-200/80 uppercase">Flask</div>
+                <div className="font-mono-num text-[11px] font-extrabold text-rose-300 tabular-nums">
+                  {player.potionCooldown > 0 ? `${player.potionCooldown}s` : `x${player.potions}/2`}
+                </div>
+              </div>
             </button>
           </div>
-        </div>
 
-        {/* 8-Slot Minecraft-Style Scroll Backpack */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between font-mono-num text-[11px]">
-            <span className="inline-flex items-center gap-1.5 text-purple-300 font-bold uppercase tracking-wider">
-              <ScrollText className="w-4 h-4" />
-              SKILL SCROLL BACKPACK ({scrollBag.length}/8)
-            </span>
-            <span className="text-stone-400 text-[10px]">
-              Learn for your Codex or Drop on the floor to trade!
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {Array.from({ length: 8 }, (_, slotIdx) => {
-              const item = scrollBag[slotIdx];
-              if (!item) {
-                return (
-                  <div
-                    key={slotIdx}
-                    className="h-[108px] rounded border border-dashed border-stone-800 bg-stone-950/45 flex flex-col items-center justify-center font-mono-num text-[10px] text-stone-600"
-                  >
-                    EMPTY SLOT
+          {/* Selected Equipment Quick Action Strip */}
+          <div className="mt-2 rounded bg-[#231a13]/95 border border-[#5a422b] px-2.5 py-2 text-[#f3e3c6]">
+            {selectedGear === 'weapon' && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 font-mono-num text-[10px]">
+                    <span className="font-bold" style={{ color: wDef?.accent || '#d6d3d1' }}>
+                      {wDef ? `${wDef.name} (${wDef.roleLabel})` : 'No Weapon Equipped'}
+                    </span>
                   </div>
-                );
-              }
-              const twDef = WEAPONS_CATALOG.find((w) => w.id === item.targetWeapon);
-              const sk = twDef?.skills[item.skillSlot - 1];
-              const alreadyLearned = (player.learnedSkills?.[item.targetWeapon] || [1]).includes(item.skillSlot);
-              const isEquippedTarget = player.weapon === item.targetWeapon;
-
-              return (
-                <div
-                  key={item.id}
-                  className="h-[108px] rounded border-2 bg-black/85 p-2 flex flex-col justify-between"
-                  style={{ borderColor: `${twDef?.accent || '#c084fc'}88` }}
-                  title={`${twDef?.name} [${sk?.keyLabel}] ${sk?.name}: ${sk?.desc}`}
-                >
-                  <div className="space-y-0.5 min-w-0">
-                    <div className="flex items-center justify-between gap-1 font-mono-num text-[10px] font-bold">
-                      <span style={{ color: twDef?.accent || '#c084fc' }} className="truncate">
-                        {twDef?.shortTag} [{sk?.keyLabel}]
-                      </span>
-                      {isEquippedTarget && (
-                        <span className="text-[9px] text-emerald-300 shrink-0">MATCH</span>
-                      )}
-                    </div>
-                    <div className="font-mono-num text-[11px] font-semibold text-stone-100 truncate">
-                      {sk?.name || `Skill ${item.skillSlot}`}
-                    </div>
-                    <div className="font-mono-num text-[9px] text-stone-400 truncate">
-                      {alreadyLearned ? 'Already Learned' : 'Unlocks Permanently'}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1 pt-1">
-                    <button
-                      type="button"
-                      disabled={alreadyLearned || player.state !== 'alive'}
-                      onClick={() => onUseScroll(item.id)}
-                      className={`py-1 rounded border font-mono-num text-[10px] font-bold ${
-                        alreadyLearned
-                          ? 'bg-stone-900 border-stone-800 text-stone-500 cursor-not-allowed'
-                          : 'bg-emerald-950/75 hover:bg-emerald-800/80 border-emerald-500/80 text-emerald-200 cursor-pointer'
-                      }`}
-                    >
-                      {alreadyLearned ? 'KNOWN' : 'LEARN'}
-                    </button>
+                  {wDef && onDropWeapon && (
                     <button
                       type="button"
                       disabled={player.state !== 'alive'}
-                      onClick={() => onDropScroll(item.id)}
-                      className="py-1 rounded border bg-stone-900 hover:bg-rose-950/70 border-stone-700 hover:border-rose-500/70 text-stone-300 hover:text-rose-200 font-mono-num text-[10px] font-bold cursor-pointer"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onDropWeapon();
+                      }}
+                      className="px-2 py-0.5 rounded bg-rose-900/85 hover:bg-rose-800 disabled:opacity-40 border border-rose-400/80 text-rose-100 font-mono-num text-[9px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      DROP
+                    </button>
+                  )}
+                </div>
+                {wDef ? (
+                  <div className="grid grid-cols-4 gap-1">
+                    {wDef.skills.map((sk, idx) => {
+                      const slotNum = idx + 1;
+                      const unlocked = slotNum === 1 || learnedForEquipped.includes(slotNum);
+                      const lv = player.skillLevels?.[wDef.id]?.[slotNum - 1] ?? (unlocked ? 1 : 0);
+                      return (
+                        <div
+                          key={sk.slot}
+                          className={`px-1 py-0.5 rounded border text-center font-mono-num text-[9px] truncate ${
+                            unlocked
+                              ? 'bg-[#17110c] border-[#6d5237] text-[#f5e7ce]'
+                              : 'bg-[#120d09]/70 border-[#3d2e20] text-[#7c6650]'
+                          }`}
+                          style={{ borderColor: unlocked ? `${wDef.accent}88` : undefined }}
+                          title={`${sk.keyLabel}: ${sk.name} (Lv.${lv}) — ${sk.desc}`}
+                        >
+                          [{sk.keyLabel}] {unlocked ? `Lv${lv}` : 'LOCK'}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="font-mono-num text-[10px] text-[#baa280]">
+                    Claim a weapon from a chest or walk over a dropped weapon.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {selectedGear === 'potion' && (
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 font-mono-num text-[10px]">
+                  <div className="font-bold text-rose-300">
+                    Crimson Flask ({player.potions}/2) · HP {player.hp}/{player.maxHp}
+                  </div>
+                  <div className="text-[#c5ad8b] text-[9px]">Restores +45 HP instantly (90s CD)</div>
+                </div>
+                {onUsePotion && (
+                  <button
+                    type="button"
+                    disabled={!canUsePotion}
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      onUsePotion();
+                    }}
+                    className="px-2.5 py-1 rounded border bg-rose-700 hover:bg-rose-600 disabled:bg-[#19130f] disabled:border-[#4b3827] disabled:text-[#7a644e] border-rose-400 text-white font-mono-num text-[10px] font-bold shrink-0 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    {player.potionCooldown > 0
+                      ? `CD ${player.potionCooldown}s`
+                      : player.hp >= player.maxHp
+                      ? 'HP FULL'
+                      : 'DRINK +45'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {selectedGear === 'relic' && (
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 font-mono-num text-[10px]">
+                  <div className="font-bold text-cyan-300">Recall Relics (◈ {recallRelics})</div>
+                  <div className="text-[#c5ad8b] text-[9px]">Starts Extraction Vote to bank loot safely.</div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {onStartRecallVote && (
+                    <button
+                      type="button"
+                      disabled={recallRelics <= 0 || player.state !== 'alive'}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onStartRecallVote();
+                      }}
+                      className="px-2 py-1 rounded border bg-cyan-700 hover:bg-cyan-600 disabled:bg-[#19130f] disabled:border-[#4b3827] disabled:text-[#7a644e] border-cyan-400 text-white font-mono-num text-[9px] font-bold cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                      EXTRACT
+                    </button>
+                  )}
+                  {onDropRecallRelic && recallRelics > 0 && (
+                    <button
+                      type="button"
+                      disabled={player.state !== 'alive'}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onDropRecallRelic();
+                      }}
+                      className="px-2 py-1 rounded border bg-[#33271d] hover:bg-rose-900/80 border-[#6a4e34] text-[#e7d4b5] font-mono-num text-[9px] font-bold cursor-pointer whitespace-nowrap"
                     >
                       DROP
                     </button>
-                  </div>
+                  )}
                 </div>
+              </div>
+            )}
+
+            {selectedGear === 'class' && (
+              <div className="flex items-center justify-between gap-2 font-mono-num text-[10px]">
+                <div>
+                  <span className="font-bold text-amber-300">{clsDef?.name || 'Adventurer'}</span>
+                  <span className="text-[#c5ad8b]"> · HP {player.hp}/{player.maxHp} · {player.combo}x Combo</span>
+                </div>
+                <span className="text-emerald-300 font-bold tabular-nums shrink-0">{usedSlots}/{MAX_INVENTORY_SLOTS} Used</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Currency & Bag Weight Bar (Albion Style) */}
+        <div className="rounded bg-[#b89769]/75 border border-[#725437] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-3 font-mono-num text-[11px] font-bold">
+            {isOnlineCampaign && (
+              <span className="inline-flex items-center gap-1 text-[#33200e] tabular-nums" title="Dungeon Gold">
+                <Coins className="w-3.5 h-3.5 text-amber-700" />
+                {player.coins.toLocaleString()}g
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1 text-[#2c3b14] tabular-nums" title="Estimated Extraction Value">
+              <Gem className="w-3.5 h-3.5 text-emerald-800" />
+              +{totalLootSouls.toLocaleString()} Souls
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="font-mono-num text-[10px] font-bold text-[#3b2817] tabular-nums">
+              {usedSlots}/{MAX_INVENTORY_SLOTS}
+            </span>
+            <div className="w-20 h-2.5 rounded-sm bg-[#2b2016] border border-[#5a422b] overflow-hidden">
+              <div
+                className={`h-full transition-all ${
+                  capacityPct >= 95 ? 'bg-rose-500' : capacityPct >= 75 ? 'bg-amber-500' : 'bg-emerald-500'
+                }`}
+                style={{ width: `${capacityPct}%` }}
+              />
+            </div>
+            <span className="font-mono-num text-[10px] font-extrabold text-[#2a1c10] tabular-nums">
+              {capacityPct}%
+            </span>
+          </div>
+        </div>
+
+        {/* Unified 40-Slot Backpack Grid (Loot + Skill Scrolls Together) */}
+        <div className="rounded-md bg-[#ab8a5d]/80 border border-[#725437] p-2">
+          <div className="grid grid-cols-5 sm:grid-cols-8 gap-1.5">
+            {Array.from({ length: MAX_INVENTORY_SLOTS }, (_, slotIdx) => {
+              const entry = bagEntries[slotIdx];
+              if (!entry) {
+                return (
+                  <div
+                    key={`empty-${slotIdx}`}
+                    className="aspect-square rounded bg-[#947449]/60 border border-[#725534]/80 shadow-[inset_0_2px_4px_rgba(0,0,0,0.28)]"
+                  />
+                );
+              }
+
+              if (entry.kind === 'scroll') {
+                const sc = entry.scroll;
+                const key = `scroll-${sc.id}`;
+                const isSelected = selectedSlotKey === key;
+                const twDef = WEAPONS_CATALOG.find((w) => w.id === sc.targetWeapon);
+                const sk = twDef?.skills[sc.skillSlot - 1];
+                const qty = Math.max(1, sc.quantity || 1);
+                const accent = twDef?.accent || '#c084fc';
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setSelectedSlotKey(isSelected ? null : key)}
+                    className={`aspect-square rounded border-2 bg-gradient-to-b from-[#2f241d] to-[#19120d] relative flex items-center justify-center cursor-pointer transition-transform hover:scale-[1.04] ${
+                      isSelected ? 'ring-2 ring-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.6)]' : ''
+                    }`}
+                    style={{ borderColor: accent }}
+                    title={`${twDef?.name || ''} [${sk?.keyLabel || sc.skillSlot}] ${sk?.name || 'Skill Scroll'} (x${qty})`}
+                  >
+                    <span
+                      className="absolute top-0.5 left-0.5 px-1 rounded-[2px] bg-black/85 font-mono-num text-[8px] font-bold leading-tight"
+                      style={{ color: accent }}
+                    >
+                      {sk?.keyLabel || sc.skillSlot}
+                    </span>
+                    <span className="text-base sm:text-[17px] leading-none select-none">📜</span>
+                    <span className="absolute bottom-0.5 left-0.5 px-0.5 rounded-[2px] bg-black/75 font-mono-num text-[7px] font-bold text-stone-300 leading-tight">
+                      {twDef?.shortTag?.slice(0, 3) || 'SKL'}
+                    </span>
+                    <span className="absolute bottom-0.5 right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[#120c08] border border-[#725437] font-mono-num text-[8px] font-extrabold text-[#f7e7cb] tabular-nums flex items-center justify-center leading-none">
+                      {qty}
+                    </span>
+                  </button>
+                );
+              }
+
+              const it = entry.loot;
+              const key = `loot-${it.uid}`;
+              const isSelected = selectedSlotKey === key;
+              const meta = LOOT_RARITY_META[it.rarity];
+              const qty = Math.max(1, it.quantity || 1);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setSelectedSlotKey(isSelected ? null : key)}
+                  className={`aspect-square rounded border-2 bg-gradient-to-b from-[#2f241d] to-[#19120d] relative flex items-center justify-center cursor-pointer transition-transform hover:scale-[1.04] ${
+                    isSelected ? 'ring-2 ring-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.6)]' : ''
+                  }`}
+                  style={{ borderColor: meta.color }}
+                  title={`${it.name} (${meta.label}) · +${it.soulValue} Souls each (x${qty})`}
+                >
+                  <span
+                    className="absolute top-0.5 left-0.5 px-1 rounded-[2px] bg-black/85 font-mono-num text-[8px] font-bold leading-tight"
+                    style={{ color: meta.color }}
+                  >
+                    {RARITY_SHORT_TAG[it.rarity]}
+                  </span>
+                  <span className="text-base sm:text-[17px] leading-none select-none" style={{ color: meta.color }}>
+                    {it.icon}
+                  </span>
+                  <span className="absolute bottom-0.5 right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[#120c08] border border-[#725437] font-mono-num text-[8px] font-extrabold text-[#f7e7cb] tabular-nums flex items-center justify-center leading-none">
+                    {qty}
+                  </span>
+                </button>
               );
             })}
           </div>
         </div>
+
+        {/* Selected Inventory Slot Inspector / Action Bar */}
+        <div className="rounded-md bg-[#241b14] border border-[#5d432b] px-3 py-2 text-[#f6e8cf] min-h-[54px] flex items-center justify-between gap-2">
+          {selectedBagItem?.kind === 'loot' ? (() => {
+            const it = selectedBagItem.loot;
+            const meta = LOOT_RARITY_META[it.rarity];
+            const qty = Math.max(1, it.quantity || 1);
+            return (
+              <>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap font-mono-num text-xs">
+                    <span style={{ color: meta.color }}>{it.icon}</span>
+                    <span className="font-bold text-[#fff3dd] truncate">{it.name}</span>
+                    <span
+                      className="px-1.5 py-0.5 rounded bg-black/60 text-[9px] font-bold uppercase"
+                      style={{ color: meta.color }}
+                    >
+                      {meta.label}
+                    </span>
+                    <span className="text-amber-300 font-bold tabular-nums text-[10px]">
+                      +{it.soulValue * qty}S{qty > 1 ? ` (${it.soulValue}S × ${qty})` : ''}
+                    </span>
+                  </div>
+                  <div className="font-mono-num text-[10px] text-[#cbb491] truncate">{it.desc}</div>
+                </div>
+                {onDropLoot && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={player.state !== 'alive'}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        if (qty <= 1) setSelectedSlotKey(null);
+                        onDropLoot(it.uid, false);
+                      }}
+                      className="px-2.5 py-1.5 rounded border bg-rose-950/80 hover:bg-rose-800 border-rose-500/80 text-rose-100 font-mono-num text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      DROP 1
+                    </button>
+                    {qty > 1 && (
+                      <button
+                        type="button"
+                        disabled={player.state !== 'alive'}
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          setSelectedSlotKey(null);
+                          onDropLoot(it.uid, true);
+                        }}
+                        className="px-2.5 py-1.5 rounded border bg-[#3d281e] hover:bg-rose-900 border-rose-400/70 text-rose-200 font-mono-num text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        DROP x{qty}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })() : selectedBagItem?.kind === 'scroll' ? (() => {
+            const sc = selectedBagItem.scroll;
+            const twDef = WEAPONS_CATALOG.find((w) => w.id === sc.targetWeapon);
+            const sk = twDef?.skills[sc.skillSlot - 1];
+            const alreadyLearned = (player.learnedSkills?.[sc.targetWeapon] || [1]).includes(sc.skillSlot);
+            const curLv = player.skillLevels?.[sc.targetWeapon]?.[sc.skillSlot - 1] ?? (alreadyLearned ? 1 : 0);
+            const isMaxLv = curLv >= 5;
+            const qty = Math.max(1, sc.quantity || 1);
+            return (
+              <>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap font-mono-num text-xs">
+                    <span className="font-bold" style={{ color: twDef?.accent || '#c084fc' }}>
+                      {twDef?.shortTag} [{sk?.keyLabel || sc.skillSlot}]
+                    </span>
+                    <span className="font-bold text-[#fff3dd] truncate">
+                      {sk?.name || `Skill ${sc.skillSlot}`} {qty > 1 ? `×${qty}` : ''}
+                    </span>
+                  </div>
+                  <div className="font-mono-num text-[10px] text-[#cbb491] truncate">
+                    {isMaxLv
+                      ? 'Already Max Level (Lv.5) — Drop to share with party'
+                      : alreadyLearned
+                      ? `Upgrade Lv.${curLv} -> Lv.${curLv + 1} (+35% Skill DMG)`
+                      : 'Learn Skill Permanently for this Weapon'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {onUseScroll && (
+                    <button
+                      type="button"
+                      disabled={isMaxLv || player.state !== 'alive'}
+                      onClick={() => {
+                        if (qty <= 1 && !isMaxLv) setSelectedSlotKey(null);
+                        onUseScroll(sc.id);
+                      }}
+                      className={`px-2.5 py-1.5 rounded border font-mono-num text-[10px] font-bold whitespace-nowrap ${
+                        isMaxLv
+                          ? 'bg-[#19130e] border-[#443324] text-[#7a644e] cursor-not-allowed'
+                          : alreadyLearned
+                          ? 'bg-amber-700 hover:bg-amber-600 border-amber-400 text-white cursor-pointer'
+                          : 'bg-emerald-700 hover:bg-emerald-600 border-emerald-400 text-white cursor-pointer'
+                      }`}
+                    >
+                      {isMaxLv ? 'MAX' : alreadyLearned ? `UPG Lv${curLv + 1}` : 'LEARN'}
+                    </button>
+                  )}
+                  {onDropScroll && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={player.state !== 'alive'}
+                        onClick={() => {
+                          if (qty <= 1) setSelectedSlotKey(null);
+                          onDropScroll(sc.id, false);
+                        }}
+                        className="px-2 py-1.5 rounded border bg-rose-950/80 hover:bg-rose-800 border-rose-500/80 text-rose-100 font-mono-num text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        DROP 1
+                      </button>
+                      {qty > 1 && (
+                        <button
+                          type="button"
+                          disabled={player.state !== 'alive'}
+                          onClick={() => {
+                            setSelectedSlotKey(null);
+                            onDropScroll(sc.id, true);
+                          }}
+                          className="px-2 py-1.5 rounded border bg-[#3d281e] hover:bg-rose-900 border-rose-400/70 text-rose-200 font-mono-num text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          DROP x{qty}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </>
+            );
+          })() : (
+            <div className="font-mono-num text-[10px] text-[#cbb491] w-full text-center">
+              Click any item or scroll slot to inspect, learn/upgrade skills, or drop. Matching items stack automatically ({usedSlots}/{MAX_INVENTORY_SLOTS} slots).
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const InventoryModal: React.FC<InventoryModalProps> = (props) => {
+  return (
+    <div
+      className="fixed inset-0 z-45 bg-black/68 backdrop-blur-[2px] flex items-center justify-end p-2 sm:p-4"
+      onClick={props.onClose}
+    >
+      <AlbionInventoryPanel
+        {...props}
+        className="w-full max-w-[450px] max-h-[94dvh]"
+      />
+    </div>
+  );
+};
+
+const CHEST_RARITY_STYLE: Record<ChestRarity, { label: string; border: string; badge: string; accent: string }> = {
+  small: { label: 'Small Chest', border: '#94a3b8', badge: 'bg-slate-900/85 text-slate-200 border-slate-500/70', accent: '#e2e8f0' },
+  epic: { label: 'Epic Chest', border: '#a855f7', badge: 'bg-purple-950/85 text-purple-200 border-purple-400/75', accent: '#d8b4fe' },
+  legendary: { label: 'Legendary Chest', border: '#fbbf24', badge: 'bg-amber-950/85 text-amber-200 border-amber-400/75', accent: '#fde047' },
+  mythical: { label: 'Mythical Chest', border: '#f43f5e', badge: 'bg-rose-950/85 text-rose-200 border-rose-400/80', accent: '#fda4af' },
+};
+
+interface ChestLootModalProps {
+  chest: ChestDrop;
+  localPlayer: PlayerHudState;
+  partyPlayers: PlayerHudState[];
+  playerColors: Record<number, string>;
+  difficulty?: DifficultyKey;
+  isOnlineCampaign?: boolean;
+  onSelectPlayer?: (pid: PlayerId) => void;
+  onClaimEntry: (entryId: number, swapDropLootUid?: number) => void;
+  onDropWeapon?: () => void;
+  onUseScroll?: (scrollId: number) => void;
+  onDropScroll?: (scrollId: number, dropAll?: boolean) => void;
+  onDropLoot?: (lootUid: number, dropAll?: boolean) => void;
+  onDropRecallRelic?: () => void;
+  onStartRecallVote?: () => void;
+  onUsePotion?: () => void;
+  onClose: () => void;
+}
+
+export const ChestLootModal: React.FC<ChestLootModalProps> = ({
+  chest,
+  localPlayer,
+  partyPlayers,
+  playerColors,
+  difficulty = 'medium',
+  isOnlineCampaign = true,
+  onSelectPlayer,
+  onClaimEntry,
+  onDropWeapon,
+  onUseScroll,
+  onDropScroll,
+  onDropLoot,
+  onDropRecallRelic,
+  onStartRecallVote,
+  onUsePotion,
+  onClose,
+}) => {
+  const [swapEntryId, setSwapEntryId] = useState<number | null>(null);
+  const [inspectedEntryId, setInspectedEntryId] = useState<number | null>(null);
+  const [mobileTab, setMobileTab] = useState<'chest' | 'inventory'>('chest');
+
+  const rarity: ChestRarity = chest.rarity || 'small';
+  const rStyle = CHEST_RARITY_STYLE[rarity];
+  const diffDef = DIFFICULTY_SETTINGS[difficulty] || DIFFICULTY_SETTINGS.medium;
+  const diffLootMult = getDifficultyLootMultiplier(difficulty);
+  const entries = chest.entries || [];
+  const myEntries = entries.filter((e) => e.ownerId === localPlayer.id);
+  const partyEntries = entries.filter((e) => e.ownerId !== localPlayer.id);
+  const lootBag = localPlayer.lootBag || [];
+  const scrollBag = localPlayer.scrollBag || [];
+  const usedSlots = lootBag.length + scrollBag.length;
+
+  const canClaimFit = (entry: ChestLootEntry): boolean => {
+    if (entry.kind === 'loot' && entry.lootItem) {
+      if (lootBag.some((x) => x.templateId === entry.lootItem!.templateId && x.soulValue === entry.lootItem!.soulValue)) {
+        return true;
+      }
+      return usedSlots < MAX_INVENTORY_SLOTS;
+    }
+    return true;
+  };
+
+  const swapCandidates = [...lootBag].sort(
+    (a, b) => a.soulValue * (a.quantity || 1) - b.soulValue * (b.quantity || 1)
+  );
+  const pendingSwapEntry =
+    swapEntryId !== null ? myEntries.find((e) => e.id === swapEntryId && !e.claimed) : undefined;
+
+  const describeEntry = (entry: ChestLootEntry, isMine: boolean) => {
+    const owner = partyPlayers.find((p) => p.id === entry.ownerId);
+    const ownerColor = playerColors[entry.ownerId] || owner?.color || '#cbd5e1';
+
+    let title = 'Mystery Item';
+    let subtitle = '';
+    let borderColor = '#725437';
+    let iconText = '◆';
+    let accentColor = '#e2e8f0';
+    let cornerTag = '';
+    let bottomTag = '';
+
+    if (entry.kind === 'loot' && entry.lootItem) {
+      const meta = LOOT_RARITY_META[entry.lootItem.rarity];
+      const qty = Math.max(1, entry.lootItem.quantity || 1);
+      title = entry.lootItem.name;
+      subtitle = `${meta.label} · +${entry.lootItem.soulValue * qty} Souls`;
+      borderColor = meta.color;
+      accentColor = meta.color;
+      iconText = entry.lootItem.icon;
+      cornerTag = RARITY_SHORT_TAG[entry.lootItem.rarity];
+      bottomTag = `${entry.lootItem.soulValue}S`;
+    } else if (entry.kind === 'weapon' && entry.weaponId) {
+      const wDef = WEAPONS_CATALOG.find((w) => w.id === entry.weaponId);
+      title = wDef?.name || entry.weaponId;
+      subtitle = `${wDef?.roleLabel || 'Weapon'} · Equip Immediately`;
+      borderColor = wDef?.accent || '#38bdf8';
+      accentColor = borderColor;
+      iconText = '⚔';
+      cornerTag = 'WPN';
+      bottomTag = wDef?.shortTag?.slice(0, 3) || 'EQ';
+    } else if (entry.kind === 'skill_scroll' && entry.targetWeapon && entry.skillSlot) {
+      const wDef = WEAPONS_CATALOG.find((w) => w.id === entry.targetWeapon);
+      const sk = wDef?.skills[entry.skillSlot - 1];
+      const already = (localPlayer.learnedSkills?.[entry.targetWeapon] || [1]).includes(entry.skillSlot);
+      const curLv =
+        localPlayer.skillLevels?.[entry.targetWeapon]?.[entry.skillSlot - 1] ?? (already ? 1 : 0);
+      title = `${wDef?.shortTag || ''} [${sk?.keyLabel || entry.skillSlot}] ${sk?.name || 'Scroll'}`;
+      subtitle =
+        isMine && already
+          ? curLv >= 5
+            ? 'Max Lv.5 · Store in 40-Slot Bag'
+            : `Skill Upgrade Lv.${curLv} -> Lv.${curLv + 1}`
+          : 'Weapon Skill Scroll';
+      borderColor = wDef?.accent || '#c084fc';
+      accentColor = borderColor;
+      iconText = '📜';
+      cornerTag = sk?.keyLabel || `${entry.skillSlot}`;
+      bottomTag = '1';
+    } else if (entry.kind === 'recall_relic') {
+      title = 'Recall Relic';
+      subtitle = 'Triggers Party Extraction Vote';
+      borderColor = '#22d3ee';
+      accentColor = '#22d3ee';
+      iconText = '◈';
+      cornerTag = 'EXT';
+      bottomTag = '1';
+    } else if (entry.kind === 'potion') {
+      title = 'Crimson Flask';
+      subtitle = 'Restores +45 HP on use';
+      borderColor = '#fb7185';
+      accentColor = '#fb7185';
+      iconText = '⚗';
+      cornerTag = 'HP';
+      bottomTag = '1';
+    }
+
+    return { title, subtitle, borderColor, iconText, accentColor, cornerTag, bottomTag, owner, ownerColor };
+  };
+
+  const inspectedEntry =
+    (inspectedEntryId !== null ? entries.find((e) => e.id === inspectedEntryId) : undefined) ||
+    myEntries.find((e) => !e.claimed) ||
+    myEntries[0] ||
+    partyEntries[0];
+
+  return (
+    <div
+      className="fixed inset-0 z-45 bg-black/74 backdrop-blur-[2px] flex flex-col items-center justify-center p-2 sm:p-4"
+      onClick={onClose}
+    >
+      {/* Mobile-only Switcher between Center Chest & Right-Side Inventory */}
+      <div
+        className="md:hidden mb-2 flex items-center gap-1.5 bg-[#241b14]/95 border border-[#6e5236] rounded-md p-1"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={() => setMobileTab('chest')}
+          className={`px-3 py-1 rounded font-mono-num text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+            mobileTab === 'chest'
+              ? 'bg-[#c9a876] text-[#221409]'
+              : 'text-[#e0cba8]'
+          }`}
+        >
+          Chest Loot ({myEntries.filter((e) => !e.claimed).length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab('inventory')}
+          className={`px-3 py-1 rounded font-mono-num text-[11px] font-bold cursor-pointer whitespace-nowrap ${
+            mobileTab === 'inventory'
+              ? 'bg-[#c9a876] text-[#221409]'
+              : 'text-[#e0cba8]'
+          }`}
+        >
+          Inventory ({usedSlots}/{MAX_INVENTORY_SLOTS})
+        </button>
+      </div>
+
+      {/* Albion Side-by-Side Layout: Center Chest Panel + Right-Side Player Inventory */}
+      <div
+        className="w-full max-w-[900px] max-h-[92dvh] flex flex-col md:flex-row items-center md:items-start justify-center gap-3 sm:gap-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Center Chest Loot Frame */}
+        <div
+          className={`${
+            mobileTab === 'chest' ? 'flex' : 'hidden md:flex'
+          } w-full max-w-[385px] md:w-[375px] max-h-[88dvh] md:max-h-[92dvh] bg-gradient-to-b from-[#dfc8a2] via-[#d3b689] to-[#bfa072] border-2 rounded-lg shadow-[inset_0_0_0_2px_rgba(255,244,218,0.4),0_20px_50px_rgba(0,0,0,0.88)] text-[#25170c] flex-col overflow-hidden`}
+          style={{ borderColor: rStyle.border }}
+        >
+          {/* Chest Header */}
+          <div className="px-3.5 py-2.5 bg-gradient-to-b from-[#cbb084]/90 to-[#b9996b]/85 border-b-2 border-[#6e5034] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className="w-10 h-10 rounded-full border-2 bg-[#241a13] flex items-center justify-center shrink-0 shadow-[inset_0_2px_6px_rgba(0,0,0,0.8)]"
+                style={{ borderColor: rStyle.border }}
+              >
+                <PackageOpen className="w-5 h-5" style={{ color: rStyle.accent }} />
+              </div>
+              <div className="min-w-0 leading-tight">
+                <div className="font-mono-num text-[10px] font-bold text-[#523923]">Loot of</div>
+                <h2 className="font-souls text-base sm:text-lg font-extrabold text-[#231409] tracking-wide truncate">
+                  {rStyle.label}
+                </h2>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-7 h-7 rounded-full bg-[#2a1f17] hover:bg-[#3f2e22] border border-[#6e5236] text-[#ebd7b7] flex items-center justify-center cursor-pointer shrink-0"
+              aria-label="Close Chest"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Difficulty Value Bonus Subheader (matches Albion "+Bonus" subtitle) */}
+          <div className="px-3.5 py-1.5 bg-[#c5a678]/70 border-b border-[#81613f] flex items-center justify-between gap-2 font-mono-num text-[10px] font-bold text-[#3b2613]">
+            <span>
+              {diffDef.label} Value: {diffLootMult}x Souls
+            </span>
+            <span className="tabular-nums">
+              Bag: {usedSlots}/{MAX_INVENTORY_SLOTS}
+            </span>
+          </div>
+
+          <div className="p-3 space-y-2.5 overflow-y-auto">
+            {/* Swap & Drop Picker when Bag is 40/40 and unstackable */}
+            {pendingSwapEntry && pendingSwapEntry.lootItem && (
+              <div className="rounded-md border-2 border-amber-500 bg-[#2a1d14] p-2.5 space-y-2 text-[#f6e8cf]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-num text-[10px] font-bold text-amber-300">
+                    BAG FULL ({usedSlots}/{MAX_INVENTORY_SLOTS}) — Pick stack to drop for {pendingSwapEntry.lootItem.name}:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSwapEntryId(null)}
+                    className="text-[10px] font-mono-num text-stone-300 hover:text-white underline cursor-pointer shrink-0"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 max-h-40 overflow-y-auto">
+                  {swapCandidates.map((bagItem) => {
+                    const meta = LOOT_RARITY_META[bagItem.rarity];
+                    const qty = Math.max(1, bagItem.quantity || 1);
+                    return (
+                      <button
+                        key={bagItem.uid}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onClaimEntry(pendingSwapEntry.id, bagItem.uid);
+                          setSwapEntryId(null);
+                        }}
+                        className="p-1.5 rounded border bg-[#17110c] hover:bg-rose-950/75 text-left cursor-pointer space-y-0.5"
+                        style={{ borderColor: `${meta.color}88` }}
+                      >
+                        <div className="flex items-center justify-between text-[9px] font-mono-num font-bold">
+                          <span style={{ color: meta.color }}>{RARITY_SHORT_TAG[bagItem.rarity]}</span>
+                          <span className="text-amber-300 tabular-nums">+{bagItem.soulValue * qty}S</span>
+                        </div>
+                        <div className="font-mono-num text-[9px] font-bold text-stone-100 truncate">
+                          {bagItem.icon} {bagItem.name}{qty > 1 ? ` x${qty}` : ''}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Your Chest Slots (4-column Albion Square Tiles) */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between font-mono-num text-[10px] font-bold text-[#3a2513]">
+                <span className="uppercase tracking-wider">
+                  Your Share ({myEntries.filter((e) => !e.claimed).length} Left)
+                </span>
+                {myEntries.some((e) => !e.claimed) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      let simUsed = usedSlots;
+                      const seenLootKeys = new Set(
+                        lootBag.map((x) => `${x.templateId}:${x.soulValue}`)
+                      );
+                      const seenScrollKeys = new Set(
+                        scrollBag.map((s) => `${s.targetWeapon}:${s.skillSlot}`)
+                      );
+                      for (const e of myEntries) {
+                        if (e.claimed) continue;
+                        if (e.kind === 'loot' && e.lootItem) {
+                          const lKey = `${e.lootItem.templateId}:${e.lootItem.soulValue}`;
+                          if (!seenLootKeys.has(lKey)) {
+                            if (simUsed >= MAX_INVENTORY_SLOTS) continue;
+                            seenLootKeys.add(lKey);
+                            simUsed += 1;
+                          }
+                        } else if (e.kind === 'skill_scroll' && e.targetWeapon && e.skillSlot) {
+                          const sKey = `${e.targetWeapon}:${e.skillSlot}`;
+                          if (!seenScrollKeys.has(sKey) && simUsed < MAX_INVENTORY_SLOTS) {
+                            seenScrollKeys.add(sKey);
+                            simUsed += 1;
+                          }
+                        }
+                        onClaimEntry(e.id);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded border bg-emerald-800 hover:bg-emerald-700 border-emerald-500 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    TAKE ALL
+                  </button>
+                )}
+              </div>
+
+              {myEntries.length === 0 ? (
+                <div className="rounded bg-[#ab8b5f]/70 border border-[#725437] p-3 text-center font-mono-num text-[11px] text-[#3f2916]">
+                  No items assigned to you in this chest.
+                </div>
+              ) : (
+                <div className="rounded-md bg-[#ab8a5d]/85 border border-[#725437] p-2">
+                  <div className="grid grid-cols-4 gap-2">
+                    {myEntries.map((entry) => {
+                      const info = describeEntry(entry, true);
+                      const fits = canClaimFit(entry);
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          disabled={entry.claimed}
+                          onMouseEnter={() => setInspectedEntryId(entry.id)}
+                          onClick={() => {
+                            setInspectedEntryId(entry.id);
+                            if (entry.claimed) return;
+                            soundEngine.playUiClick();
+                            if (!fits) {
+                              setSwapEntryId(entry.id);
+                            } else {
+                              onClaimEntry(entry.id);
+                            }
+                          }}
+                          className={`aspect-square rounded border-2 relative flex items-center justify-center transition-transform ${
+                            entry.claimed
+                              ? 'bg-[#2a2119]/45 border-[#5a4531]/60 opacity-40 cursor-default'
+                              : 'bg-gradient-to-b from-[#30241c] to-[#1a130e] hover:scale-[1.05] cursor-pointer shadow-[inset_0_0_10px_rgba(0,0,0,0.65)]'
+                          }`}
+                          style={{ borderColor: entry.claimed ? undefined : info.borderColor }}
+                          title={
+                            entry.claimed
+                              ? `${info.title} (Claimed)`
+                              : `${info.title} · ${info.subtitle} — Click to ${fits ? 'Take' : 'Swap & Take'}`
+                          }
+                        >
+                          {info.cornerTag && (
+                            <span
+                              className="absolute top-0.5 left-0.5 px-1 rounded-[2px] bg-black/85 font-mono-num text-[8px] font-bold leading-tight"
+                              style={{ color: info.accentColor }}
+                            >
+                              {info.cornerTag}
+                            </span>
+                          )}
+                          <span className="text-xl leading-none select-none" style={{ color: info.accentColor }}>
+                            {info.iconText}
+                          </span>
+                          {info.bottomTag && !entry.claimed && (
+                            <span className="absolute bottom-0.5 right-0.5 px-1 h-[15px] rounded-full bg-[#120c08] border border-[#725437] font-mono-num text-[8px] font-extrabold text-[#f7e7cb] tabular-nums flex items-center justify-center leading-none">
+                              {info.bottomTag}
+                            </span>
+                          )}
+                          {entry.claimed && (
+                            <span className="absolute bottom-0.5 inset-x-0.5 text-center font-mono-num text-[8px] font-bold text-stone-300 bg-black/80 rounded-[2px]">
+                              TAKEN
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Inspected Tooltip Bar (Visible for Hover & Mobile Tap) */}
+            {inspectedEntry && (() => {
+              const info = describeEntry(inspectedEntry, inspectedEntry.ownerId === localPlayer.id);
+              const isMine = inspectedEntry.ownerId === localPlayer.id;
+              return (
+                <div className="rounded bg-[#231a13] border border-[#5d432b] px-2.5 py-2 text-[#f6e8cf] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-mono-num text-[11px] font-bold truncate" style={{ color: info.accentColor }}>
+                      {info.iconText} {info.title}
+                    </div>
+                    <div className="font-mono-num text-[9px] text-[#cbb491] truncate">
+                      {info.subtitle}
+                      {!isMine && info.owner ? ` · Owned by ${info.owner.name}` : ''}
+                    </div>
+                  </div>
+                  {isMine && !inspectedEntry.claimed && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        if (!canClaimFit(inspectedEntry)) {
+                          setSwapEntryId(inspectedEntry.id);
+                        } else {
+                          onClaimEntry(inspectedEntry.id);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded border bg-emerald-700 hover:bg-emerald-600 border-emerald-400 text-white font-mono-num text-[10px] font-bold shrink-0 cursor-pointer whitespace-nowrap"
+                    >
+                      {canClaimFit(inspectedEntry) ? 'TAKE' : 'SWAP'}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Party Members' Loot (View-Only Tiles, Albion Style) */}
+            {partyEntries.length > 0 && (
+              <div className="space-y-1.5 pt-1 border-t border-[#7c5d3c]">
+                <div className="font-mono-num text-[10px] font-bold text-[#4a321d] uppercase tracking-wider flex items-center gap-1">
+                  <Lock className="w-3 h-3" />
+                  Party Loot (View Only)
+                </div>
+                <div className="rounded-md bg-[#ab8a5d]/65 border border-[#725437] p-2">
+                  <div className="grid grid-cols-4 gap-1.5 max-h-36 overflow-y-auto">
+                    {partyEntries.map((entry) => {
+                      const info = describeEntry(entry, false);
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onMouseEnter={() => setInspectedEntryId(entry.id)}
+                          onClick={() => setInspectedEntryId(entry.id)}
+                          className={`aspect-square rounded border-2 relative flex items-center justify-center cursor-pointer ${
+                            entry.claimed
+                              ? 'bg-[#2a2119]/40 border-[#5a4531]/50 opacity-40'
+                              : 'bg-[#231b15]/85 opacity-85 hover:opacity-100'
+                          }`}
+                          style={{ borderColor: entry.claimed ? undefined : `${info.borderColor}99` }}
+                          title={`${info.owner?.name || `P${entry.ownerId}`}'s ${info.title} (${info.subtitle})`}
+                        >
+                          <span
+                            className="absolute top-0.5 left-0.5 max-w-[85%] truncate px-1 rounded-[2px] bg-black/85 font-mono-num text-[7px] font-bold leading-tight"
+                            style={{ color: info.ownerColor }}
+                          >
+                            {info.owner?.name?.slice(0, 5) || `P${entry.ownerId}`}
+                          </span>
+                          <span className="text-base leading-none select-none" style={{ color: info.accentColor }}>
+                            {info.iconText}
+                          </span>
+                          <Lock className="w-2.5 h-2.5 text-stone-300/80 absolute bottom-0.5 right-0.5" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right-Side Player Inventory Panel (Docked beside Center Chest) */}
+        <AlbionInventoryPanel
+          player={localPlayer}
+          partyPlayers={partyPlayers}
+          onSelectPlayer={onSelectPlayer}
+          isOnlineCampaign={isOnlineCampaign}
+          onDropWeapon={onDropWeapon}
+          onUseScroll={onUseScroll}
+          onDropScroll={onDropScroll}
+          onDropLoot={onDropLoot}
+          onDropRecallRelic={onDropRecallRelic}
+          onStartRecallVote={onStartRecallVote}
+          onUsePotion={onUsePotion}
+          onClose={onClose}
+          showClose={false}
+          className={`${
+            mobileTab === 'inventory' ? 'flex' : 'hidden md:flex'
+          } w-full max-w-[440px] md:w-[445px] max-h-[88dvh] md:max-h-[92dvh]`}
+        />
       </div>
     </div>
   );
@@ -2178,9 +3225,23 @@ interface VersionUpdateEntry {
 
 const VERSION_UPDATES_LOG: VersionUpdateEntry[] = [
   {
+    version: 'beta test 0.2.3',
+    title: 'Player Accounts & Cloud Save, +25% Weapon Damage Buff & Faster Assassin [R] Ticks',
+    tag: 'LATEST',
+    changes: [
+      'Added Player Accounts & Cloud Save powered by Google Sign-In: sign in from the main menu to save your Souls, unlocked Cosmetics, Skill VFX themes, equipped items, preferred hero/weapon loadout, and lifetime stats (best score, highest floor, total runs, chests opened) across devices.',
+      'Buffed all equipped weapon attack and skill damage by +25% across every weapon class (Holy Staff healing stays balanced at its baseline values).',
+      'Increased Assassin [R] (Phantom Blink) slash trail damage tick speed by over 2x (every 0.17s on dungeon enemies and every 0.22s against bosses).',
+    ],
+    simpleChanges: [
+      'You can now log in with your Google account on the main menu to save and sync your Souls, unlocked items, and stats across devices.',
+      'All weapons deal +25% more damage on attacks and skills.',
+      'Assassin [R] slash trail ticks much faster for steadier damage against enemies and bosses.',
+    ],
+  },
+  {
     version: 'beta test 0.2.2',
     title: 'Assassin Balance, x1.8 Slayer/Nightmare Boss HP, Cursor Weapon Aim & Expanded Soul Armory',
-    tag: 'LATEST',
     changes: [
       'Multiplied all Slayer & Nightmare Boss HP by 1.80x across every boss and scaled dungeon enemy HP dynamically by Floor depth and party size.',
       'Rebalanced Assassin damage: nerfed non-Kunai skills, dashes, and Void Decoys while keeping Fan of Knives (Kunai) at full 1.75x Crit burst.',

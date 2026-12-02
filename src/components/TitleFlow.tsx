@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Swords, Trophy, Users, User, Flame, Shield, ArrowLeft, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone, Film, LogIn, LogOut, Cloud } from 'lucide-react';
+import { Swords, Trophy, Users, User, Flame, Shield, ArrowLeft, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, WifiOff, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone, Film, LogIn, LogOut, Cloud, KeyRound } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   COLOR_OPTIONS,
   ColorOption,
@@ -46,6 +47,7 @@ interface TitleMenuProps {
   onOpenSuggestions?: () => void;
   onOpenCredits?: () => void;
   onOpenSoulShop?: () => void;
+  onOpenAdmin?: () => void;
   soulsProfile?: SoulsProfile;
   onBackToSplash?: () => void;
   anyCheatActive: boolean;
@@ -63,10 +65,177 @@ interface TitleMenuProps {
   accountSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
   accountError?: string | null;
   cloudStats?: { bestScore: number; highestFloor: number; totalRuns: number } | null;
-  onSignInGoogle?: () => void;
+  onOpenAccountModal?: () => void;
   onSignOutAccount?: () => void;
+  hasWifi?: boolean;
   leaderboard: LeaderboardEntry[];
+  publicRooms?: PublicRoomInfo[];
+  onJoinListedRoom?: (room: PublicRoomInfo) => void;
+  onRefreshRooms?: () => void;
 }
+
+const MODE_BADGE_META: Record<GameMode, { label: string; colorClass: string }> = {
+  campaign: {
+    label: 'Campaign',
+    colorClass: 'border-amber-500/45 bg-amber-950/45 text-amber-200',
+  },
+  boss_rush: {
+    label: 'Boss Rush',
+    colorClass: 'border-rose-500/45 bg-rose-950/45 text-rose-200',
+  },
+  teamwork_practice: {
+    label: 'Practice',
+    colorClass: 'border-sky-500/45 bg-sky-950/45 text-sky-200',
+  },
+  tutorial: {
+    label: 'Tutorial',
+    colorClass: 'border-slate-500/45 bg-slate-900 text-slate-300',
+  },
+};
+
+const CrossModeLobbyList: React.FC<{
+  rooms: PublicRoomInfo[];
+  hasWifi: boolean;
+  isConnecting?: boolean;
+  compact?: boolean;
+  onRefresh?: () => void;
+  onJoinRoom?: (room: PublicRoomInfo) => void;
+}> = ({ rooms, hasWifi, isConnecting = false, compact = false, onRefresh, onJoinRoom }) => {
+  const [modeFilter, setModeFilter] = useState<'all' | 'campaign' | 'boss_rush' | 'teamwork_practice'>('all');
+
+  const filteredRooms = useMemo(() => {
+    if (modeFilter === 'all') return rooms;
+    return rooms.filter((r) => r.mode === modeFilter);
+  }, [rooms, modeFilter]);
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Globe className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span className="font-mono-num text-[11px] font-bold text-cyan-200 tracking-wider uppercase">
+            Live Online Lobbies · All Modes ({rooms.length})
+          </span>
+        </div>
+        {onRefresh && (
+          <button
+            type="button"
+            disabled={!hasWifi}
+            onClick={() => {
+              soundEngine.playUiClick();
+              onRefresh();
+            }}
+            className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-mono-num text-[10px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>Refresh</span>
+          </button>
+        )}
+      </div>
+
+      {/* Mode Filter Tabs */}
+      <div className="grid grid-cols-4 gap-1 p-0.5 bg-black/60 border border-slate-800 rounded">
+        {(
+          [
+            { id: 'all', label: `All (${rooms.length})` },
+            { id: 'campaign', label: 'Campaign' },
+            { id: 'boss_rush', label: 'Boss Rush' },
+            { id: 'teamwork_practice', label: 'Practice' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              setModeFilter(tab.id);
+            }}
+            className={`py-1 px-1.5 rounded text-[10px] font-mono-num font-semibold cursor-pointer transition-colors truncate ${
+              modeFilter === tab.id
+                ? 'bg-cyan-600/80 text-white'
+                : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {!hasWifi ? (
+        <div className="rounded border border-dashed border-amber-700/50 bg-amber-950/20 px-3 py-2.5 text-center font-mono-num text-[11px] text-amber-300">
+          Connect to Wi-Fi / internet to view and join live Online Lobbies.
+        </div>
+      ) : filteredRooms.length === 0 ? (
+        <div className="rounded border border-dashed border-slate-800 bg-slate-950/50 px-3 py-3 text-center font-mono-num text-[11px] text-slate-500">
+          {rooms.length === 0
+            ? 'No active public lobbies right now. Host a room in Campaign, Boss Rush, or Practice to appear here.'
+            : 'No open lobbies in this mode filter right now.'}
+        </div>
+      ) : (
+        <div
+          className={`grid grid-cols-1 ${compact ? '' : 'sm:grid-cols-2'} gap-2 max-h-[220px] overflow-y-auto pr-0.5`}
+        >
+          {filteredRooms.map((rm) => {
+            const isFull = rm.playersCount >= rm.maxPlayers;
+            const diffCfg = DIFFICULTY_SETTINGS[rm.difficulty];
+            const diffLabel = diffCfg?.label || rm.difficulty;
+            const modeMeta = MODE_BADGE_META[rm.mode] || MODE_BADGE_META.campaign;
+            return (
+              <div
+                key={rm.code}
+                className="rounded border border-slate-800 bg-slate-950/80 hover:border-cyan-500/60 px-3 py-2 flex items-center justify-between gap-2.5 transition-colors"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-mono-num text-xs font-extrabold text-white truncate">
+                      Hosted by {rm.hostName || 'Host'}
+                    </span>
+                    <span className="font-mono-num text-[10px] font-bold text-cyan-300 tracking-wider shrink-0">
+                      #{rm.code}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[10px]">
+                    <span className={`px-1.5 py-0.5 rounded border font-semibold ${modeMeta.colorClass}`}>
+                      {modeMeta.label}
+                    </span>
+                    <span
+                      className="px-1.5 py-0.5 rounded border border-slate-700 bg-black/50 font-semibold"
+                      style={{ color: diffCfg?.color || '#e2e8f0' }}
+                    >
+                      {diffLabel}
+                    </span>
+                    <span className="text-slate-300 tabular-nums">
+                      {rm.playersCount}/{rm.maxPlayers}P
+                    </span>
+                    <span className={rm.inGame ? 'text-amber-300' : 'text-emerald-300'}>
+                      · {rm.inGame ? 'In Dungeon' : 'Open Lobby'}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isFull || isConnecting || !hasWifi}
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onJoinRoom?.(rm);
+                  }}
+                  className={`px-3 py-1.5 rounded border font-mono-num text-[11px] font-bold shrink-0 transition-colors ${
+                    isFull || !hasWifi
+                      ? 'bg-slate-900 border-slate-800 text-slate-500 cursor-not-allowed'
+                      : 'bg-cyan-600 hover:bg-cyan-500 border-cyan-400/80 text-white cursor-pointer'
+                  }`}
+                >
+                  {isFull ? 'FULL' : 'Join'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const TitleMenu: React.FC<TitleMenuProps> = ({
   difficulty,
@@ -81,6 +250,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
   onOpenSuggestions,
   onOpenCredits,
   onOpenSoulShop,
+  onOpenAdmin,
   soulsProfile,
   onBackToSplash,
   anyCheatActive,
@@ -98,9 +268,13 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
   accountSyncStatus = 'idle',
   accountError,
   cloudStats,
-  onSignInGoogle,
+  onOpenAccountModal,
   onSignOutAccount,
+  hasWifi = true,
   leaderboard,
+  publicRooms = [],
+  onJoinListedRoom,
+  onRefreshRooms,
 }) => {
   const embers = useMemo(
     () =>
@@ -162,6 +336,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact />
             {onToggleMobileMode && (
               <button
                 type="button"
@@ -401,7 +576,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
 
           {/* Right: Account, Shop, Codex, Leaderboard & Utilities */}
           <div className="lg:col-span-5 flex flex-col gap-3.5">
-            {(onSignInGoogle || onSignOutAccount) && (
+            {(onOpenAccountModal || onSignOutAccount) && (
               <div className="bg-[#0d0f17] border border-white/10 rounded-xl p-4 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -439,8 +614,12 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                         {accountUser && cloudStats
                           ? `Best ${cloudStats.bestScore.toLocaleString()} · Floor ${cloudStats.highestFloor} · ${cloudStats.totalRuns} Runs`
                           : accountUser
-                          ? 'Progress synced to cloud'
-                          : 'Sign in with Google to save progress'}
+                          ? hasWifi
+                            ? 'Progress synced to cloud'
+                            : 'Offline · local saves active'
+                          : hasWifi
+                          ? 'Create account or log in to save progress'
+                          : 'Wi-Fi needed to log in · local saves work offline'}
                       </div>
                     </div>
                   </div>
@@ -456,23 +635,29 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                         className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                       >
                         <LogOut className="w-3.5 h-3.5" />
-                        <span>Sign Out</span>
+                        <span>Log Out</span>
                       </button>
                     )
                   ) : (
-                    onSignInGoogle && (
+                    onOpenAccountModal && (
                       <button
                         type="button"
-                        disabled={accountSyncStatus === 'syncing'}
+                        disabled={!hasWifi || accountSyncStatus === 'syncing'}
                         onClick={() => {
                           soundEngine.unlock();
                           soundEngine.playUiClick();
-                          onSignInGoogle();
+                          onOpenAccountModal();
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-amber-200 disabled:opacity-50 text-stone-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        className="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-amber-200 disabled:opacity-50 disabled:cursor-not-allowed text-stone-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                       >
-                        <LogIn className="w-3.5 h-3.5" />
-                        <span>{accountSyncStatus === 'syncing' ? 'Signing In...' : 'Sign In'}</span>
+                        {!hasWifi ? <WifiOff className="w-3.5 h-3.5" /> : <LogIn className="w-3.5 h-3.5" />}
+                        <span>
+                          {!hasWifi
+                            ? 'Offline'
+                            : accountSyncStatus === 'syncing'
+                            ? 'Syncing...'
+                            : 'Log In'}
+                        </span>
                       </button>
                     )
                   )}
@@ -603,6 +788,31 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                   <span className="font-mono-num text-[10px] text-red-300">ON</span>
                 )}
               </button>
+              {onOpenAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onOpenAdmin();
+                  }}
+                  className="col-span-2 px-3 py-2.5 rounded-lg bg-[#140e06] hover:bg-amber-950/60 border border-amber-500/45 hover:border-amber-400 text-xs font-semibold text-amber-200 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Admin Console</span>
+                </button>
+              )}
+            </div>
+
+            {/* Live Cross-Mode Online Lobbies */}
+            <div className="bg-[#0d0f17] border border-white/10 rounded-xl p-4">
+              <CrossModeLobbyList
+                rooms={publicRooms}
+                hasWifi={hasWifi}
+                compact
+                onRefresh={onRefreshRooms}
+                onJoinRoom={onJoinListedRoom}
+              />
             </div>
 
             {/* Leaderboard */}
@@ -621,7 +831,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                   No completed runs yet.
                 </div>
               ) : (
-                <div className="space-y-1.5 overflow-y-auto max-h-52">
+                <div className="space-y-1.5 overflow-y-auto max-h-44">
                   {leaderboard.slice(0, 5).map((entry, idx) => (
                     <div
                       key={entry.id}
@@ -701,7 +911,7 @@ interface HeroSetupProps {
   pingByPlayer: Record<number, number | null>;
   onHostCreateRoom: () => void;
   onGuestJoinRoom: () => void;
-  onJoinListedRoom?: (code: string) => void;
+  onJoinListedRoom?: (room: PublicRoomInfo) => void;
   publicRooms?: PublicRoomInfo[];
   onRefreshRooms?: () => void;
   isPublicRoom?: boolean;
@@ -734,6 +944,9 @@ interface HeroSetupProps {
   onDiscardCheckpoint?: () => void;
   rejoinRoomHint?: { code: string; mode: GameMode; difficulty: DifficultyKey } | null;
   onRejoinRoomHint?: () => void;
+  hasWifi?: boolean;
+  anyCheatActive?: boolean;
+  onDisableCheats?: () => void;
   onBack: () => void;
   onStart: () => void;
 }
@@ -788,6 +1001,9 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
   onDiscardCheckpoint,
   rejoinRoomHint,
   onRejoinRoomHint,
+  hasWifi = true,
+  anyCheatActive = false,
+  onDisableCheats,
   onBack,
   onStart,
 }) => {
@@ -811,6 +1027,8 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
 
   const canHostDeploy = !isOnline
     ? true
+    : !hasWifi
+    ? false
     : isMultiOnline
     ? allConnectedReady
     : connectedCount >= 2 && allConnectedReady;
@@ -920,6 +1138,26 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
           </div>
         </div>
 
+        {anyCheatActive && (
+          <div className="rounded-md bg-red-950/55 border border-red-500/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="font-mono-num text-red-200">
+              <strong className="text-red-300 uppercase">Cheats Active:</strong> Offline 1P Singleplayer only · <strong>0 Souls &amp; 0 Loot</strong> this run.
+            </div>
+            {onDisableCheats && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onDisableCheats();
+                }}
+                className="px-3 py-1 rounded bg-stone-900 hover:bg-stone-800 border border-stone-600 text-stone-100 font-mono-num text-[11px] font-bold cursor-pointer whitespace-nowrap"
+              >
+                Turn Off Cheats
+              </button>
+            )}
+          </div>
+        )}
+
         {/* 1P / 2P Local / Online Co-op Selector */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <button
@@ -939,20 +1177,26 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
             </div>
             <div className="min-w-0">
               <div className="font-arcade text-xs text-white">1 PLAYER</div>
-              <div className="text-[11px] text-slate-400 mt-1 truncate">Solo Arena</div>
+              <div className="text-[11px] text-slate-400 mt-1 truncate">
+                {anyCheatActive ? 'Offline Solo · Cheats ON' : 'Solo Arena'}
+              </div>
             </div>
           </button>
 
           <button
             type="button"
+            disabled={anyCheatActive}
             onClick={() => {
+              if (anyCheatActive) return;
               soundEngine.playUiClick();
               onSelectCoopMode('local');
             }}
-            className={`p-3.5 rounded-md border text-left transition-all cursor-pointer flex items-center gap-3 ${
-              coopMode === 'local'
-                ? 'bg-cyan-950/25 border-cyan-400 shadow-[0_0_20px_rgba(34,211,238,0.16)]'
-                : 'bg-black/60 border-slate-800 hover:border-slate-700'
+            className={`p-3.5 rounded-md border text-left transition-all flex items-center gap-3 ${
+              anyCheatActive
+                ? 'opacity-45 cursor-not-allowed bg-black/40 border-slate-800'
+                : coopMode === 'local'
+                ? 'cursor-pointer bg-cyan-950/25 border-cyan-400 shadow-[0_0_20px_rgba(34,211,238,0.16)]'
+                : 'cursor-pointer bg-black/60 border-slate-800 hover:border-slate-700'
             }`}
           >
             <div className="p-2.5 rounded bg-cyan-500/15 text-cyan-300 shrink-0">
@@ -960,29 +1204,47 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
             </div>
             <div className="min-w-0">
               <div className="font-arcade text-xs text-white">2P LOCAL</div>
-              <div className="text-[11px] text-slate-400 mt-1 truncate">Same Keyboard Co-op</div>
+              <div className="text-[11px] text-slate-400 mt-1 truncate">
+                {anyCheatActive ? 'Disable Cheats First' : 'Same Keyboard Co-op'}
+              </div>
             </div>
           </button>
 
           <button
             type="button"
+            disabled={anyCheatActive}
             onClick={() => {
+              if (anyCheatActive) return;
               soundEngine.playUiClick();
               onSelectCoopMode('online');
             }}
-            className={`p-3.5 rounded-md border text-left transition-all cursor-pointer flex items-center gap-3 ${
-              coopMode === 'online'
-                ? 'bg-emerald-950/25 border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.16)]'
-                : 'bg-black/60 border-slate-800 hover:border-slate-700'
+            className={`p-3.5 rounded-md border text-left transition-all flex items-center gap-3 ${
+              anyCheatActive
+                ? 'opacity-45 cursor-not-allowed bg-black/40 border-slate-800'
+                : coopMode === 'online'
+                ? 'cursor-pointer bg-emerald-950/25 border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.16)]'
+                : 'cursor-pointer bg-black/60 border-slate-800 hover:border-slate-700'
             }`}
           >
             <div className="p-2.5 rounded bg-emerald-500/15 text-emerald-300 shrink-0">
               <Globe className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="font-arcade text-xs text-white">ONLINE CO-OP</div>
+              <div className="flex items-center gap-2">
+                <div className="font-arcade text-xs text-white">ONLINE CO-OP</div>
+                {!hasWifi && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-mono-num text-amber-300">
+                    <WifiOff className="w-3 h-3" />
+                    <span>Wi-Fi Needed</span>
+                  </span>
+                )}
+              </div>
               <div className="text-[11px] text-slate-400 mt-1 truncate">
-                {mode === 'campaign'
+                {anyCheatActive
+                  ? 'Disable Cheats First'
+                  : !hasWifi
+                  ? 'Connect to Wi-Fi to play Online'
+                  : mode === 'campaign'
                   ? '1–5P Dungeon Campaign'
                   : mode === 'boss_rush'
                   ? '1–5P Boss Rush'
@@ -994,7 +1256,16 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
 
         {/* Online Room Bar + Party Roster */}
         {isOnline && (
-          <div className="bg-black/80 border border-emerald-700/50 rounded-md p-4 space-y-3.5">
+          <div className={`bg-black/80 border rounded-md p-4 space-y-3.5 ${hasWifi ? 'border-emerald-700/50' : 'border-amber-600/60'}`}>
+            {!hasWifi && (
+              <div className="rounded-md bg-amber-950/60 border border-amber-500/60 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-amber-200">
+                <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+                <div>
+                  <span className="font-semibold text-amber-100">Wi-Fi / Internet Connection Required:</span>{' '}
+                  Connect to Wi-Fi or mobile data to host or join Online Co-op rooms. Solo and 2P Local modes work offline!
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 p-1 bg-slate-950 border border-slate-800 rounded-md">
                 <button
@@ -1161,11 +1432,12 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                   )}
                   <button
                     type="button"
+                    disabled={!hasWifi}
                     onClick={() => {
                       soundEngine.playUiClick();
                       onHostCreateRoom();
                     }}
-                    className="px-2.5 py-2 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-2 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     title="New Room Code"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
@@ -1210,14 +1482,18 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                   {!isOnlineConnected ? (
                     <button
                       type="button"
-                      disabled={joinInput.length < 4 || onlineStatus === 'connecting'}
+                      disabled={!hasWifi || joinInput.length < 4 || onlineStatus === 'connecting'}
                       onClick={() => {
                         soundEngine.playUiClick();
                         onGuestJoinRoom();
                       }}
-                      className="px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                      className="px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                     >
-                      {onlineStatus === 'connecting' ? 'Connecting...' : 'Connect'}
+                      {!hasWifi
+                        ? 'Wi-Fi Required'
+                        : onlineStatus === 'connecting'
+                        ? 'Connecting...'
+                        : 'Connect'}
                     </button>
                   ) : (
                     <button
@@ -1250,85 +1526,19 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                   )}
                 </div>
 
-                {/* Live Active Rooms List */}
+                {/* Live Cross-Mode Active Rooms List */}
                 {!isOnlineConnected && (
-                  <div className="pt-2 border-t border-slate-800/80 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono-num text-[11px] font-bold text-cyan-300 tracking-wider">
-                        ACTIVE ROOMS ({publicRooms.length})
-                      </span>
-                      {onRefreshRooms && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playUiClick();
-                            onRefreshRooms();
-                          }}
-                          className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-mono-num text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          <span>Refresh</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {publicRooms.length === 0 ? (
-                      <div className="rounded border border-dashed border-slate-800 bg-slate-950/50 px-3 py-3 text-center font-mono-num text-[11px] text-slate-500">
-                        No open host rooms detected yet. Host a room or enter a Room Code above.
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[210px] overflow-y-auto pr-0.5">
-                        {publicRooms.map((rm) => {
-                          const isFull = rm.playersCount >= rm.maxPlayers;
-                          const diffLabel = DIFFICULTY_SETTINGS[rm.difficulty]?.label || rm.difficulty;
-                          const modeLabel =
-                            rm.mode === 'boss_rush'
-                              ? 'Boss Rush'
-                              : rm.mode === 'teamwork_practice'
-                              ? 'Practice'
-                              : 'Campaign';
-                          return (
-                            <div
-                              key={rm.code}
-                              className="rounded border border-slate-800 bg-slate-950/75 hover:border-cyan-500/60 px-3 py-2 flex items-center justify-between gap-2.5 transition-colors"
-                            >
-                              <div className="min-w-0 space-y-0.5">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-mono-num text-xs font-extrabold text-white truncate">
-                                    {rm.hostName || 'Host'}
-                                  </span>
-                                  <span className="font-mono-num text-[10px] font-bold text-cyan-300 tracking-wider">
-                                    {rm.code}
-                                  </span>
-                                </div>
-                                <div className="font-mono-num text-[10px] text-slate-400 truncate">
-                                  {modeLabel} · {diffLabel} · {rm.playersCount}/{rm.maxPlayers}P ·{' '}
-                                  <span className={rm.inGame ? 'text-amber-300' : 'text-emerald-300'}>
-                                    {rm.inGame ? 'In Dungeon' : 'In Lobby'}
-                                  </span>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={isFull || onlineStatus === 'connecting'}
-                                onClick={() => {
-                                  soundEngine.playUiClick();
-                                  onChangeJoinInput(rm.code);
-                                  onJoinListedRoom?.(rm.code);
-                                }}
-                                className={`px-3 py-1.5 rounded border font-mono-num text-[11px] font-bold shrink-0 transition-colors ${
-                                  isFull
-                                    ? 'bg-slate-900 border-slate-800 text-slate-500 cursor-not-allowed'
-                                    : 'bg-cyan-600 hover:bg-cyan-500 border-cyan-400/80 text-white cursor-pointer'
-                                }`}
-                              >
-                                {isFull ? 'FULL' : 'Join'}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                  <div className="pt-2 border-t border-slate-800/80">
+                    <CrossModeLobbyList
+                      rooms={publicRooms}
+                      hasWifi={hasWifi}
+                      isConnecting={onlineStatus === 'connecting'}
+                      onRefresh={onRefreshRooms}
+                      onJoinRoom={(rm) => {
+                        onChangeJoinInput(rm.code);
+                        onJoinListedRoom?.(rm);
+                      }}
+                    />
                   </div>
                 )}
               </div>
@@ -1619,7 +1829,7 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                         {p2LocalName.trim() || 'PLAYER 2'} (LOCAL P2)
                       </span>
                       <span className="font-mono-num text-[10px] text-cyan-300">
-                        Arrows · Enter Dash · / Skill
+                        Arrows · Enter Dash · / . ; &apos; Skills · P Flask · O Bag
                       </span>
                     </div>
                     <input
@@ -1795,8 +2005,8 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
               const lockedForLocalUser = isOnline && localEditablePid !== pid;
               const roleBadge = !isOnline
                 ? pid === 1
-                  ? 'WASD · Space Dash · E Q R F Skills · C Flask'
-                  : 'Arrows · Enter Dash · / . ; \' Skills · P Flask'
+                  ? 'WASD · Space Dash · E Q R F Skills · C Flask · I Bag'
+                  : "Arrows · Enter Dash · / . ; ' Skills · P Flask · O Bag"
                 : 'YOUR LOADOUT · ALL 4 SKILLS UNLOCKED';
 
               return (
@@ -1990,7 +2200,9 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
             }}
             className="w-full py-3.5 px-3 rounded-lg bg-stone-100 hover:bg-amber-200 disabled:bg-slate-800 disabled:text-slate-500 text-stone-950 font-arcade text-xs sm:text-sm tracking-wider transition-colors cursor-pointer disabled:cursor-not-allowed text-center leading-snug"
           >
-            {isOnline && !isMultiOnline && connectedCount < 2
+            {isOnline && !hasWifi
+              ? 'CONNECT TO WI-FI FOR ONLINE CO-OP'
+              : isOnline && !isMultiOnline && connectedCount < 2
               ? 'WAITING FOR PARTNER TO JOIN...'
               : isOnline && !allConnectedReady
               ? !localReady

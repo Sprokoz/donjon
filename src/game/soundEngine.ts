@@ -58,7 +58,7 @@ class SoundEngine {
 
   private bgmTimer: number | null = null;
   private bgmStep = 0;
-  private currentTrack: 'none' | 'iron' | 'mechaBoss' | 'void' | 'voidBoss' | 'oni' | 'oniBoss' | 'eclipseBoss' = 'none';
+  private currentTrack: 'none' | 'iron' | 'mechaBoss' | 'void' | 'voidBoss' | 'oni' | 'oniBoss' | 'eclipseBoss' | 'invaderBoss' = 'none';
   private phase2Intensity = false;
   private lastBossShootAt = 0;
   private lastVoiceAt = 0;
@@ -629,8 +629,8 @@ class SoundEngine {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(line);
       u.volume = Math.min(1, this.sfxVolume * 0.72);
-      u.pitch = bossType === 'mecha' ? 0.35 : bossType === 'void' ? 0.5 : bossType === 'eclipse' ? 0.62 : 0.25;
-      u.rate = bossType === 'mecha' ? 0.92 : bossType === 'void' ? 0.78 : bossType === 'eclipse' ? 0.8 : 0.84;
+      u.pitch = bossType === 'mecha' ? 0.35 : bossType === 'void' ? 0.5 : bossType === 'eclipse' ? 0.62 : bossType === 'invader' ? 0.42 : 0.25;
+      u.rate = bossType === 'mecha' ? 0.92 : bossType === 'void' ? 0.78 : bossType === 'eclipse' ? 0.8 : bossType === 'invader' ? 0.96 : 0.84;
       window.speechSynthesis.speak(u);
     } catch {
       // fallback purely to procedural formant voice
@@ -698,6 +698,10 @@ class SoundEngine {
       this.formantVoice(146, 110, 0.58, 480, 720, 1520, 1180, false);
       this.darkBrass(146.83, 0.55, 0.24);
       this.tone(880, 1318.5, 0.42, 'sine', 0.18, 'sfx', 0.04);
+    } else if (bossType === 'invader') {
+      // Sinister Floor Invader sneering cyber-fiend command
+      this.formantVoice(92, 118, 0.52, 480, 740, 1620, 1120, false);
+      this.tone(140, 62, 0.32, 'sawtooth', 0.24, 'sfx', 0, 960);
     } else {
       // Deep demonic Shogun war cry
       this.formantVoice(76, 56, 0.52, 520, 320, 1180, 820, false);
@@ -1025,6 +1029,17 @@ class SoundEngine {
       this.darkBrass(87.31, 2.9, 0.28, 'intro', 4.32);
       this.darkBrass(146.83, 2.7, 0.24, 'intro', 4.4);
       this.tone(84, 28, 0.6, 'sine', 0.6, 'intro', 4.28);
+    } else if (bossType === 'invader') {
+      // INVADER: Warning lockdown sirens -> heavy gauntlet slams -> sinister ambush horn fanfare
+      [0.08, 0.42, 0.76, 1.1, 1.44].forEach((d) => {
+        this.tone(740, 420, 0.22, 'sawtooth', 0.2, 'intro', d, 1600);
+      });
+      this.tone(110, 28, 0.9, 'sine', 0.74, 'intro', 2.4);
+      this.tone(110, 28, 0.9, 'sine', 0.78, 'intro', 3.05);
+      this.noise(0.55, 0.4, 820, 'bandpass', 'intro', 3.05);
+      this.darkBrass(82.41, 2.8, 0.36, 'intro', 4.15);
+      this.darkBrass(123.47, 2.7, 0.28, 'intro', 4.24);
+      this.darkBrass(164.81, 2.6, 0.24, 'intro', 4.34);
     } else {
       // ECLIPSE: Dual Solaris (low gold) & Lunaris (high crystal) bells weaving -> cosmic collision gong -> twin choir
       const solarNotes = [220.0, 261.63, 293.66, 349.23, 440.0, 523.25];
@@ -1052,6 +1067,7 @@ class SoundEngine {
       if (bossType === 'mecha') this.formantVoice(98, 72, 0.9, 400, 780, 1480, 1060, true);
       else if (bossType === 'void') this.formantVoice(124, 82, 0.95, 320, 640, 1880, 920, false);
       else if (bossType === 'oni') this.formantVoice(68, 50, 1.0, 500, 290, 1140, 760, false);
+      else if (bossType === 'invader') this.formantVoice(95, 122, 0.95, 460, 760, 1680, 1100, false);
       else this.formantVoice(140, 106, 1.0, 460, 720, 1540, 1180, false);
       if (quote) this.speakBossLine(quote, bossType);
     }, 3250);
@@ -1195,6 +1211,7 @@ class SoundEngine {
     else if (stage === 'oniDungeon') track = 'oni';
     else if (stage === 'oniBoss') track = 'oniBoss';
     else if (stage === 'eclipseBoss') track = 'eclipseBoss';
+    else if (stage === 'invaderBoss') track = 'invaderBoss';
 
     if (track === this.currentTrack && isPhase2 === this.phase2Intensity) return;
     this.currentTrack = track;
@@ -1246,6 +1263,10 @@ class SoundEngine {
         ? this.phase2Intensity
           ? 118
           : 138
+        : this.currentTrack === 'invaderBoss'
+        ? this.phase2Intensity
+          ? 122
+          : 142
         : 185;
 
     this.bgmTimer = window.setInterval(() => {
@@ -1336,6 +1357,19 @@ class SoundEngine {
           this.tone(76, 30, 0.26, 'sine', step % 4 === 0 ? 0.56 : 0.36, 'music');
           this.noise(0.08, 0.18, 420, 'lowpass', 'music');
         }
+      } else if (this.currentTrack === 'invaderBoss') {
+        const roots = [82.41, 69.3, 73.42, 61.74];
+        const root = roots[bar];
+        if (step === 0) {
+          this.darkBrass(root, 1.9, 0.24, 'music');
+          this.darkBrass(root * 1.5, 1.8, 0.18, 'music');
+        }
+        const bassSeq = [root * 2, root * 3, root * 2.4, root * 3, root * 2, root * 2.8, root * 2.2, root * 3];
+        this.tone(bassSeq[step % bassSeq.length], bassSeq[step % bassSeq.length] * 0.99, 0.13, 'sawtooth', 0.14, 'music', 0, 1250);
+        if (step % 4 === 0 || step === 10 || (this.phase2Intensity && step % 2 === 1)) {
+          this.tone(86, 30, 0.24, 'sine', 0.52, 'music');
+          this.noise(0.07, 0.16, 480, 'lowpass', 'music');
+        }
       }
     }, tempoMs);
   }
@@ -1348,11 +1382,17 @@ class SoundEngine {
     this.tone(pitch, pitch * 0.72, 0.032, 'triangle', 0.14, 'sfx');
   }
 
-  public playCaseWin(rarity: 'common' | 'rare' | 'epic' | 'legendary' | 'mythic') {
+  public playCaseWin(rarity: 'common' | 'rare' | 'epic' | 'legendary' | 'mythic' | 'secret') {
     if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    if (rarity === 'mythic' || rarity === 'legendary') {
+    if (rarity === 'secret') {
+      this.tone(587.33, 587.33, 0.22, 'triangle', 0.3, 'sfx', 0);
+      this.tone(739.99, 739.99, 0.22, 'triangle', 0.32, 'sfx', 0.08);
+      this.tone(880.0, 880.0, 0.26, 'sine', 0.34, 'sfx', 0.16);
+      this.tone(1174.66, 1174.66, 0.32, 'sine', 0.36, 'sfx', 0.24);
+      this.tone(1479.98, 1479.98, 0.55, 'sine', 0.38, 'sfx', 0.32);
+    } else if (rarity === 'mythic' || rarity === 'legendary') {
       this.tone(523.25, 523.25, 0.16, 'triangle', 0.28, 'sfx', 0);
       this.tone(659.25, 659.25, 0.18, 'triangle', 0.3, 'sfx', 0.08);
       this.tone(783.99, 783.99, 0.22, 'triangle', 0.32, 'sfx', 0.16);
@@ -1371,6 +1411,7 @@ class SoundEngine {
     if (bossType === 'mecha') return 'mechaBoss';
     if (bossType === 'void') return 'voidBoss';
     if (bossType === 'eclipse') return 'eclipseBoss';
+    if (bossType === 'invader') return 'invaderBoss';
     return 'oniBoss';
   }
 }

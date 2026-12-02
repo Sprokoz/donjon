@@ -15,7 +15,7 @@ import {
   SKILL_EFFECTS_CATALOG,
   SoulsProfile,
 } from '../game/cosmetics';
-import { renderSoulItemPreview } from '../game/renderer';
+import { renderCosmeticThumbnail, renderSkillEffectThumbnail, renderSoulItemPreview } from '../game/renderer';
 import { CosmeticId, SkillEffectId } from '../game/types';
 import { soundEngine } from '../game/soundEngine';
 
@@ -73,58 +73,88 @@ const CARD_W = 132;
 const CARD_GAP = 8;
 const CARD_STRIDE = CARD_W + CARD_GAP;
 const SPIN_DURATION_MS = 4300;
-const RARITY_ORDER: ItemRarity[] = ['common', 'rare', 'epic', 'legendary', 'mythic'];
+const RARITY_ORDER: ItemRarity[] = ['common', 'rare', 'epic', 'legendary', 'mythic', 'secret'];
+
+const CosmeticBadgeCanvas: React.FC<{
+  cosmeticId: CosmeticId;
+  primary: string;
+  secondary: string;
+  pxSize: number;
+  className: string;
+}> = ({ cosmeticId, primary, secondary, pxSize, className }) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const cvs = ref.current;
+    if (!cvs) return;
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return;
+    renderCosmeticThumbnail(ctx, cosmeticId, pxSize, primary, secondary);
+  }, [cosmeticId, primary, secondary, pxSize]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={pxSize}
+      height={pxSize}
+      className={`${className} rounded-lg shrink-0 border`}
+      style={{ borderColor: `${primary}88` }}
+    />
+  );
+};
+
+const SkillEffectBadgeCanvas: React.FC<{
+  effectId: SkillEffectId;
+  primary: string;
+  secondary: string;
+  core: string;
+  pxSize: number;
+  className: string;
+}> = ({ effectId, primary, secondary, core, pxSize, className }) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const cvs = ref.current;
+    if (!cvs) return;
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return;
+    renderSkillEffectThumbnail(ctx, effectId, pxSize, primary, secondary, core);
+  }, [effectId, primary, secondary, core, pxSize]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={pxSize}
+      height={pxSize}
+      className={`${className} rounded-lg shrink-0 border`}
+      style={{ borderColor: `${primary}88` }}
+    />
+  );
+};
 
 function ItemVisualBadge({ item, size = 'md' }: { item: CaseItem; size?: 'sm' | 'md' | 'lg' }) {
   const dim = size === 'lg' ? 'w-14 h-14' : size === 'sm' ? 'w-9 h-9' : 'w-11 h-11';
+  const pxSize = size === 'lg' ? 56 : size === 'sm' ? 36 : 44;
   if (item.kind === 'cosmetic') {
     const c = item.def;
     return (
-      <div
-        className={`${dim} rounded-lg flex items-center justify-center relative shrink-0 border`}
-        style={{
-          background: `radial-gradient(circle at 30% 30%, ${c.primary}33, #090d16 78%)`,
-          borderColor: `${c.primary}88`,
-        }}
-      >
-        <div
-          className="w-5 h-5 rounded-full border-2"
-          style={{
-            borderColor: c.primary,
-            boxShadow: `0 0 10px ${c.secondary}55`,
-          }}
-        />
-        <div
-          className="absolute w-2 h-2 rounded-full"
-          style={{ backgroundColor: c.secondary }}
-        />
-      </div>
+      <CosmeticBadgeCanvas
+        cosmeticId={c.id}
+        primary={c.primary}
+        secondary={c.secondary}
+        pxSize={pxSize}
+        className={dim}
+      />
     );
   }
   const fx = item.def;
-  const bg = fx.prismatic
-    ? 'linear-gradient(135deg, #fbbf24, #38bdf8, #c084fc, #f43f5e)'
-    : `linear-gradient(135deg, ${fx.primary}, ${fx.secondary})`;
   return (
-    <div
-      className={`${dim} rounded-lg flex items-center justify-center relative shrink-0 border`}
-      style={{
-        background: '#090d16',
-        borderColor: `${fx.primary}88`,
-      }}
-    >
-      <div
-        className="w-7 h-3 rounded-full -rotate-12"
-        style={{
-          background: bg,
-          boxShadow: `0 0 10px ${fx.primary}66`,
-        }}
-      />
-      <div
-        className="absolute w-5 h-0.5 rounded-full -rotate-12"
-        style={{ backgroundColor: fx.core }}
-      />
-    </div>
+    <SkillEffectBadgeCanvas
+      effectId={fx.id}
+      primary={fx.primary}
+      secondary={fx.secondary}
+      core={fx.core}
+      pxSize={pxSize}
+      className={dim}
+    />
   );
 }
 
@@ -679,11 +709,19 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
                         : `Skill Effects Case Pool (${SKILL_EFFECTS_CATALOG.length})`}
                     </span>
                     <div className="flex flex-wrap items-center gap-3">
-                      {RARITY_ORDER.map((r) => (
-                        <span key={r} className="font-bold tabular-nums" style={{ color: RARITY_META[r].color }}>
-                          {RARITY_META[r].label}: {RARITY_META[r].weight}%
-                        </span>
-                      ))}
+                      {(() => {
+                        const activeCatalog = activeCaseKind === 'cosmetic' ? COSMETICS_CATALOG : SKILL_EFFECTS_CATALOG;
+                        const activeRarities = RARITY_ORDER.filter((r) => activeCatalog.some((e) => e.rarity === r));
+                        const totalW = activeRarities.reduce((acc, r) => acc + RARITY_META[r].weight, 0);
+                        return activeRarities.map((r) => {
+                          const pct = totalW > 0 ? Math.round(((RARITY_META[r].weight / totalW) * 100) * 10) / 10 : 0;
+                          return (
+                            <span key={r} className="font-bold tabular-nums" style={{ color: RARITY_META[r].color }}>
+                              {RARITY_META[r].label}: {pct}%
+                            </span>
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
 

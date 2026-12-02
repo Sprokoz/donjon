@@ -1,6 +1,6 @@
 import { CosmeticId, DifficultyKey, GameMode, SkillEffectId } from './types';
 
-export type ItemRarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
+export type ItemRarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic' | 'secret';
 
 export interface RarityMeta {
   id: ItemRarity;
@@ -19,7 +19,7 @@ export const RARITY_META: Record<ItemRarity, RarityMeta> = {
     color: '#60a5fa',
     bg: 'rgba(30, 58, 138, 0.32)',
     border: 'rgba(96, 165, 250, 0.55)',
-    weight: 46,
+    weight: 45.5,
     refundRatio: 0.3,
   },
   rare: {
@@ -57,6 +57,15 @@ export const RARITY_META: Record<ItemRarity, RarityMeta> = {
     border: 'rgba(251, 191, 36, 0.85)',
     weight: 2,
     refundRatio: 0.8,
+  },
+  secret: {
+    id: 'secret',
+    label: 'SECRET',
+    color: '#f0abfc',
+    bg: 'rgba(88, 28, 135, 0.5)',
+    border: 'rgba(103, 232, 249, 0.92)',
+    weight: 0.5,
+    refundRatio: 0.9,
   },
 };
 
@@ -570,6 +579,151 @@ export const SKILL_EFFECTS_CATALOG: SkillEffectDef[] = [
     core: '#ffffff',
     prismatic: true,
   },
+
+  // === SECRET (RAREST TIER · 0.5%): 12 Individual Zodiac Signs & Cosmic Galaxy ===
+  {
+    id: 'zodiac_aries',
+    name: 'Zodiac: Aries',
+    subtitle: 'Blazing Ram-Horn Charge VFX',
+    description: 'SECRET — Scorches every slash, wave, and dash with blazing scarlet-gold ram horns and war-ram constellations.',
+    rarity: 'secret',
+    primary: '#ef4444',
+    secondary: '#fbbf24',
+    core: '#fef08a',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_taurus',
+    name: 'Zodiac: Taurus',
+    subtitle: 'Iron Bull Earth-Tremor VFX',
+    description: 'SECRET — Forges bronze-amber bull-horn shockwaves and steadfast golden earth-hex seals around every cast.',
+    rarity: 'secret',
+    primary: '#d97706',
+    secondary: '#fbbf24',
+    core: '#fef9c3',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_gemini',
+    name: 'Zodiac: Gemini',
+    subtitle: 'Twin-Mirrored Starlight VFX',
+    description: 'SECRET — Splits arcs and skill rings with twin mirrored cyan and rose-gold celestial blades.',
+    rarity: 'secret',
+    primary: '#38bdf8',
+    secondary: '#f472b6',
+    core: '#ffffff',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_cancer',
+    name: 'Zodiac: Cancer',
+    subtitle: 'Tidal Crescent Pincer VFX',
+    description: 'SECRET — Surrounds every strike with pearlescent aqua crab-pincer claws and moon-tide halo ripples.',
+    rarity: 'secret',
+    primary: '#06b6d4',
+    secondary: '#a5f3fc',
+    core: '#ecfeff',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_leo',
+    name: 'Zodiac: Leo',
+    subtitle: 'Solar Lion-Mane Supernova VFX',
+    description: 'SECRET — Crowned in roaring solar-gold lion-mane rays, ember flares, and regal starburst crests.',
+    rarity: 'secret',
+    primary: '#f59e0b',
+    secondary: '#fb7185',
+    core: '#fef08a',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_virgo',
+    name: 'Zodiac: Virgo',
+    subtitle: 'Seraph Feather & Starlight VFX',
+    description: 'SECRET — Etches emerald-jade angel wings, luminous feather runes, and pure starlight prisms on every skill.',
+    rarity: 'secret',
+    primary: '#10b981',
+    secondary: '#6ee7b7',
+    core: '#f0fdf4',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_libra',
+    name: 'Zodiac: Libra',
+    subtitle: 'Balanced Astral Scales VFX',
+    description: 'SECRET — Projects symmetrical royal-indigo and celestial-gold equilibrium scales across slashes and zones.',
+    rarity: 'secret',
+    primary: '#6366f1',
+    secondary: '#fde047',
+    core: '#ffffff',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_scorpio',
+    name: 'Zodiac: Scorpio',
+    subtitle: 'Venom Stinger & Pincer VFX',
+    description: 'SECRET — Strikes with segmented chitinous scorpion tails, razor pincer claws, and venomous crimson-violet fangs.',
+    rarity: 'secret',
+    primary: '#e11d48',
+    secondary: '#c084fc',
+    core: '#ffe4e6',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_sagittarius',
+    name: 'Zodiac: Sagittarius',
+    subtitle: 'Centaur Star-Bow Comet VFX',
+    description: 'SECRET — Launches piercing sky-cyan comet fletching and radiant archer-bow arcs through every attack.',
+    rarity: 'secret',
+    primary: '#0ea5e9',
+    secondary: '#fde047',
+    core: '#ffffff',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_capricorn',
+    name: 'Zodiac: Capricorn',
+    subtitle: 'Sea-Goat Crystal Horn VFX',
+    description: 'SECRET — Channels obsidian-teal crystal spires and curved sea-goat horn sigils in every wave.',
+    rarity: 'secret',
+    primary: '#14b8a6',
+    secondary: '#fbbf24',
+    core: '#ccfbf1',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_aquarius',
+    name: 'Zodiac: Aquarius',
+    subtitle: 'Starlight Water-Bearer VFX',
+    description: 'SECRET — Streams electric sapphire tide ribbons and constellation urn ripples across the battlefield.',
+    rarity: 'secret',
+    primary: '#3b82f6',
+    secondary: '#67e8f9',
+    core: '#eff6ff',
+    prismatic: true,
+  },
+  {
+    id: 'zodiac_pisces',
+    name: 'Zodiac: Pisces',
+    subtitle: 'Twin Orbiting Star-Koi VFX',
+    description: 'SECRET — Weaves counter-swimming orchid-magenta and ice-cyan astral koi fishlight trails around skills.',
+    rarity: 'secret',
+    primary: '#ec4899',
+    secondary: '#38bdf8',
+    core: '#fdf2f8',
+    prismatic: true,
+  },
+  {
+    id: 'galaxy_nebula',
+    name: 'Cosmic Galaxy',
+    subtitle: 'Spiral Nebula & Orbiting Starfield VFX',
+    description: 'SECRET — Unlocks swirling 3-arm spiral galaxies, deep nebula ribbons, twinkling stars, and orbiting cosmos cores.',
+    rarity: 'secret',
+    primary: '#8b5cf6',
+    secondary: '#f472b6',
+    core: '#67e8f9',
+    prismatic: true,
+  },
 ];
 
 export interface SoulsProfile {
@@ -604,17 +758,27 @@ export function loadSoulsProfile(): SoulsProfile {
     const unlockedCosmetics = Array.isArray(parsed.unlockedCosmetics)
       ? parsed.unlockedCosmetics.filter((id: CosmeticId) => validCosIds.has(id))
       : [];
-    const unlockedSkillEffects = Array.isArray(parsed.unlockedSkillEffects)
-      ? parsed.unlockedSkillEffects.filter((id: SkillEffectId) => validFxIds.has(id))
-      : [];
+    const migrateFxId = (rawId: unknown): SkillEffectId | null => {
+      if (rawId === 'zodiac_celestial') return 'zodiac_leo';
+      return typeof rawId === 'string' && validFxIds.has(rawId as SkillEffectId)
+        ? (rawId as SkillEffectId)
+        : null;
+    };
+    const fxSet = new Set<SkillEffectId>();
+    if (Array.isArray(parsed.unlockedSkillEffects)) {
+      for (const rawId of parsed.unlockedSkillEffects) {
+        const m = migrateFxId(rawId);
+        if (m) fxSet.add(m);
+      }
+    }
+    const unlockedSkillEffects = Array.from(fxSet);
     const equippedCosmetic =
       parsed.equippedCosmetic && unlockedCosmetics.includes(parsed.equippedCosmetic)
         ? parsed.equippedCosmetic
         : null;
+    const migratedEqFx = migrateFxId(parsed.equippedSkillEffect);
     const equippedSkillEffect =
-      parsed.equippedSkillEffect && unlockedSkillEffects.includes(parsed.equippedSkillEffect)
-        ? parsed.equippedSkillEffect
-        : null;
+      migratedEqFx && unlockedSkillEffects.includes(migratedEqFx) ? migratedEqFx : null;
     return {
       souls: Math.max(0, Math.floor(Number(parsed.souls) || 0)),
       unlockedCosmetics,
@@ -677,6 +841,62 @@ const HELLFIRE_ECLIPSE_PALETTES: readonly SkillEffectPalette[] = [
   { primary: '#38bdf8', secondary: '#fde047', core: '#ffffff', prismatic: true },
 ];
 
+const ZODIAC_SIGN_BANKS: Partial<Record<SkillEffectId, readonly SkillEffectPalette[]>> = {
+  zodiac_aries: [
+    { primary: '#ef4444', secondary: '#fbbf24', core: '#fef08a', prismatic: true },
+    { primary: '#f97316', secondary: '#fde047', core: '#ffffff', prismatic: true },
+  ],
+  zodiac_taurus: [
+    { primary: '#d97706', secondary: '#fbbf24', core: '#fef9c3', prismatic: true },
+    { primary: '#b45309', secondary: '#a3e635', core: '#fef08a', prismatic: true },
+  ],
+  zodiac_gemini: [
+    { primary: '#38bdf8', secondary: '#f472b6', core: '#ffffff', prismatic: true },
+    { primary: '#f472b6', secondary: '#38bdf8', core: '#fef9c3', prismatic: true },
+  ],
+  zodiac_cancer: [
+    { primary: '#06b6d4', secondary: '#a5f3fc', core: '#ecfeff', prismatic: true },
+    { primary: '#22d3ee', secondary: '#e0f2fe', core: '#ffffff', prismatic: true },
+  ],
+  zodiac_leo: [
+    { primary: '#f59e0b', secondary: '#fb7185', core: '#fef08a', prismatic: true },
+    { primary: '#fbbf24', secondary: '#fde047', core: '#ffffff', prismatic: true },
+  ],
+  zodiac_virgo: [
+    { primary: '#10b981', secondary: '#6ee7b7', core: '#f0fdf4', prismatic: true },
+    { primary: '#34d399', secondary: '#a7f3d0', core: '#ffffff', prismatic: true },
+  ],
+  zodiac_libra: [
+    { primary: '#6366f1', secondary: '#fde047', core: '#ffffff', prismatic: true },
+    { primary: '#818cf8', secondary: '#38bdf8', core: '#fef08a', prismatic: true },
+  ],
+  zodiac_scorpio: [
+    { primary: '#e11d48', secondary: '#c084fc', core: '#ffe4e6', prismatic: true },
+    { primary: '#9f1239', secondary: '#f43f5e', core: '#f0abfc', prismatic: true },
+  ],
+  zodiac_sagittarius: [
+    { primary: '#0ea5e9', secondary: '#fde047', core: '#ffffff', prismatic: true },
+    { primary: '#38bdf8', secondary: '#fb923c', core: '#fef9c3', prismatic: true },
+  ],
+  zodiac_capricorn: [
+    { primary: '#14b8a6', secondary: '#fbbf24', core: '#ccfbf1', prismatic: true },
+    { primary: '#0d9488', secondary: '#94a3b8', core: '#fde047', prismatic: true },
+  ],
+  zodiac_aquarius: [
+    { primary: '#3b82f6', secondary: '#67e8f9', core: '#eff6ff', prismatic: true },
+    { primary: '#0284c7', secondary: '#a5f3fc', core: '#ffffff', prismatic: true },
+  ],
+  zodiac_pisces: [
+    { primary: '#ec4899', secondary: '#38bdf8', core: '#fdf2f8', prismatic: true },
+    { primary: '#f472b6', secondary: '#67e8f9', core: '#ffffff', prismatic: true },
+  ],
+  galaxy_nebula: [
+    { primary: '#8b5cf6', secondary: '#f472b6', core: '#67e8f9', prismatic: true },
+    { primary: '#6366f1', secondary: '#38bdf8', core: '#f0abfc', prismatic: true },
+    { primary: '#a855f7', secondary: '#fde047', core: '#ffffff', prismatic: true },
+  ],
+};
+
 const STATIC_EFFECT_PALETTES: Partial<Record<SkillEffectId, SkillEffectPalette>> = {};
 for (const def of SKILL_EFFECTS_CATALOG) {
   if (!def.prismatic) {
@@ -700,12 +920,13 @@ export function getSkillEffectPalette(
   if (!def) return null;
   if (def.prismatic) {
     const bank =
-      effectId === 'chronos_astral'
+      ZODIAC_SIGN_BANKS[effectId] ||
+      (effectId === 'chronos_astral'
         ? ASTRAL_PALETTES
         : effectId === 'hellfire_eclipse'
         ? HELLFIRE_ECLIPSE_PALETTES
-        : PRISM_PALETTES;
-    const idx = Math.floor(nowMs / 180) % bank.length;
+        : PRISM_PALETTES);
+    const idx = Math.floor(nowMs / 210) % bank.length;
     return bank[idx < 0 ? 0 : idx];
   }
   return null;
@@ -797,10 +1018,11 @@ export interface CaseRollOutcome {
 }
 
 function pickWeightedItem<T extends { rarity: ItemRarity }>(catalog: T[]): T {
-  const rarities: ItemRarity[] = ['common', 'rare', 'epic', 'legendary', 'mythic'];
+  const allRarities: ItemRarity[] = ['common', 'rare', 'epic', 'legendary', 'mythic', 'secret'];
+  const rarities = allRarities.filter((r) => catalog.some((item) => item.rarity === r));
   const totalWeight = rarities.reduce((acc, r) => acc + RARITY_META[r].weight, 0);
   let rRoll = Math.random() * totalWeight;
-  let chosenRarity: ItemRarity = 'common';
+  let chosenRarity: ItemRarity = rarities[0] || 'common';
   for (const r of rarities) {
     rRoll -= RARITY_META[r].weight;
     if (rRoll <= 0) {

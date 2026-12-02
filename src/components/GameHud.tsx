@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Pause,
   Volume2,
@@ -45,6 +45,8 @@ import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   ClassSkillDef,
+  ControlsConfig,
+  DEFAULT_CONTROLS,
   DEFAULT_HUD_SETTINGS,
   DifficultyKey,
   FloorMapHudSnapshot,
@@ -61,6 +63,18 @@ import {
   WeaponId,
   WEAPONS_CATALOG,
 } from '../game/types';
+
+function formatHudKeyShort(key: string): string {
+  if (!key) return '?';
+  if (key === ' ') return 'SPC';
+  if (key === 'enter') return 'ENT';
+  if (key === 'shift') return 'SHF';
+  if (key === 'arrowup') return '↑';
+  if (key === 'arrowdown') return '↓';
+  if (key === 'arrowleft') return '←';
+  if (key === 'arrowright') return '→';
+  return key.toUpperCase().slice(0, 3);
+}
 import { formatDuration } from './PixelHeart';
 import { MobileControls } from './MobileControls';
 
@@ -85,6 +99,7 @@ interface GameHudProps {
   onToggleMute: () => void;
   onPause: () => void;
   onOpenControls: () => void;
+  controls?: ControlsConfig;
   onSwitchTutorialClass?: (cls: HeroClassId) => void;
   onSwitchTutorialWeapon?: (weapon: WeaponId) => void;
   onSwitchPracticeWeapon?: (weapon: WeaponClassId) => void;
@@ -359,13 +374,29 @@ const GoldFlyOverlay: React.FC<{
   coinBursts?: { id: number; x: number; y: number; amount: number }[];
   cameraState?: { x: number; y: number; zoom: number };
   onCoinArrive: () => void;
-}> = ({ coinBursts, cameraState, onCoinArrive }) => {
+}> = React.memo(({ coinBursts, cameraState, onCoinArrive }) => {
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const coinsRef = useRef<FlyingCoin[]>([]);
   const seenBurstIdsRef = useRef<Set<number>>(new Set());
   const rafRef = useRef<number | null>(null);
   const onArriveRef = useRef(onCoinArrive);
   onArriveRef.current = onCoinArrive;
+  const cachedTargetRef = useRef<{ tx: number; ty: number }>({ tx: 0, ty: 24 });
+
+  useEffect(() => {
+    const refreshTarget = () => {
+      const targetEl = document.querySelector('[data-gold-target="true"]') as HTMLElement | null;
+      const rect = targetEl?.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        cachedTargetRef.current = {
+          tx: rect.left + rect.width / 2,
+          ty: rect.top + rect.height / 2,
+        };
+      }
+    };
+    window.addEventListener('resize', refreshTarget);
+    return () => window.removeEventListener('resize', refreshTarget);
+  }, []);
 
   useEffect(() => {
     if (!coinBursts || coinBursts.length === 0) return;
@@ -379,6 +410,7 @@ const GoldFlyOverlay: React.FC<{
     const targetRect = targetEl?.getBoundingClientRect();
     const tx = targetRect ? targetRect.left + targetRect.width / 2 : arenaRect.left + arenaRect.width * 0.6;
     const ty = targetRect ? targetRect.top + targetRect.height / 2 : 24;
+    cachedTargetRef.current = { tx, ty };
 
     const canvasW = (arenaCanvas as HTMLCanvasElement).width || CANVAS_WIDTH;
     const canvasH = (arenaCanvas as HTMLCanvasElement).height || CANVAS_HEIGHT;
@@ -447,10 +479,8 @@ const GoldFlyOverlay: React.FC<{
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, vw, vh);
 
-      const liveTargetEl = document.querySelector('[data-gold-target="true"]') as HTMLElement | null;
-      const liveRect = liveTargetEl?.getBoundingClientRect();
-      const liveTx = liveRect && liveRect.width > 0 ? liveRect.left + liveRect.width / 2 : tx;
-      const liveTy = liveRect && liveRect.height > 0 ? liveRect.top + liveRect.height / 2 : ty;
+      const liveTx = cachedTargetRef.current.tx || tx;
+      const liveTy = cachedTargetRef.current.ty || ty;
 
       let arrivedThisFrame = false;
       const active: FlyingCoin[] = [];
@@ -554,9 +584,9 @@ const GoldFlyOverlay: React.FC<{
       className="pointer-events-none fixed inset-0 z-45 w-full h-full"
     />
   );
-};
+});
 
-export const GameHud: React.FC<GameHudProps> = ({
+export const GameHud: React.FC<GameHudProps> = React.memo(({
   hud,
   difficulty,
   numPlayers,
@@ -577,6 +607,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleMute,
   onPause,
   onOpenControls,
+  controls = DEFAULT_CONTROLS,
   onSwitchTutorialClass,
   onSwitchTutorialWeapon,
   onSwitchPracticeWeapon,
@@ -600,11 +631,21 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [isLandscapeMobile, setIsLandscapeMobile] = useState(false);
   const [fallbackHudSettings, setFallbackHudSettings] = useState<HudSettings>(DEFAULT_HUD_SETTINGS);
   const hudSettings = externalHudSettings || fallbackHudSettings;
-  const updateHudSettings = (patch: Partial<HudSettings>) => {
-    const next = { ...hudSettings, ...patch };
-    if (onChangeHudSettings) onChangeHudSettings(next);
+  const hudSettingsRef = useRef(hudSettings);
+  hudSettingsRef.current = hudSettings;
+  const onChangeHudSettingsRef = useRef(onChangeHudSettings);
+  onChangeHudSettingsRef.current = onChangeHudSettings;
+  const updateHudSettings = useCallback((patch: Partial<HudSettings>) => {
+    const next = { ...hudSettingsRef.current, ...patch };
+    if (onChangeHudSettingsRef.current) onChangeHudSettingsRef.current(next);
     else setFallbackHudSettings(next);
-  };
+  }, []);
+  const handleGoldArrive = useCallback(() => setGoldPulseTick((t) => t + 1), []);
+  const handleChangeMapOpacity = useCallback(
+    (next: number) => updateHudSettings({ mapOpacity: next }),
+    [updateHudSettings]
+  );
+  const handleHideMap = useCallback(() => updateHudSettings({ showMap: false }), [updateHudSettings]);
   const showExtraUi = hudSettings.showExtraUi;
   const showMap = hudSettings.showMap;
   const mapOpacity = hudSettings.mapOpacity;
@@ -721,6 +762,17 @@ export const GameHud: React.FC<GameHudProps> = ({
   const lootBagCount = (localPlayer.lootBag || []).length;
   const bagCount = (localPlayer.scrollBag || []).length;
   const usedBagSlots = lootBagCount + bagCount;
+  const activeKeybinds = localPlayerNum === 2 && !isOnline ? controls.p2 : controls.p1;
+  const bagKeyBadge = formatHudKeyShort(activeKeybinds.bag);
+  const interactKeyBadge = formatHudKeyShort(activeKeybinds.ability);
+  const dashKeyBadge = formatHudKeyShort(activeKeybinds.dash);
+  const skillKeyBadges = [
+    formatHudKeyShort(activeKeybinds.ability),
+    formatHudKeyShort(activeKeybinds.skill2),
+    formatHudKeyShort(activeKeybinds.skill3),
+    formatHudKeyShort(activeKeybinds.skill4),
+  ];
+  const potionKeyBadge = formatHudKeyShort(activeKeybinds.potion);
 
   // Cooldown completion flash detection for Dash, Skills 1..4, and Crimson Flask
   const [flashGen, setFlashGen] = useState<Record<string, number>>({});
@@ -848,7 +900,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       <GoldFlyOverlay
         coinBursts={hud.coinBursts}
         cameraState={hud.cameraState}
-        onCoinArrive={() => setGoldPulseTick((t) => t + 1)}
+        onCoinArrive={handleGoldArrive}
       />
 
       {/* ── VIEWPORT ANNOUNCEMENTS & BOSS SKIP BUTTON ──────────────────── */}
@@ -903,7 +955,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           className={`pointer-events-auto w-full max-w-[1380px] flex items-center justify-between transition-transform ${
             isMobileHud
               ? 'flex-nowrap gap-1 px-1.5 py-0.5 rounded border border-white/10 shadow-none'
-              : 'flex-wrap gap-2 px-2.5 py-1 rounded-md border border-stone-700/85 backdrop-blur-md shadow-xl'
+              : 'flex-wrap gap-2 px-2.5 py-1 rounded-md border border-stone-700/85 shadow-md'
           }`}
           style={{
             ...panelStyle,
@@ -1187,7 +1239,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 style={{
                   width: `${bossPct}%`,
                   background:
-                    hud.bossPhase === 2
+                    hud.bossType === 'invader'
+                      ? 'linear-gradient(90deg, rgba(76,5,25,0.94), rgba(190,18,60,0.95), rgba(251,113,133,0.96))'
+                      : hud.bossPhase === 2
                       ? 'linear-gradient(90deg, rgba(146,64,14,0.9), rgba(220,38,38,0.92), rgba(245,158,11,0.95))'
                       : 'linear-gradient(90deg, rgba(92,10,10,0.88), rgba(153,27,27,0.92), rgba(220,38,38,0.94))',
                 }}
@@ -1280,7 +1334,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                 : hud.bossChannel.kind === 'hunter_mark' ||
                   hud.bossChannel.kind === 'iron_carapace' ||
                   hud.bossChannel.kind === 'obsidian_phalanx' ||
-                  hud.bossChannel.kind === 'blood_curse'
+                  hud.bossChannel.kind === 'blood_curse' ||
+                  hud.bossChannel.kind === 'invader_summons'
                 ? 'bg-rose-950/20 border-rose-400/75 text-rose-100'
                 : 'bg-purple-950/20 border-purple-400/75 text-purple-100'
             }`}
@@ -1300,7 +1355,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                 hud.bossChannel.kind === 'cursed_miasma' ||
                 hud.bossChannel.kind === 'blood_curse' ||
                 hud.bossChannel.kind === 'iron_carapace' ||
-                hud.bossChannel.kind === 'obsidian_phalanx') && (
+                hud.bossChannel.kind === 'obsidian_phalanx' ||
+                hud.bossChannel.kind === 'invader_summons') && (
                 <span className="text-amber-300">
                   {hud.bossChannel.hits}/{hud.bossChannel.hitsNeeded}
                 </span>
@@ -1318,8 +1374,8 @@ export const GameHud: React.FC<GameHudProps> = ({
             floorMap={hud.floorMap}
             opacity={isMobileHud ? Math.min(mapOpacity, 0.72) : mapOpacity}
             compactMobile={isMobileHud}
-            onChangeOpacity={(next) => updateHudSettings({ mapOpacity: next })}
-            onHideMap={() => updateHudSettings({ showMap: false })}
+            onChangeOpacity={handleChangeMapOpacity}
+            onHideMap={handleHideMap}
           />
         </div>
       )}
@@ -1333,7 +1389,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         >
           {showExtraUi && (
             <div
-              className="border border-stone-700/85 rounded-md p-2.5 space-y-2 font-mono-num text-xs backdrop-blur-md shadow-xl"
+              className="border border-stone-700/85 rounded-md p-2.5 space-y-2 font-mono-num text-xs shadow-md"
               style={panelStyle}
             >
               <div className="flex items-center justify-between text-[10px] text-stone-400 uppercase tracking-wider font-bold">
@@ -1365,7 +1421,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {showExtraUi && (
             <div
-              className="border border-stone-700/85 rounded-md p-2.5 space-y-1.5 backdrop-blur-md shadow-xl"
+              className="border border-stone-700/85 rounded-md p-2.5 space-y-1.5 shadow-md"
               style={panelStyle}
             >
               <div className="text-[10px] font-mono-num text-stone-400 uppercase tracking-wider font-bold">
@@ -1398,7 +1454,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {hud.isTeamworkPractice && (
             <div
-              className="border border-cyan-600/75 rounded-md p-2.5 space-y-2 backdrop-blur-md shadow-xl"
+              className="border border-cyan-600/75 rounded-md p-2.5 space-y-2 shadow-md"
               style={panelStyle}
             >
               <div className="flex items-center justify-between gap-1.5 border-b border-stone-800 pb-1.5">
@@ -1449,6 +1505,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     abyss_tether: 'Soul Tether',
                     demon_seal_purge: 'Seal Purge',
                     meteor_soak: 'Meteor Soak',
+                    invader_summons: 'Ward Bouncers',
                     interrupt: 'Rift Shatter',
                   };
                   const pool = activeVariant?.channelPool || ['cursed_floor', 'siege_beam'];
@@ -1506,7 +1563,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                         disabled={isOnline && localPlayer.id !== 1}
                         onClick={() => {
                           setPracticeBossTab(v.bossType);
-                          onSwitchPracticeBoss?.(v.stage, v.id);
+                          onSwitchPracticeBoss?.(
+                            v.stage as 'mechaBoss' | 'voidBoss' | 'oniBoss' | 'eclipseBoss',
+                            v.id
+                          );
                         }}
                         title={`${v.name} — Suggested: ${v.suggestedLabel}`}
                         className={`px-1.5 py-1 rounded border text-[8px] font-mono-num font-bold cursor-pointer disabled:opacity-45 text-left truncate ${
@@ -1529,7 +1589,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {hud.isTutorial && (
             <div
-              className="border border-amber-700/70 rounded-md p-2.5 space-y-2 backdrop-blur-md shadow-xl"
+              className="border border-amber-700/70 rounded-md p-2.5 space-y-2 shadow-md"
               style={panelStyle}
             >
               <div className="flex items-center justify-between gap-2">
@@ -1731,7 +1791,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   type="button"
                   onClick={() => onOpenInventory()}
                   className="relative group pb-1 cursor-pointer focus:outline-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.88)]"
-                  title={`Open Inventory [I] · Bag ${usedBagSlots}/${MAX_INVENTORY_SLOTS} (${lootBagCount} Loot, ${bagCount} Scrolls)${(localPlayer.recallRelics || 0) > 0 ? ` · ${localPlayer.recallRelics} Recall Relic(s)` : ''}`}
+                  title={`Open Inventory [${bagKeyBadge}] · Bag ${usedBagSlots}/${MAX_INVENTORY_SLOTS} (${lootBagCount} Loot, ${bagCount} Scrolls)${(localPlayer.recallRelics || 0) > 0 ? ` · ${localPlayer.recallRelics} Recall Relic(s)` : ''}`}
                 >
                   <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 border-[#8c7047] bg-gradient-to-b from-stone-800/95 to-stone-950/95 flex items-center justify-center shadow-[inset_0_0_10px_rgba(0,0,0,0.8)] group-hover:border-amber-400 transition-colors">
                     <Briefcase className="w-4 h-4 text-amber-300" />
@@ -1745,7 +1805,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </span>
                   )}
                   <span className="absolute bottom-0 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-sm bg-[#161219] border border-[#8c7047] font-mono-num text-[8px] font-bold text-amber-200 leading-none">
-                    I
+                    {bagKeyBadge}
                   </span>
                 </button>
               )}
@@ -1755,13 +1815,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                   type="button"
                   onClick={() => onOpenChest(localPlayer.nearbyChestId!)}
                   className="relative group pb-1 cursor-pointer focus:outline-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.88)]"
-                  title="Inspect / Loot Chest [E]"
+                  title={`Inspect / Loot Chest [${interactKeyBadge}]`}
                 >
                   <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 border-amber-400 bg-gradient-to-b from-amber-900/95 to-stone-950/95 flex items-center justify-center shadow-[0_0_14px_rgba(251,191,36,0.55)]">
                     <PackageOpen className="w-4 h-4 text-amber-200" />
                   </div>
                   <span className="absolute bottom-0 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-sm bg-amber-950 border border-amber-400 font-mono-num text-[8px] font-bold text-amber-200 leading-none">
-                    E
+                    {interactKeyBadge}
                   </span>
                 </button>
               )}
@@ -1771,13 +1831,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                   type="button"
                   onClick={() => onOpenShop()}
                   className="relative group pb-1 cursor-pointer focus:outline-none animate-pulse drop-shadow-[0_4px_10px_rgba(0,0,0,0.88)]"
-                  title="Talk to Broker Vex [E]"
+                  title={`Talk to Broker Vex [${interactKeyBadge}]`}
                 >
                   <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 border-amber-400 bg-gradient-to-b from-amber-900/95 to-stone-950/95 flex items-center justify-center shadow-[0_0_14px_rgba(251,191,36,0.55)]">
                     <Store className="w-4 h-4 text-amber-200" />
                   </div>
                   <span className="absolute bottom-0 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-sm bg-amber-950 border border-amber-400 font-mono-num text-[8px] font-bold text-amber-200 leading-none">
-                    E
+                    {interactKeyBadge}
                   </span>
                 </button>
               )}
@@ -1810,8 +1870,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       ? `Phantom Rush Active: ${localPlayer.assassinUltCharges}x Dash Charges (${(localPlayer.assassinUltTimer || 0).toFixed(1)}s)`
                       : localPlayer.dashReady
                       ? localPlayer.dash2Active && localPlayer.dash2Ready
-                        ? 'Dodge Dash x2 Ready [SPACE]'
-                        : 'Dodge Dash Ready [SPACE]'
+                        ? `Dodge Dash x2 Ready [${dashKeyBadge}]`
+                        : `Dodge Dash Ready [${dashKeyBadge}]`
                       : `Dash Cooldown: ${localPlayer.dashCooldown}s`
                   }
                 >
@@ -1897,7 +1957,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                         : 'bg-[#121015] border-stone-600 text-stone-400'
                     }`}
                   >
-                    SPC
+                    {dashKeyBadge}
                   </span>
                 </div>
 
@@ -1922,10 +1982,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                     const skKey = `skill_${idx}`;
                     const isFlashing = Boolean(flashActive[skKey]);
 
+                    const boundKeyLabel = skillKeyBadges[idx] || sk.keyLabel;
+
                     return (
                       <div
                         key={sk.slot}
-                        title={`${sk.name} [${sk.keyLabel}] — ${sk.desc}${!unlocked ? ' (Find Scroll to unlock)' : ''}`}
+                        title={`${sk.name} [${boundKeyLabel}] — ${sk.desc}${!unlocked ? ' (Find Scroll to unlock)' : ''}`}
                         className="relative pb-1 select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.88)]"
                       >
                         {isFlashing && (
@@ -1993,7 +2055,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                           }`}
                           style={{ borderColor: ready ? accent : undefined }}
                         >
-                          {sk.keyLabel}
+                          {skillKeyBadges[idx] || sk.keyLabel}
                         </span>
                       </div>
                     );
@@ -2018,7 +2080,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onClick={() => onUsePotion?.()}
                   disabled={!potionReady}
                   className={`relative pb-1 focus:outline-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.88)] ${potionReady ? 'cursor-pointer' : 'cursor-default'}`}
-                  title={`Crimson Flask [C] · +45 HP (${localPlayer.potions}/2 charges · 90s CD)`}
+                  title={`Crimson Flask [${potionKeyBadge}] · +45 HP (${localPlayer.potions}/2 charges · 90s CD)`}
                 >
                   {flaskFlashing && (
                     <span
@@ -2081,7 +2143,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                         : 'bg-[#121015] border-stone-600 text-stone-400'
                     }`}
                   >
-                    C
+                    {potionKeyBadge}
                   </span>
                 </button>
               </div>
@@ -2092,4 +2154,4 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
     </div>
   );
-};
+});

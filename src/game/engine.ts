@@ -54,6 +54,7 @@ import {
   HeroClassId,
   HollowBeamEffect,
   HudSnapshot,
+  InvaderHandState,
   Knife,
   LeaderboardEntry,
   LOOT_CATALOG,
@@ -192,6 +193,11 @@ export interface GameRuntime {
   eclipseSyncTimer: number;
   eclipseTetherTimer: number;
   eclipseSanctuaryActive: boolean;
+  floorRoomsVisitedCount: number;
+  invaderSpawnedThisFloor: boolean;
+  invaderHands: InvaderHandState[];
+  invaderEyeAngle: number;
+  invaderEyeCharge: number;
   medkits: Medkit[];
   relics: RelicDrop[];
   dustParticles: Particle[];
@@ -471,6 +477,8 @@ function createPlayer(
     dashDirX: 0,
     dashDirY: 1,
     animTime: Math.random() * 10,
+    attackAnimTimer: 0,
+    hurtAnimTimer: 0,
     cleanDodgeFailed: false,
     cosmeticId,
     skillEffectId,
@@ -653,8 +661,14 @@ export function createInitialGameRuntime(params: {
   activePlayerIds?: PlayerId[];
   cheats?: CheatsConfig;
 }): GameRuntime {
-  const activeCheats: CheatsConfig = { ...DEFAULT_CHEATS, ...(params.cheats || {}) };
-  const anyCheat = Object.values(activeCheats).some(Boolean);
+  const soloCheatsAllowed =
+    !params.isLocalCoop &&
+    params.numPlayers <= 1 &&
+    (!params.activePlayerIds || params.activePlayerIds.length <= 1);
+  const activeCheats: CheatsConfig = soloCheatsAllowed
+    ? { ...DEFAULT_CHEATS, ...(params.cheats || {}) }
+    : { ...DEFAULT_CHEATS };
+  const anyCheat = soloCheatsAllowed && Object.values(activeCheats).some(Boolean);
   const diffSettings = DIFFICULTY_SETTINGS[params.difficulty];
   const isTutorial = params.mode === 'tutorial';
   const isTeamworkPractice = params.mode === 'teamwork_practice';
@@ -776,6 +790,11 @@ export function createInitialGameRuntime(params: {
     eclipseSyncTimer: 0,
     eclipseTetherTimer: 0,
     eclipseSanctuaryActive: false,
+    floorRoomsVisitedCount: 0,
+    invaderSpawnedThisFloor: false,
+    invaderHands: [],
+    invaderEyeAngle: Math.PI / 2,
+    invaderEyeCharge: 0,
     medkits: [],
     relics: [],
     coinBursts: [],
@@ -919,10 +938,35 @@ function applyCheatAllRelics(rt: GameRuntime) {
   });
 }
 
+export function isLootBlockedByCheats(rt: GameRuntime): boolean {
+  return Boolean(rt.cheatsUsed || Object.values(rt.cheats).some(Boolean));
+}
+
+function purgePartyLootIfCheated(rt: GameRuntime) {
+  if (!isLootBlockedByCheats(rt)) return;
+  rt.players.forEach((pl) => {
+    if (pl.lootBag.length > 0) pl.lootBag = [];
+  });
+  rt.lootDrops = rt.lootDrops.filter((ld) => Boolean(ld.recallRelic));
+  rt.chests.forEach((ch) => {
+    if (ch.entries && ch.entries.length > 0) {
+      ch.entries = ch.entries.filter((e) => e.kind !== 'loot');
+    }
+  });
+}
+
 export function setRuntimeCheats(rt: GameRuntime, cheats: CheatsConfig) {
+  const canCheatSolo =
+    !rt.isLocalCoop &&
+    rt.players.filter((pl) => pl.state !== 'spectator' && !pl.isBot).length <= 1;
+  if (!canCheatSolo) {
+    rt.cheats = { ...DEFAULT_CHEATS };
+    return;
+  }
   rt.cheats = { ...cheats };
   if (Object.values(cheats).some(Boolean)) {
     rt.cheatsUsed = true;
+    purgePartyLootIfCheated(rt);
   }
   if (cheats.allRelics) {
     applyCheatAllRelics(rt);
@@ -936,6 +980,7 @@ export function setRuntimeCheats(rt: GameRuntime, cheats: CheatsConfig) {
 
 export function cheatHealParty(rt: GameRuntime) {
   rt.cheatsUsed = true;
+  purgePartyLootIfCheated(rt);
   rt.medkitInventoryCount += 10;
   rt.players.forEach((p) => {
     if (p.state === 'spectator') return;
@@ -952,6 +997,7 @@ export function cheatHealParty(rt: GameRuntime) {
 
 export function cheatClearOrExpose(rt: GameRuntime) {
   rt.cheatsUsed = true;
+  purgePartyLootIfCheated(rt);
   rt.enemies = [];
   rt.bossProjectiles = [];
   rt.telegraphLines = [];
@@ -971,7 +1017,51 @@ export function cheatClearOrExpose(rt: GameRuntime) {
 
 export function cheatWarpBoss(rt: GameRuntime, stage: StageKey) {
   rt.cheatsUsed = true;
+  purgePartyLootIfCheated(rt);
   transitionToStage(rt, stage);
+}
+
+export function adminSpawnInvader(rt: GameRuntime) {
+  rt.cheatsUsed = true;
+  purgePartyLootIfCheated(rt);
+  triggerInvaderAmbush(rt, true);
+}
+
+export function adminUnlockAllSkillsAndLoot(rt: GameRuntime) {
+  rt.cheatsUsed = true;
+  purgePartyLootIfCheated(rt);
+  const fallbackWeapons: WeaponClassId[] = [
+    'warrior_greatsword',
+    'assassin_blades',
+    'tank_shield',
+    'holy_staff',
+    'ranger_bow',
+  ];
+  rt.players.forEach((p, idx) => {
+    if (p.state === 'spectator') return;
+    p.state = 'alive';
+    p.hp = p.maxHp;
+    p.hasShield = true;
+    p.hasKnife = true;
+    p.potions = 2;
+    p.potionCooldownTimer = 0;
+    p.coins += 5000;
+    p.recallRelics = Math.max(3, p.recallRelics || 0);
+    if (p.weapon === 'none') {
+      equipWeapon(rt, p, fallbackWeapons[idx % fallbackWeapons.length]);
+    }
+    WEAPONS_CATALOG.forEach((w) => {
+      p.learnedSkills[w.id] = [1, 2, 3, 4];
+      p.skillLevels = p.skillLevels || {};
+      p.skillLevels[w.id] = [5, 5, 5, 5];
+    });
+    p.unlockedSkillTier = 4;
+    p.skillCooldowns = [0, 0, 0, 0];
+    p.abilityCooldownTimer = 0;
+    p.abilityReady = true;
+    addFloatingText(rt, p.x + p.size / 2, p.y - 22, 'ADMIN: MAX SKILLS & 5000g!', '#fbbf24', 1.25);
+  });
+  soundEngine.playBoonSelect();
 }
 
 export function skipBossIntro(rt: GameRuntime) {
@@ -997,8 +1087,11 @@ export function skipBossIntro(rt: GameRuntime) {
   b.entryPhase = 1;
   b.shakeIntensity = 0;
   b.state = 'idle';
-  b.stateTimer = 1.6;
+  b.stateTimer = rt.bossType === 'invader' ? 0.75 : 1.6;
   b.attackLabel = '';
+  if (rt.bossType === 'invader' && !rt.enemies.some((e) => e.bladeOnly)) {
+    spawnInvaderBouncers(rt, b.phase === 2);
+  }
   soundEngine.stopBossIntroAudio();
   soundEngine.playUiClick();
 }
@@ -1330,6 +1423,7 @@ export function getBossTeamworkPool(bossType: BossType, variantId?: BossVariantI
   if (bossType === 'mecha') return ['cursed_floor', 'siege_beam'];
   if (bossType === 'void') return ['hunter_mark', 'gravity_storm', 'abyss_tether'];
   if (bossType === 'oni') return ['cursed_floor', 'demon_seal_purge', 'meteor_soak'];
+  if (bossType === 'invader') return ['invader_summons'];
   return ['meteor_soak', 'siege_beam', 'interrupt'];
 }
 
@@ -2197,6 +2291,16 @@ function updateBossCounterChannel(rt: GameRuntime, dt: number) {
       b.channelSafeX = target.x + target.size / 2;
       b.channelSafeY = target.y + target.size / 2;
     }
+  } else if (b.channelKind === 'invader_summons') {
+    const remainingBladeOnly = rt.enemies.filter((e) => e.bladeOnly).length;
+    const totalNeeded = Math.max(1, b.channelHitsNeeded || 3);
+    b.channelHits = Math.max(0, totalNeeded - remainingBladeOnly);
+    if (remainingBladeOnly === 0) {
+      shatterInvaderWard(rt);
+      return;
+    }
+    b.channelTimer = Math.max(2.0, prevTimer - dt);
+    return;
   }
 
   b.channelTimer = Math.max(0, prevTimer - dt);
@@ -2849,6 +2953,12 @@ export function advanceTutorialStep(rt: GameRuntime) {
   showPhaseAnnounce(rt, titles[rt.tutorialStep] || 'TRAINING DRILL', '#fbbf24', 2.6);
 }
 
+function swapRemove<T>(arr: T[], idx: number): void {
+  const last = arr.length - 1;
+  if (idx !== last) arr[idx] = arr[last];
+  arr.pop();
+}
+
 function pushBossProj(rt: GameRuntime, proj: BossProjectile) {
   const cap =
     rt.difficulty === 'cataclysm' ? 280 : rt.difficulty === 'hard' ? 210 : MAX_BOSS_PROJECTILES;
@@ -2859,7 +2969,7 @@ function pushBossProj(rt: GameRuntime, proj: BossProjectile) {
 }
 
 function addParticle(rt: GameRuntime, p: Particle) {
-  if (rt.dustParticles.length >= MAX_PARTICLES) rt.dustParticles.shift();
+  if (rt.dustParticles.length >= MAX_PARTICLES) return;
   rt.dustParticles.push(p);
 }
 
@@ -3521,6 +3631,10 @@ export function claimChestEntry(
   if (entry.claimed) return { ok: false, reason: 'already_claimed' };
 
   if (entry.kind === 'loot' && entry.lootItem) {
+    if (isLootBlockedByCheats(rt)) {
+      addFloatingText(rt, p.x + p.size / 2, p.y - 18, 'CHEATS ACTIVE · NO LOOT!', '#f43f5e', 1.15);
+      return { ok: false, reason: 'not_found' };
+    }
     if (!canAddLootToBag(p, entry.lootItem)) {
       if (swapDropLootUid === undefined) {
         return { ok: false, reason: 'bag_full' };
@@ -3912,59 +4026,58 @@ function populateChestEntries(rt: GameRuntime, ch: ChestDrop) {
     }
   }
 
-  // 3. Shared Sellable Loot Pool: partyCount * baseLootPerPlayer, divided evenly among players;
-  // Mythical & rare drops go to random individual players (Mythical Chest drops lots of loot!)
-  const baseLootPerPlayer =
-    ch.rarity === 'mythical'
-      ? 10 + Math.floor(Math.random() * 4) // 10-13 per player -> 20-26 in 2P, 30-39 in 3P!
-      : ch.rarity === 'legendary'
-      ? 6 + Math.floor(Math.random() * 3) // 6-8 per player
-      : ch.rarity === 'epic'
-      ? 5 + Math.floor(Math.random() * 2) // 5-6 per player
-      : 4 + Math.floor(Math.random() * 2); // 4-5 per player
+  // 3. Shared Sellable Loot Pool (suppressed completely when Cheats are active/used)
+  if (!isLootBlockedByCheats(rt)) {
+    const baseLootPerPlayer =
+      ch.rarity === 'mythical'
+        ? 10 + Math.floor(Math.random() * 4) // 10-13 per player -> 20-26 in 2P, 30-39 in 3P!
+        : ch.rarity === 'legendary'
+        ? 6 + Math.floor(Math.random() * 3) // 6-8 per player
+        : ch.rarity === 'epic'
+        ? 5 + Math.floor(Math.random() * 2) // 5-6 per player
+        : 4 + Math.floor(Math.random() * 2); // 4-5 per player
 
-  const totalLootCount = baseLootPerPlayer * partyCount;
-  const rolledLoots: LootItem[] = [];
-  for (let i = 0; i < totalLootCount; i++) {
-    const lr = rollLootRarityForChest(ch.rarity, rt.difficulty);
-    rolledLoots.push(createLootItemFromTemplate(rt, lr));
-  }
-
-  // Put rarest loot first so random assignment distributes any Mythical/Legendary jackpot cleanly to a random player,
-  // then round-robin fills every player equally up to baseLootPerPlayer items!
-  rolledLoots.sort((a, b) => LOOT_RARITY_META[b.rarity].order - LOOT_RARITY_META[a.rarity].order);
-  const assignCounts: Record<number, number> = {};
-  for (const pl of shuffledParty) assignCounts[pl.id] = 0;
-
-  let rrIdx = Math.floor(Math.random() * partyCount);
-  for (const lootItem of rolledLoots) {
-    let chosen: Player | undefined;
-    if (lootItem.rarity === 'mythical' || lootItem.rarity === 'legendary') {
-      const eligible = shuffledParty.filter((pl) => assignCounts[pl.id] < baseLootPerPlayer);
-      if (eligible.length > 0) {
-        chosen = eligible[Math.floor(Math.random() * eligible.length)];
-      }
+    const totalLootCount = baseLootPerPlayer * partyCount;
+    const rolledLoots: LootItem[] = [];
+    for (let i = 0; i < totalLootCount; i++) {
+      const lr = rollLootRarityForChest(ch.rarity, rt.difficulty);
+      rolledLoots.push(createLootItemFromTemplate(rt, lr));
     }
-    if (!chosen) {
-      for (let step = 0; step < partyCount; step++) {
-        const cand = shuffledParty[(rrIdx + step) % partyCount];
-        if (assignCounts[cand.id] < baseLootPerPlayer) {
-          chosen = cand;
-          rrIdx = (rrIdx + step + 1) % partyCount;
-          break;
+
+    rolledLoots.sort((a, b) => LOOT_RARITY_META[b.rarity].order - LOOT_RARITY_META[a.rarity].order);
+    const assignCounts: Record<number, number> = {};
+    for (const pl of shuffledParty) assignCounts[pl.id] = 0;
+
+    let rrIdx = Math.floor(Math.random() * partyCount);
+    for (const lootItem of rolledLoots) {
+      let chosen: Player | undefined;
+      if (lootItem.rarity === 'mythical' || lootItem.rarity === 'legendary') {
+        const eligible = shuffledParty.filter((pl) => assignCounts[pl.id] < baseLootPerPlayer);
+        if (eligible.length > 0) {
+          chosen = eligible[Math.floor(Math.random() * eligible.length)];
         }
       }
+      if (!chosen) {
+        for (let step = 0; step < partyCount; step++) {
+          const cand = shuffledParty[(rrIdx + step) % partyCount];
+          if (assignCounts[cand.id] < baseLootPerPlayer) {
+            chosen = cand;
+            rrIdx = (rrIdx + step + 1) % partyCount;
+            break;
+          }
+        }
+      }
+      const finalOwner = chosen || shuffledParty[rrIdx % partyCount];
+      assignCounts[finalOwner.id] = (assignCounts[finalOwner.id] || 0) + 1;
+      entries.push({
+        id: rt.nextUid++,
+        ownerId: finalOwner.id,
+        ownerName: finalOwner.name || `P${finalOwner.id}`,
+        kind: 'loot',
+        claimed: false,
+        lootItem,
+      });
     }
-    const finalOwner = chosen || shuffledParty[rrIdx % partyCount];
-    assignCounts[finalOwner.id] = (assignCounts[finalOwner.id] || 0) + 1;
-    entries.push({
-      id: rt.nextUid++,
-      ownerId: finalOwner.id,
-      ownerName: finalOwner.name || `P${finalOwner.id}`,
-      kind: 'loot',
-      claimed: false,
-      lootItem,
-    });
   }
 
   // 4. Recall Relic (shared chest roll assigned to 1 random player)
@@ -4519,6 +4632,10 @@ function resetFloorWorkspace(rt: GameRuntime, combatStage: StageKey, healBonus: 
   rt.relics = [];
   rt.stageElapsed = 0;
   rt.isBossLevel = false;
+  rt.floorRoomsVisitedCount = 0;
+  rt.invaderSpawnedThisFloor = false;
+  rt.invaderHands = [];
+  rt.invaderEyeCharge = 0;
   rt.arenaWidth = DUNGEON_ARENA_WIDTH;
   rt.arenaHeight = DUNGEON_ARENA_HEIGHT;
   rt.stage = combatStage;
@@ -4630,6 +4747,10 @@ export function advanceToNextLoop(rt: GameRuntime) {
   rt.relics = [];
   rt.stageElapsed = 0;
   rt.isBossLevel = false;
+  rt.floorRoomsVisitedCount = 0;
+  rt.invaderSpawnedThisFloor = false;
+  rt.invaderHands = [];
+  rt.invaderEyeCharge = 0;
   rt.arenaWidth = DUNGEON_ARENA_WIDTH;
   rt.arenaHeight = DUNGEON_ARENA_HEIGHT;
   rt.stage = 'ironDungeon';
@@ -4695,11 +4816,15 @@ function enterDungeonGate(rt: GameRuntime, gate: DungeonGate) {
   if (!targetKey || !rt.floorGrid[targetKey]) return;
 
   const targetRoom = rt.floorGrid[targetKey];
+  const isFirstRoomVisit = !targetRoom.visited;
   rt.currentRoomKey = targetKey;
   rt.roomDepth++;
   rt.roomKind = targetRoom.kind;
   targetRoom.visited = true;
   targetRoom.revealed = true;
+  if (isFirstRoomVisit && targetRoom.kind !== 'boss' && targetRoom.kind !== 'start') {
+    rt.floorRoomsVisitedCount++;
+  }
   Object.values(targetRoom.connections).forEach((nk) => {
     if (nk && rt.floorGrid[nk]) rt.floorGrid[nk].revealed = true;
   });
@@ -4731,6 +4856,8 @@ function enterDungeonGate(rt: GameRuntime, gate: DungeonGate) {
   rt.oniSpiritBombs = [];
   rt.oniShrines = [];
   rt.voidTentacles = [];
+  rt.invaderHands = [];
+  rt.invaderEyeCharge = 0;
   rt.medkits = [];
   rt.relics = [];
   rt.stageElapsed = 0;
@@ -4837,6 +4964,19 @@ function enterDungeonGate(rt: GameRuntime, gate: DungeonGate) {
     rt.relics = [...targetRoom.relics];
     spawnConnectedGates(rt, targetRoom);
     showPhaseAnnounce(rt, `REVISITED · ${targetRoom.label}`, '#94a3b8', 2.0);
+    return;
+  }
+
+  if (
+    rt.isOnlineCampaign &&
+    isFirstRoomVisit &&
+    targetRoom.kind !== 'boss' &&
+    targetRoom.kind !== 'start' &&
+    !rt.invaderSpawnedThisFloor &&
+    rt.floorRoomsVisitedCount >= 4 &&
+    !targetRoom.cleared
+  ) {
+    triggerInvaderAmbush(rt, false);
     return;
   }
 
@@ -5044,7 +5184,8 @@ export function transitionToStage(rt: GameRuntime, targetStage: StageKey) {
     targetStage === 'mechaBoss' ||
     targetStage === 'voidBoss' ||
     targetStage === 'oniBoss' ||
-    targetStage === 'eclipseBoss';
+    targetStage === 'eclipseBoss' ||
+    targetStage === 'invaderBoss';
   rt.arenaWidth = isBossTarget ? BOSS_ARENA_WIDTH : rt.isOnlineCampaign ? DUNGEON_ARENA_WIDTH : CANVAS_WIDTH;
   rt.arenaHeight = isBossTarget ? BOSS_ARENA_HEIGHT : rt.isOnlineCampaign ? DUNGEON_ARENA_HEIGHT : CANVAS_HEIGHT;
   rt.ambientMotes = createAmbientMotes(isBossTarget ? 52 : 28, rt.arenaWidth, rt.arenaHeight);
@@ -5122,7 +5263,7 @@ export function transitionToStage(rt: GameRuntime, targetStage: StageKey) {
 
 function setupBossStage(
   rt: GameRuntime,
-  stage: 'mechaBoss' | 'voidBoss' | 'oniBoss' | 'eclipseBoss',
+  stage: 'mechaBoss' | 'voidBoss' | 'oniBoss' | 'eclipseBoss' | 'invaderBoss',
   forcedVariantId?: BossVariantId
 ) {
   rt.stage = stage;
@@ -5203,7 +5344,15 @@ function setupBossStage(
   const bx = Math.round(rt.arenaWidth / 2 - 58);
   const duoHpMult = getBossHpMult(rt);
   const bossTypeForStage: BossType =
-    stage === 'mechaBoss' ? 'mecha' : stage === 'voidBoss' ? 'void' : stage === 'oniBoss' ? 'oni' : 'eclipse';
+    stage === 'mechaBoss'
+      ? 'mecha'
+      : stage === 'voidBoss'
+      ? 'void'
+      : stage === 'oniBoss'
+      ? 'oni'
+      : stage === 'invaderBoss'
+      ? 'invader'
+      : 'eclipse';
   const stageVariants = BOSS_VARIANTS.filter((v) => v.bossType === bossTypeForStage);
   const chosenVariant =
     (forcedVariantId && stageVariants.find((v) => v.id === forcedVariantId)) ||
@@ -5269,6 +5418,29 @@ function setupBossStage(
       maxWeakenedHits: 4,
       attacksNeeded: isNightmarePlus(rt) ? 3 : 2,
     };
+  } else if (stage === 'invaderBoss') {
+    rt.bossType = 'invader';
+    const hp = Math.round(rt.diffSettings.invaderHP * duoHpMult);
+    const invY = Math.round(rt.arenaHeight * 0.28);
+    rt.boss = {
+      ...createEmptyBoss(),
+      variantId: chosenVariant?.id || 'invader_krax',
+      x: bx - 4,
+      y: invY,
+      targetX: bx - 4,
+      size: 124,
+      health: hp,
+      maxHealth: hp,
+      state: 'comic_intro',
+      stateTimer: 4.8,
+      attackPattern: 'hand_slam',
+      originalY: invY,
+      maxWeakenedHits: 7,
+      attacksNeeded: 2,
+    };
+    rt.invaderEyeAngle = Math.PI / 2;
+    rt.invaderEyeCharge = 0;
+    initInvaderHands(rt);
   } else {
     rt.bossType = 'eclipse';
     const hp = Math.round(rt.diffSettings.eclipseHP * duoHpMult);
@@ -5356,10 +5528,23 @@ function strikeTentacles(rt: GameRuntime, count: number) {
 }
 
 function getRandomAlivePlayer(rt: GameRuntime): Player {
-  const alive = rt.players.filter((p) => p.state === 'alive');
-  if (alive.length > 0) return alive[Math.floor(Math.random() * alive.length)];
-  const active = rt.players.filter((p) => p.state !== 'spectator');
-  return active[0] || rt.players[0];
+  let aliveCount = 0;
+  for (let i = 0; i < rt.players.length; i++) {
+    if (rt.players[i].state === 'alive') aliveCount++;
+  }
+  if (aliveCount > 0) {
+    let pick = Math.floor(Math.random() * aliveCount);
+    for (let i = 0; i < rt.players.length; i++) {
+      if (rt.players[i].state === 'alive') {
+        if (pick === 0) return rt.players[i];
+        pick--;
+      }
+    }
+  }
+  for (let i = 0; i < rt.players.length; i++) {
+    if (rt.players[i].state !== 'spectator') return rt.players[i];
+  }
+  return rt.players[0];
 }
 
 function createDeathEffect(rt: GameRuntime, x: number, y: number, size: number, color: string) {
@@ -5453,6 +5638,7 @@ function damagePlayer(rt: GameRuntime, player: Player, rawDamage = 18) {
     Math.round(rawDamage * (rt.isTutorial ? 0.8 : rt.diffSettings.damageMultiplier * loopDmgMult) * fortifyFactor)
   );
   player.hp = Math.max(0, player.hp - dmg);
+  player.hurtAnimTimer = 0.32;
   player.cleanDodgeFailed = true;
   player.invulnFrames = 0.95;
   rt.stylePoints = Math.max(0, rt.stylePoints - 18);
@@ -5473,7 +5659,7 @@ function damagePlayer(rt: GameRuntime, player: Player, rawDamage = 18) {
     const cy = player.y + player.size / 2;
     rt.energyWaves.push({ x: cx, y: cy, radius: 10, maxRadius: 145, alpha: 0.85, speed: 420, color: '#38bdf8' });
     rt.enemies.forEach((e) => {
-      if (Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 150) {
+      if (!e.bladeOnly && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 150) {
         e.stunTimer = 1.4;
       }
     });
@@ -5673,6 +5859,7 @@ function triggerSkillSlot(rt: GameRuntime, p: Player, slot: 1 | 2 | 3 | 4) {
   const rawCd = p.skillMaxCooldowns[idx] || 14;
   const cd = slot !== 4 && p.berserkTimer > 0 ? Math.max(1.5, Math.round(rawCd * 0.55 * 10) / 10) : rawCd;
   p.skillCooldowns[idx] = cd;
+  p.attackAnimTimer = 0.30;
   if (slot === 1) {
     p.abilityReady = false;
     p.abilityCooldownTimer = cd;
@@ -5868,7 +6055,9 @@ function purgeEnemyEffectsInRadius(
         if (target.enemyId !== undefined) {
           const ei = rt.enemies.findIndex((e) => e.id === target.enemyId);
           if (ei !== -1) {
-            rt.enemies[ei].stunTimer = Math.max(rt.enemies[ei].stunTimer || 0, 1.1);
+            if (!rt.enemies[ei].bladeOnly) {
+              rt.enemies[ei].stunTimer = Math.max(rt.enemies[ei].stunTimer || 0, 1.1);
+            }
             damageEnemy(
               rt,
               ei,
@@ -5923,7 +6112,9 @@ function purgeEnemyEffectsInRadius(
         rt.energyWaves.push({ x: cx, y: cy, radius: 18, maxRadius: 280, alpha: 0.9, speed: 620, color: fxCol('#38bdf8'), effectId: fxId });
         const { purgedCount, cleansedCount } = purgeEnemyEffectsInRadius(rt, sx, sy, 155, 280);
         rt.enemies.forEach((e) => {
-          if (Math.hypot(e.x + e.size / 2 - sx, e.y + e.size / 2 - sy) <= 165) e.stunTimer = Math.max(e.stunTimer || 0, 1.6);
+          if (!e.bladeOnly && Math.hypot(e.x + e.size / 2 - sx, e.y + e.size / 2 - sy) <= 165) {
+            e.stunTimer = Math.max(e.stunTimer || 0, 1.6);
+          }
         });
         const total = purgedCount + cleansedCount;
         addFloatingText(
@@ -5981,7 +6172,7 @@ function purgeEnemyEffectsInRadius(
         for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
           const e = rt.enemies[ei];
           if (e && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 280) {
-            e.stunTimer = Math.max(e.stunTimer || 0, 2.4);
+            if (!e.bladeOnly) e.stunTimer = Math.max(e.stunTimer || 0, 2.4);
             damageEnemy(rt, ei, p.id, domeDmg, Math.PI / 2, fxCol('#22d3ee'));
           }
         }
@@ -6022,7 +6213,7 @@ function purgeEnemyEffectsInRadius(
         for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
           const e = rt.enemies[ei];
           if (e && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 400) {
-            e.stunTimer = 3.8;
+            if (!e.bladeOnly) e.stunTimer = 3.8;
             damageEnemy(rt, ei, p.id, colDmg, Math.PI / 2, fxCol('#38bdf8'));
           }
         }
@@ -6542,7 +6733,9 @@ function purgeEnemyEffectsInRadius(
       rt.energyWaves.push({ x: cx, y: cy, radius: 18, maxRadius: 280, alpha: 0.9, speed: 620, color: fxCol('#38bdf8'), effectId: fxId });
       const { purgedCount, cleansedCount } = purgeEnemyEffectsInRadius(rt, sx, sy, 155, 280);
       rt.enemies.forEach((e) => {
-        if (Math.hypot(e.x + e.size / 2 - sx, e.y + e.size / 2 - sy) <= 165) e.stunTimer = Math.max(e.stunTimer || 0, 1.6);
+        if (!e.bladeOnly && Math.hypot(e.x + e.size / 2 - sx, e.y + e.size / 2 - sy) <= 165) {
+          e.stunTimer = Math.max(e.stunTimer || 0, 1.6);
+        }
       });
       const total = purgedCount + cleansedCount;
       addFloatingText(rt, cx, p.y - 16, total > 0 ? `VANGUARD BULWARK 4s (PURGED ${total})` : 'VANGUARD BULWARK (280px SHIELD)!', '#38bdf8', 1.15);
@@ -6589,7 +6782,7 @@ function purgeEnemyEffectsInRadius(
       });
       const { purgedCount } = purgeEnemyEffectsInRadius(rt, cx, cy, 265, 265);
       rt.enemies.forEach((e) => {
-        if (Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 265) e.stunTimer = 2.2;
+        if (!e.bladeOnly && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 265) e.stunTimer = 2.2;
       });
       if (rt.isBossLevel && rt.boss.health > 0 && rt.boss.state !== 'comic_intro' && rt.boss.state !== 'dead' && rt.boss.state !== 'phase_transition') {
         if (Math.hypot(rt.boss.x + rt.boss.size / 2 - cx, rt.boss.y + rt.boss.size / 2 - cy) <= 270) {
@@ -6623,7 +6816,7 @@ function purgeEnemyEffectsInRadius(
         if (ally.state === 'alive' && Math.hypot(ally.x - p.x, ally.y - p.y) <= 320) ally.hasShield = true;
       });
       rt.enemies.forEach((e) => {
-        if (Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 360) e.stunTimer = 3.2;
+        if (!e.bladeOnly && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 360) e.stunTimer = 3.2;
       });
       if (rt.isBossLevel && rt.boss.health > 0 && rt.boss.state !== 'comic_intro' && rt.boss.state !== 'dead' && rt.boss.state !== 'phase_transition') {
         if (Math.hypot(rt.boss.x + rt.boss.size / 2 - cx, rt.boss.y + rt.boss.size / 2 - cy) <= 365) {
@@ -6942,6 +7135,8 @@ function updatePlayer(
 ) {
   if (p.state !== 'alive') return;
   p.animTime += dt;
+  if (p.attackAnimTimer && p.attackAnimTimer > 0) p.attackAnimTimer = Math.max(0, p.attackAnimTimer - dt);
+  if (p.hurtAnimTimer && p.hurtAnimTimer > 0) p.hurtAnimTimer = Math.max(0, p.hurtAnimTimer - dt);
   if (p.postDashInvulnerability > 0) p.postDashInvulnerability -= dt;
   if (p.invulnFrames > 0) p.invulnFrames -= dt;
   if (p.overdriveTimer > 0) p.overdriveTimer -= dt;
@@ -7019,32 +7214,52 @@ function updatePlayer(
     p.dash2Ready = true;
   }
 
-  const isLocalP2 = Boolean(rt.isLocalCoop && p.id === 2);
   const allowArrowMirror = rt.numPlayers === 1 || (!rt.isLocalCoop && usesWeaponSystem(rt));
-  const upPressed = !!keys[controls.up] || (allowArrowMirror && !touchInput && !!keys['arrowup']);
-  const downPressed = !!keys[controls.down] || (allowArrowMirror && !touchInput && !!keys['arrowdown']);
-  const leftPressed = !!keys[controls.left] || (allowArrowMirror && !touchInput && !!keys['arrowleft']);
-  const rightPressed = !!keys[controls.right] || (allowArrowMirror && !touchInput && !!keys['arrowright']);
+  const mirrorAllowed = (mirrorKey: string, actionKey: string): boolean => {
+    if (!allowArrowMirror || touchInput) return false;
+    const boundElsewhere =
+      controls.up === mirrorKey ||
+      controls.down === mirrorKey ||
+      controls.left === mirrorKey ||
+      controls.right === mirrorKey ||
+      controls.dash === mirrorKey ||
+      controls.ability === mirrorKey ||
+      controls.skill2 === mirrorKey ||
+      controls.skill3 === mirrorKey ||
+      controls.skill4 === mirrorKey ||
+      controls.potion === mirrorKey ||
+      controls.bag === mirrorKey;
+    return !boundElsewhere || actionKey === mirrorKey;
+  };
+  const upPressed = !!keys[controls.up] || (mirrorAllowed('arrowup', controls.up) && !!keys['arrowup']);
+  const downPressed = !!keys[controls.down] || (mirrorAllowed('arrowdown', controls.down) && !!keys['arrowdown']);
+  const leftPressed = !!keys[controls.left] || (mirrorAllowed('arrowleft', controls.left) && !!keys['arrowleft']);
+  const rightPressed = !!keys[controls.right] || (mirrorAllowed('arrowright', controls.right) && !!keys['arrowright']);
   const dashPressed =
     !!keys[controls.dash] ||
     !!touchInput?.dash ||
-    (allowArrowMirror && !touchInput && (!!keys['shift'] || !!keys['enter']));
+    (mirrorAllowed('shift', controls.dash) && !!keys['shift']) ||
+    (mirrorAllowed('enter', controls.dash) && !!keys['enter']);
   const abilityPressed =
     !!keys[controls.ability] ||
     !!touchInput?.ability ||
-    (allowArrowMirror && !touchInput && !!keys['1']);
+    (mirrorAllowed('1', controls.ability) && !!keys['1']);
   const skill2Pressed =
     !!touchInput?.skill2 ||
-    (isLocalP2 ? !!keys['.'] : !!keys['q'] || !!keys['2']);
+    !!keys[controls.skill2] ||
+    (mirrorAllowed('2', controls.skill2) && !!keys['2']);
   const skill3Pressed =
     !!touchInput?.skill3 ||
-    (isLocalP2 ? !!keys[';'] : !!keys['r'] || !!keys['3']);
+    !!keys[controls.skill3] ||
+    (mirrorAllowed('3', controls.skill3) && !!keys['3']);
   const skill4Pressed =
     !!touchInput?.skill4 ||
-    (isLocalP2 ? !!keys["'"] : !!keys['f'] || !!keys['4']);
+    !!keys[controls.skill4] ||
+    (mirrorAllowed('4', controls.skill4) && !!keys['4']);
   const potionPressed =
     !!touchInput?.usePotion ||
-    (isLocalP2 ? !!keys['p'] : !!keys['c'] || !!keys['h']);
+    !!keys[controls.potion] ||
+    (mirrorAllowed('h', controls.potion) && !!keys['h']);
 
   if (p.sealed) {
     if (!rt.isBossLevel || rt.boss.health <= 0 || rt.boss.state === 'dead') {
@@ -7478,7 +7693,20 @@ function handleBossHit(
     }
   }
 
+  const invaderWardActive =
+    rt.bossType === 'invader' && rt.enemies.some((e) => e.bladeOnly) && !rt.cheats.oneHitKill;
+  if (invaderWardActive && !consumeKnife) {
+    soundEngine.playArmorClang();
+    if (!rt.floatingTexts.some((ft) => ft.text === 'WARD ACTIVE! SLICE BOUNCERS!' && ft.lifetime > 0.6)) {
+      addFloatingText(rt, cx, cy - 38, 'WARD ACTIVE! SLICE BOUNCERS!', '#f43f5e', 1.15);
+    }
+    return 'hit';
+  }
+
   let dmg = isWeakened ? baseDmg * 2 : baseDmg;
+  if (invaderWardActive) {
+    dmg = 1;
+  }
   if (bowCoreBonus) {
     dmg *= 3;
   }
@@ -7489,6 +7717,8 @@ function handleBossHit(
     dmg = Math.max(dmg, b.health);
   }
   b.health = Math.max(0, b.health - dmg);
+  b.flashIntensity = 1;
+  player.attackAnimTimer = consumeKnife ? 0.28 : 0.22;
   if (isWeakened) {
     b.weakenedHits++;
   }
@@ -7544,6 +7774,8 @@ function handleBossHit(
       ? '#c084fc'
       : rt.bossType === 'eclipse'
       ? '#fbbf24'
+      : rt.bossType === 'invader'
+      ? '#f43f5e'
       : '#f97316';
 
   for (let i = 0; i < 12; i++) {
@@ -7566,6 +7798,8 @@ function handleBossHit(
       ? rt.diffSettings.phase2HP
       : rt.bossType === 'eclipse'
       ? rt.diffSettings.eclipsePhase2HP
+      : rt.bossType === 'invader'
+      ? Math.round(rt.diffSettings.invaderHP * 0.5)
       : rt.diffSettings.oniPhase2HP) * duoHpMult;
 
   if (b.health > 0 && b.health <= p2Threshold && b.phase === 1) {
@@ -7607,6 +7841,8 @@ function handleBossHit(
         ? '#c084fc'
         : rt.bossType === 'eclipse'
         ? '#fbbf24'
+        : rt.bossType === 'invader'
+        ? '#f43f5e'
         : '#fb923c';
 
     for (let i = 0; i < 28; i++) {
@@ -7644,6 +7880,11 @@ function handleBossHit(
       });
       rt.energyWaves.push({ x: cx, y: cy, radius: 10, maxRadius: 580, alpha: 0.92, speed: 340, color: '#fbbf24' });
       rt.energyWaves.push({ x: cx, y: cy, radius: 10, maxRadius: 460, alpha: 0.85, speed: 280, color: '#38bdf8' });
+    } else if (rt.bossType === 'invader') {
+      showPhaseAnnounce(rt, 'DREAD WARDEN UNCHAINED · PHASE II!', '#f43f5e', 2.6);
+      rt.invaderEyeCharge = 0;
+      initInvaderHands(rt);
+      rt.energyWaves.push({ x: cx, y: cy, radius: 10, maxRadius: 560, alpha: 0.92, speed: 360, color: '#f43f5e' });
     } else {
       showPhaseAnnounce(rt, 'SHOGUN WRATH UNLEASHED · PHASE II', '#fb923c', 2.6);
       rt.players.forEach((p) => {
@@ -7761,6 +8002,12 @@ function triggerBossVoice(rt: GameRuntime, pattern: string) {
     solar_lunar_nova: ['Solar flare and lunar tide!', 'Dance in the eclipse!'],
     eclipse_cross_sweep: ['Cross-blades of twilight!', 'Cut through the dusk!'],
     coop_punishment: ['Bond shattered! Witness Eclipse Judgment!', 'Fail together, burn together!', 'Betrayal answered with Cataclysm!'],
+    invader_intro: ['Greedily looting every floor? How pathetic!', 'You dare stall before the Boss? Krax claims your hide!'],
+    hand_slam: ['KNEEL BEFORE MY GAUNTLETS!', 'FLATTENED LIKE VERMIN!', 'FIST OF THE WARDEN!'],
+    eye_laser: ['MY GAZE INCINERATES ALL!', 'NOWHERE TO HIDE FROM MY EYE!', 'OBLIVION OPTIC FIRE!'],
+    summon_bouncers: ['Skills? Cute! Try slicing MY BOUNCERS with BLADES!', 'Arise, Bouncers! Let us see you dance for a Blade!'],
+    invader_summons: ['Slice my Bouncers with BLADE ORBS or your skills hit NOTHING!'],
+    warden_cataclysm: ['NO MORE STALLING! CRUSH AND BURN!', 'WARDEN OVERDRIVE — TREMBLING YET?!'],
   };
   const lines = voiceMap[pattern] || ['Fall to ash!'];
   const line = lines[Math.floor(Math.random() * lines.length)];
@@ -7797,6 +8044,7 @@ function updateMechaBoss(rt: GameRuntime, dt: number) {
   const isP2 = b.phase === 2;
   b.animationTimer += dt;
   b.stateTimer -= dt;
+  if (b.flashIntensity > 0) b.flashIntensity = Math.max(0, b.flashIntensity - dt * 6.5);
   b.pulseSize = 1 + Math.sin(b.animationTimer * 3) * 0.06;
   b.rotationAngle += dt * (isP2 ? 3.5 : 2);
   const cx = b.x + b.size / 2;
@@ -10162,6 +10410,531 @@ function updateEclipseBoss(rt: GameRuntime, dt: number) {
   }
 }
 
+function initInvaderHands(rt: GameRuntime) {
+  const b = rt.boss;
+  const cx = b.x + b.size / 2;
+  const cy = b.y + b.size / 2;
+  rt.invaderHands = [
+    {
+      side: 'left',
+      x: cx - 108,
+      y: cy + 28,
+      startX: cx - 108,
+      startY: cy + 28,
+      targetX: cx - 108,
+      targetY: cy + 28,
+      state: 'idle',
+      timer: 0,
+      maxTimer: 1,
+      slamRadius: 92,
+    },
+    {
+      side: 'right',
+      x: cx + 108,
+      y: cy + 28,
+      startX: cx + 108,
+      startY: cy + 28,
+      targetX: cx + 108,
+      targetY: cy + 28,
+      state: 'idle',
+      timer: 0,
+      maxTimer: 1,
+      slamRadius: 92,
+    },
+  ];
+}
+
+function shatterInvaderWard(rt: GameRuntime) {
+  const b = rt.boss;
+  if (b.health <= 0 || b.state === 'dead' || b.state === 'phase_transition') return;
+  rt.invaderEyeCharge = 0;
+  rt.enemies = rt.enemies.filter((e) => !e.bladeOnly);
+  triggerBossExposedWindow(rt, 'WARD SHATTERED — USE ALL SKILLS! (2X DMG)');
+  b.maxWeakenedHits = 8;
+  b.stateTimer = Math.max(b.stateTimer, 5.2);
+  rt.bossVoiceLine = 'IMPOSSIBLE! MY WARD — SHATTERED?!';
+  rt.bossVoiceTimer = 2.4;
+}
+
+function spawnInvaderBouncers(rt: GameRuntime, isP2: boolean) {
+  const b = rt.boss;
+  const cx = b.x + b.size / 2;
+  const cy = b.y + b.size / 2;
+  const activeCnt = Math.max(1, rt.players.filter((pl) => pl.state === 'alive').length);
+  const targetCount = Math.min(6, (isP2 ? 5 : 4) + (activeCnt >= 3 ? 1 : 0));
+  const currentBladeOnly = rt.enemies.filter((e) => e.bladeOnly).length;
+  const toSpawn = Math.max(0, targetCount - currentBladeOnly);
+  const { spd: diffSpd } = getDiffScale(rt);
+  for (let i = 0; i < toSpawn; i++) {
+    const ang = ((i + 0.5) / Math.max(1, toSpawn)) * Math.PI * 2 + Math.random() * 0.4;
+    const spawnDist = 118;
+    const sx = Math.max(40, Math.min(rt.arenaWidth - 78, cx + Math.cos(ang) * spawnDist - 18));
+    const sy = Math.max(40, Math.min(rt.arenaHeight - 78, cy + Math.sin(ang) * spawnDist - 18));
+    const moveAng = ang + Math.PI * 0.35 + (Math.random() - 0.5) * 0.4;
+    const moveSpd = (isP2 ? 3.85 : 3.1) * Math.min(1.35, diffSpd);
+    rt.enemies.push({
+      id: rt.nextUid++,
+      type: 'bouncer',
+      x: sx,
+      y: sy,
+      size: 36,
+      speed: moveSpd,
+      dx: Math.cos(moveAng),
+      dy: Math.sin(moveAng),
+      rotation: 0,
+      hp: 1,
+      maxHp: 1,
+      bladeOnly: true,
+      hitFlashTimer: 0,
+      shootTimer: 1.8 + Math.random() * 1.4,
+    });
+  }
+  b.channelKind = 'invader_summons';
+  b.channelTimer = 20;
+  b.channelMaxTimer = 20;
+  b.channelHits = 0;
+  b.channelHitsNeeded = Math.max(1, rt.enemies.filter((e) => e.bladeOnly).length);
+  b.channelLabel = 'WARD ACTIVE · SLICE BOUNCERS WITH BLADES ONLY!';
+  soundEngine.playEnemySpawn();
+  rt.energyWaves.push({ x: cx, y: cy, radius: 18, maxRadius: 360, alpha: 0.92, speed: 480, color: '#f43f5e' });
+  addFloatingText(rt, cx, cy - 58, `${targetCount} BOUNCERS SUMMONED · BLADES ONLY!`, '#f43f5e', 1.25);
+}
+
+function triggerInvaderAmbush(rt: GameRuntime, forced: boolean) {
+  rt.invaderSpawnedThisFloor = true;
+  rt.isBossLevel = true;
+  rt.bossType = 'invader';
+  rt.gates = [];
+  rt.shopItems = [];
+  rt.shopNpc = null;
+  rt.enemies = [];
+  rt.bossProjectiles = [];
+  rt.telegraphLines = [];
+  rt.voidRifts = [];
+  rt.energyWaves = [];
+  rt.oniCursedZones = [];
+  rt.oniSpiritBombs = [];
+  rt.oniShrines = [];
+  rt.eclipseBeacons = [];
+  rt.eclipsePylons = [];
+  rt.eclipsePrison = null;
+  rt.eclipseMirrors = [];
+  rt.bossHitCooldowns = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+
+  if (rt.arenaWidth < 900) {
+    rt.arenaWidth = DUNGEON_ARENA_WIDTH;
+    rt.arenaHeight = DUNGEON_ARENA_HEIGHT;
+  }
+
+  const duoHpMult = getBossHpMult(rt);
+  const hp = Math.round(rt.diffSettings.invaderHP * duoHpMult);
+  const bx = Math.round(rt.arenaWidth / 2 - 62);
+  const by = Math.round(rt.arenaHeight * 0.25);
+
+  rt.boss = {
+    ...createEmptyBoss(),
+    variantId: 'invader_krax',
+    x: bx,
+    y: by,
+    targetX: bx,
+    size: 124,
+    health: hp,
+    maxHealth: hp,
+    state: 'comic_intro',
+    stateTimer: 4.5,
+    attackPattern: 'hand_slam',
+    originalY: by,
+    maxWeakenedHits: 7,
+    attacksNeeded: 2,
+  };
+  rt.invaderEyeAngle = Math.PI / 2;
+  rt.invaderEyeCharge = 0;
+  initInvaderHands(rt);
+  rt.knives = spawnKnivesForPlayers(rt.players, rt.playerColors, rt.arenaWidth, rt.arenaHeight);
+  rt.players.forEach((p) => {
+    if (p.state === 'spectator') return;
+    p.safeZoneClosed = true;
+    p.inSafeZone = false;
+    p.invulnerable = true;
+    p.y = Math.max(p.y, Math.round(rt.arenaHeight * 0.68));
+  });
+  rt.introPlaying = true;
+  rt.introTimer = 0;
+  rt.bossDeadTimer = 0;
+  rt.bossDeadBeat = 0;
+  rt.warningFlash = 0.5;
+  rt.screenShake = Math.max(rt.screenShake, 22);
+  soundEngine.setMusicTrack('invaderBoss', false);
+  soundEngine.playBossCinematicIntro('invader');
+  triggerBossVoice(rt, 'invader_intro');
+  showPhaseAnnounce(
+    rt,
+    forced ? 'ADMIN INVASION · DREAD WARDEN KRAX!' : 'FLOOR GREED PUNISHED · DREAD WARDEN KRAX INVADES!',
+    '#f43f5e',
+    3.6
+  );
+}
+
+function updateInvaderBoss(rt: GameRuntime, dt: number) {
+  const b = rt.boss;
+  b.animationTimer += dt;
+  b.rotationAngle += dt * (b.phase === 2 ? 2.4 : 1.5);
+  if (b.flashIntensity > 0) b.flashIntensity = Math.max(0, b.flashIntensity - dt * 5);
+  if (b.shakeIntensity > 0) b.shakeIntensity = Math.max(0, b.shakeIntensity - dt * 10);
+  b.stateTimer -= dt;
+
+  const isP2 = b.phase === 2;
+  const cx = b.x + b.size / 2;
+  const cy = b.y + b.size / 2;
+  const hasWard = rt.enemies.some((e) => e.bladeOnly);
+  const { spd: diffSpd, pace: diffPace } = getDiffScale(rt);
+  const alivePlayers = rt.players.filter((pl) => pl.state === 'alive');
+  const targetP = alivePlayers.reduce<Player | undefined>((best, pl) => {
+    if (!best) return pl;
+    const dBest = Math.hypot(best.x + best.size / 2 - cx, best.y + best.size / 2 - cy);
+    const dCur = Math.hypot(pl.x + pl.size / 2 - cx, pl.y + pl.size / 2 - cy);
+    return dCur < dBest ? pl : best;
+  }, undefined);
+  if (targetP && b.attackPattern !== 'optic_sweep') {
+    const desiredEye = Math.atan2(targetP.y + targetP.size / 2 - cy, targetP.x + targetP.size / 2 - cx);
+    rt.invaderEyeAngle = desiredEye;
+  }
+
+  if (rt.invaderHands.length < 2) {
+    initInvaderHands(rt);
+  }
+
+  // Update attached/slamming Twin Gauntlets smoothly
+  rt.invaderHands.forEach((h, hIdx) => {
+    const restX = cx + (h.side === 'left' ? -114 : 114) + Math.cos(b.animationTimer * 2.3 + hIdx * Math.PI) * 16;
+    const restY = cy + 28 + Math.sin(b.animationTimer * 2.9 + hIdx * Math.PI) * 14;
+    if (h.state === 'idle') {
+      h.x += (restX - h.x) * Math.min(1, dt * 8.5);
+      h.y += (restY - h.y) * Math.min(1, dt * 8.5);
+    } else if (h.state === 'telegraph') {
+      h.timer -= dt;
+      const liftProgress = Math.max(0, Math.min(1, 1 - h.timer / Math.max(0.01, h.maxTimer)));
+      h.x += (h.targetX - h.x) * Math.min(1, dt * 7.5);
+      h.y += (h.targetY - 125 * Math.sin(liftProgress * Math.PI * 0.7) - h.y) * Math.min(1, dt * 7.5);
+      if (h.timer <= 0) {
+        h.state = 'slam';
+        h.timer = 0.24;
+        h.maxTimer = 0.24;
+        h.x = h.targetX;
+        h.y = h.targetY;
+        rt.screenShake = Math.max(rt.screenShake, 22);
+        soundEngine.playShockwave();
+        rt.energyWaves.push({
+          x: h.targetX,
+          y: h.targetY,
+          radius: 12,
+          maxRadius: h.slamRadius + 65,
+          alpha: 0.95,
+          speed: 560,
+          color: isP2 ? '#f97316' : '#f43f5e',
+        });
+        rt.players.forEach((pl) => {
+          if (pl.state !== 'alive') return;
+          const dist = Math.hypot(pl.x + pl.size / 2 - h.targetX, pl.y + pl.size / 2 - h.targetY);
+          const hittable = !pl.dashImmune && pl.cloakTimer <= 0 && !pl.invulnerable && pl.postDashInvulnerability <= 0 && pl.invulnFrames <= 0;
+          if (hittable && dist <= h.slamRadius) {
+            damagePlayer(rt, pl, isP2 ? 36 : 26);
+          }
+        });
+        const burstCount = isP2 ? 14 : 10;
+        for (let k = 0; k < burstCount; k++) {
+          const ba = (k / burstCount) * Math.PI * 2 + hIdx * 0.22;
+          pushBossProj(rt, {
+            uid: rt.nextUid++,
+            x: h.targetX,
+            y: h.targetY,
+            dx: Math.cos(ba) * (isP2 ? 5.2 : 4.2) * diffSpd,
+            dy: Math.sin(ba) * (isP2 ? 5.2 : 4.2) * diffSpd,
+            size: 14,
+            speed: 1,
+            color: isP2 ? '#fb923c' : '#f43f5e',
+            damage: 17,
+            shape: 'ember',
+          });
+        }
+      }
+    } else if (h.state === 'slam') {
+      h.timer -= dt;
+      if (h.timer <= 0) {
+        h.state = 'recover';
+        h.timer = 0.4;
+        h.maxTimer = 0.4;
+      }
+    } else if (h.state === 'recover') {
+      h.timer -= dt;
+      h.x += (restX - h.x) * Math.min(1, dt * 9.5);
+      h.y += (restY - h.y) * Math.min(1, dt * 9.5);
+      if (h.timer <= 0) {
+        h.state = 'idle';
+        h.timer = 0;
+      }
+    }
+  });
+
+  switch (b.state) {
+    case 'comic_intro':
+      b.pulseSize = 1.05 + Math.sin(b.animationTimer * 8) * 0.08;
+      rt.bossNameReveal = b.stateTimer <= 3.0 && b.stateTimer > 0.2;
+      if (b.stateTimer <= 0) {
+        b.y = b.originalY;
+        b.state = 'idle';
+        b.stateTimer = 0.75;
+        rt.bossNameReveal = false;
+        rt.players.forEach((p) => {
+          if (p.state !== 'spectator') p.invulnerable = false;
+        });
+        if (!rt.enemies.some((e) => e.bladeOnly)) {
+          spawnInvaderBouncers(rt, isP2);
+        }
+      }
+      break;
+
+    case 'phase_transition':
+      b.pulseSize = 1.12 + Math.sin(b.animationTimer * 10) * 0.1;
+      rt.invaderEyeCharge = Math.min(1, rt.invaderEyeCharge + dt * 0.8);
+      if (Math.random() < 0.55) {
+        const a = Math.random() * Math.PI * 2;
+        addParticle(rt, { x: cx, y: cy, dx: Math.cos(a) * 210, dy: Math.sin(a) * 210, alpha: 1, size: 4, color: '#f43f5e' });
+      }
+      if (b.stateTimer <= 0) {
+        rt.invaderEyeCharge = 0;
+        b.state = 'idle';
+        b.stateTimer = 0.85;
+        if (!rt.enemies.some((e) => e.bladeOnly)) {
+          spawnInvaderBouncers(rt, true);
+        }
+      }
+      break;
+
+    case 'idle':
+      b.x += Math.cos(b.animationTimer * 1.65) * (isP2 ? 128 : 88) * dt;
+      b.y = b.originalY + Math.sin(b.animationTimer * 2.1) * (isP2 ? 22 : 12);
+      b.x = Math.max(140, Math.min(rt.arenaWidth - b.size - 140, b.x));
+      if (b.stateTimer <= 0) {
+        const pool = hasWard
+          ? isP2
+            ? ['hand_slam', 'optic_sweep', 'chain_maces', 'warden_cataclysm']
+            : ['hand_slam', 'eye_laser', 'optic_sweep', 'chain_maces']
+          : isP2
+          ? ['summon_bouncers', 'hand_slam', 'optic_sweep', 'chain_maces', 'warden_cataclysm']
+          : ['summon_bouncers', 'hand_slam', 'eye_laser', 'optic_sweep', 'chain_maces'];
+        const nextPattern =
+          !hasWard && b.attacksBeforeVulnerable === 0
+            ? 'summon_bouncers'
+            : pool[Math.floor(Math.random() * pool.length)];
+        b.attackPattern = nextPattern;
+        b.state = 'telegraph';
+        b.stateTimer = (isP2 ? 0.78 : 0.96) / Math.min(1.25, diffPace);
+        const labels: Record<string, string> = {
+          hand_slam: 'WARDEN CRUSHING SLAMS!',
+          eye_laser: 'OPTIC ANNIHILATION VOLLEY!',
+          optic_sweep: 'CRIMSON OPTIC SWEEP!',
+          chain_maces: 'CHAIN-MACE BARRAGE!',
+          summon_bouncers: 'SUMMON BOUNCERS · BLADES ONLY!',
+          warden_cataclysm: 'WARDEN CATACLYSM OVERDRIVE!',
+        };
+        b.attackLabel = labels[nextPattern] || 'DREAD WARDEN ASSAULT!';
+        triggerBossVoice(rt, nextPattern);
+        if (nextPattern === 'eye_laser' || nextPattern === 'optic_sweep' || nextPattern === 'warden_cataclysm') {
+          spawnRailgunTelegraphs(rt, cx, cy, isP2 ? 5 : 3, 0.85 / Math.min(1.25, diffPace));
+        }
+        if (nextPattern === 'optic_sweep' && targetP) {
+          const centerAng = Math.atan2(targetP.y + targetP.size / 2 - cy, targetP.x + targetP.size / 2 - cx);
+          rt.invaderEyeAngle = centerAng - 0.85;
+        }
+      }
+      break;
+
+    case 'telegraph':
+      b.pulseSize = 1 + Math.sin(b.animationTimer * 13) * 0.16;
+      if (b.attackPattern === 'eye_laser' || b.attackPattern === 'optic_sweep' || b.attackPattern === 'warden_cataclysm') {
+        rt.invaderEyeCharge = Math.min(1, rt.invaderEyeCharge + dt * 1.5);
+      }
+      if (b.stateTimer <= 0) {
+        b.state = 'attacking';
+        b.stateTimer = b.attackPattern === 'summon_bouncers' ? 1.25 : isP2 ? 3.25 : 2.95;
+        b.attackTimer = 0;
+        if (b.attackPattern === 'summon_bouncers') {
+          spawnInvaderBouncers(rt, isP2);
+        }
+      }
+      break;
+
+    case 'attacking': {
+      b.attackTimer += dt;
+      b.x += Math.cos(b.animationTimer * 1.85) * (isP2 ? 136 : 96) * dt;
+      b.x = Math.max(120, Math.min(rt.arenaWidth - b.size - 120, b.x));
+
+      if (b.attackPattern === 'hand_slam' || b.attackPattern === 'warden_cataclysm') {
+        const slamIv = isP2 ? 0.92 : 1.1;
+        if (Math.floor(b.attackTimer / slamIv) > Math.floor((b.attackTimer - dt) / slamIv)) {
+          const idleHands = rt.invaderHands.filter((h) => h.state === 'idle');
+          const handsToLaunch = isP2 ? idleHands : idleHands.slice(0, 1);
+          const targets = rt.players.filter((pl) => pl.state === 'alive');
+          handsToLaunch.forEach((h, idx) => {
+            const tp = targets[idx % Math.max(1, targets.length)] || rt.players[0];
+            h.startX = h.x;
+            h.startY = h.y;
+            const leadX = (tp.vx || 0) * 18;
+            const leadY = (tp.vy || 0) * 18;
+            h.targetX = Math.max(70, Math.min(rt.arenaWidth - 70, tp.x + tp.size / 2 + leadX + (idx === 1 ? 48 : 0)));
+            h.targetY = Math.max(90, Math.min(rt.arenaHeight - 70, tp.y + tp.size / 2 + leadY));
+            h.maxTimer = isP2 ? 0.6 : 0.78;
+            h.timer = h.maxTimer;
+            h.slamRadius = isP2 ? 114 : 96;
+            h.state = 'telegraph';
+          });
+        }
+      }
+
+      if (b.attackPattern === 'eye_laser' || b.attackPattern === 'warden_cataclysm') {
+        rt.invaderEyeCharge = 0.65 + Math.sin(b.animationTimer * 18) * 0.35;
+        const laserIv = isP2 ? 0.72 : 0.92;
+        if (Math.floor(b.attackTimer / laserIv) > Math.floor((b.attackTimer - dt) / laserIv)) {
+          spawnRailgunTelegraphs(rt, cx, cy, isP2 ? 5 : 3, isP2 ? 0.72 : 0.88);
+          const fanCount = isP2 ? 11 : 7;
+          for (let fi = 0; fi < fanCount; fi++) {
+            const spread = (fi - (fanCount - 1) / 2) * 0.13;
+            const fa = rt.invaderEyeAngle + spread;
+            pushBossProj(rt, {
+              uid: rt.nextUid++,
+              x: cx,
+              y: cy,
+              dx: Math.cos(fa) * (isP2 ? 6.1 : 5.4) * diffSpd,
+              dy: Math.sin(fa) * (isP2 ? 6.1 : 5.4) * diffSpd,
+              size: 13,
+              speed: 1,
+              color: isP2 ? '#fbbf24' : '#f43f5e',
+              damage: 17,
+              shape: 'shard',
+            });
+          }
+          soundEngine.playBossShoot();
+        }
+      }
+
+      if (b.attackPattern === 'optic_sweep') {
+        rt.invaderEyeCharge = 0.92;
+        rt.invaderEyeAngle += dt * (isP2 ? 1.45 : 1.05);
+        const sweepIv = isP2 ? 0.18 : 0.24;
+        if (Math.floor(b.attackTimer / sweepIv) > Math.floor((b.attackTimer - dt) / sweepIv)) {
+          for (let lane = -1; lane <= 1; lane++) {
+            const la = rt.invaderEyeAngle + lane * 0.22;
+            pushBossProj(rt, {
+              uid: rt.nextUid++,
+              x: cx + Math.cos(la) * 28,
+              y: cy + Math.sin(la) * 28,
+              dx: Math.cos(la) * (isP2 ? 6.6 : 5.8) * diffSpd,
+              dy: Math.sin(la) * (isP2 ? 6.6 : 5.8) * diffSpd,
+              size: 13,
+              speed: 1,
+              color: lane === 0 ? '#fef08a' : '#f43f5e',
+              damage: 16,
+              shape: 'shard',
+            });
+          }
+          if (Math.floor(b.attackTimer / (sweepIv * 3)) > Math.floor((b.attackTimer - dt) / (sweepIv * 3))) {
+            soundEngine.playBossShoot();
+          }
+        }
+        const teleIv = isP2 ? 0.9 : 1.2;
+        if (Math.floor(b.attackTimer / teleIv) > Math.floor((b.attackTimer - dt) / teleIv)) {
+          spawnRailgunTelegraphs(rt, cx, cy, isP2 ? 4 : 2, isP2 ? 0.72 : 0.85);
+        }
+      }
+
+      if (b.attackPattern === 'chain_maces') {
+        const maceIv = isP2 ? 0.72 : 0.95;
+        if (Math.floor(b.attackTimer / maceIv) > Math.floor((b.attackTimer - dt) / maceIv)) {
+          const targets = rt.players.filter((pl) => pl.state === 'alive');
+          rt.invaderHands.forEach((h, hIdx) => {
+            const tp = targets[hIdx % Math.max(1, targets.length)] || rt.players[0];
+            const baseA = Math.atan2(tp.y + tp.size / 2 - h.y, tp.x + tp.size / 2 - h.x);
+            const spreadCount = isP2 ? 3 : 2;
+            for (let si = 0; si < spreadCount; si++) {
+              const ma = baseA + (si - (spreadCount - 1) / 2) * 0.28;
+              pushBossProj(rt, {
+                uid: rt.nextUid++,
+                x: h.x,
+                y: h.y,
+                dx: Math.cos(ma) * (isP2 ? 6.0 : 5.1) * diffSpd,
+                dy: Math.sin(ma) * (isP2 ? 6.0 : 5.1) * diffSpd,
+                size: 16,
+                speed: 1,
+                color: isP2 ? '#fb923c' : '#e11d48',
+                damage: 18,
+                type: 'boomerang',
+                age: 0,
+                turnTime: 0.75,
+                returned: false,
+                shape: 'shard',
+              });
+            }
+          });
+          // Alternating radial core ring
+          const ringN = isP2 ? 12 : 8;
+          const ringOff = b.attackTimer * 1.1;
+          for (let ri = 0; ri < ringN; ri++) {
+            const ra = (ri / ringN) * Math.PI * 2 + ringOff;
+            pushBossProj(rt, {
+              uid: rt.nextUid++,
+              x: cx,
+              y: cy,
+              dx: Math.cos(ra) * 3.8 * diffSpd,
+              dy: Math.sin(ra) * 3.8 * diffSpd,
+              size: 12,
+              speed: 1,
+              color: '#f43f5e',
+              damage: 15,
+              shape: 'ember',
+            });
+          }
+          // Launch 1 gauntlet slam mid-barrage
+          const idleHand = rt.invaderHands.find((h) => h.state === 'idle');
+          if (idleHand && targets.length > 0 && b.attackTimer > 1.1) {
+            const tp = targets[0];
+            idleHand.startX = idleHand.x;
+            idleHand.startY = idleHand.y;
+            idleHand.targetX = Math.max(70, Math.min(rt.arenaWidth - 70, tp.x + tp.size / 2));
+            idleHand.targetY = Math.max(90, Math.min(rt.arenaHeight - 70, tp.y + tp.size / 2));
+            idleHand.maxTimer = isP2 ? 0.65 : 0.82;
+            idleHand.timer = idleHand.maxTimer;
+            idleHand.slamRadius = isP2 ? 105 : 90;
+            idleHand.state = 'telegraph';
+          }
+          soundEngine.playBossShoot();
+        }
+      }
+
+      if (b.attackPattern === 'warden_cataclysm' && !hasWard && b.attackTimer > 1.3 && b.attackTimer < 1.3 + dt * 2) {
+        spawnInvaderBouncers(rt, isP2);
+      }
+
+      if (b.stateTimer <= 0) {
+        rt.invaderEyeCharge = 0;
+        completeBossAttackCycle(rt, isP2);
+      }
+      break;
+    }
+
+    case 'weakened':
+      rt.invaderEyeCharge = 0;
+      b.pulseSize = 0.86 + Math.sin(b.animationTimer * 6) * 0.08;
+      emitBossWeakenedSparks(rt);
+      if (b.stateTimer <= 0 || b.weakenedHits >= b.maxWeakenedHits) {
+        b.state = 'idle';
+        b.stateTimer = 1.1;
+        b.attackLabel = '';
+      }
+      break;
+  }
+}
+
 function pointToSegmentDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -10273,6 +11046,9 @@ export function updateCamera(rt: GameRuntime, dt: number) {
         } else {
           maxZoom = 0.92;
         }
+      } else if (rt.bossType === 'invader') {
+        maxZoom = b.stateTimer > 2.4 ? 0.94 : 0.8;
+        ty = focusY + 20;
       } else {
         if (b.stateTimer > 4.2) {
           const prog = Math.max(0, Math.min(1, (7.4 - b.stateTimer) / 3.2));
@@ -10380,12 +11156,21 @@ function damageEnemy(
   dmg: number,
   fxAngle: number,
   fxColor: string,
-  isCrit = false
+  isCrit = false,
+  fromBladeOrb = false
 ): boolean {
   const e = rt.enemies[enemyIndex];
   if (!e) return false;
   const ecx = e.x + e.size / 2;
   const ecy = e.y + e.size / 2;
+  if (e.bladeOnly && !fromBladeOrb && !rt.cheats.oneHitKill) {
+    e.hitFlashTimer = 0.14;
+    soundEngine.playArmorClang();
+    if (!rt.floatingTexts.some((ft) => ft.text === 'BLADE ONLY!' && ft.lifetime > 0.65)) {
+      addFloatingText(rt, ecx, e.y - 12, 'BLADE ONLY!', '#f43f5e', 1.05);
+    }
+    return false;
+  }
   e.hp = (e.hp ?? 1) - Math.max(1, dmg);
   e.maxHp = e.maxHp ?? 1;
 
@@ -10463,6 +11248,15 @@ function damageEnemy(
     addFloatingText(rt, ecx, ecy - 22, `ELITE LOOT: +${perPlayer}g & +1 FLASK!`, '#fbbf24', 1.2);
     if (Math.random() < 0.08) {
       spawnSkillScroll(rt, ecx, ecy);
+    }
+  }
+
+  if (e.bladeOnly && rt.isBossLevel && rt.bossType === 'invader') {
+    const remaining = rt.enemies.filter((rem) => rem.bladeOnly).length;
+    if (remaining === 0) {
+      shatterInvaderWard(rt);
+    } else {
+      rt.boss.channelHits = Math.max(0, (rt.boss.channelHitsNeeded || remaining) - remaining);
     }
   }
 
@@ -10612,32 +11406,32 @@ export function stepGame(
     }
   }
 
-  // Visual FX updates
+  // Visual FX updates (O(1) swap-remove in reverse loops)
   for (let i = rt.dustParticles.length - 1; i >= 0; i--) {
     const d = rt.dustParticles[i];
     d.x += d.dx * dtS;
     d.y += d.dy * dtS;
     d.alpha -= dt * 1.8;
-    if (d.alpha <= 0) rt.dustParticles.splice(i, 1);
+    if (d.alpha <= 0) swapRemove(rt.dustParticles, i);
   }
   for (let i = rt.slashArcs.length - 1; i >= 0; i--) {
     const a = rt.slashArcs[i];
     a.timer += dt;
     a.alpha = Math.max(0, 1 - a.timer / a.lifetime);
-    if (a.alpha <= 0) rt.slashArcs.splice(i, 1);
+    if (a.alpha <= 0) swapRemove(rt.slashArcs, i);
   }
   for (let i = rt.floatingTexts.length - 1; i >= 0; i--) {
     const f = rt.floatingTexts[i];
     f.y += f.dy * dt;
     f.lifetime -= dt;
     f.alpha = Math.max(0, Math.min(1, f.lifetime / 0.35));
-    if (f.lifetime <= 0) rt.floatingTexts.splice(i, 1);
+    if (f.lifetime <= 0) swapRemove(rt.floatingTexts, i);
   }
   for (let i = rt.energyWaves.length - 1; i >= 0; i--) {
     const w = rt.energyWaves[i];
     w.radius += w.speed * dt;
     w.alpha -= dt * 1.1;
-    if (w.alpha <= 0 || w.radius >= w.maxRadius) rt.energyWaves.splice(i, 1);
+    if (w.alpha <= 0 || w.radius >= w.maxRadius) swapRemove(rt.energyWaves, i);
   }
   for (let i = rt.deathEffects.length - 1; i >= 0; i--) {
     const e = rt.deathEffects[i];
@@ -10645,31 +11439,31 @@ export function stepGame(
     if (e.type === 'shockwave') {
       e.radius = (e.radius || 0) + 230 * dt;
       e.alpha = 1 - e.radius / (e.maxRadius || 80);
-      if (e.radius >= (e.maxRadius || 80)) rt.deathEffects.splice(i, 1);
+      if (e.radius >= (e.maxRadius || 80)) swapRemove(rt.deathEffects, i);
     } else {
       e.x += (e.dx || 0) * dt;
       e.y += (e.dy || 0) * dt;
       e.dy = (e.dy || 0) + 260 * dt;
       e.alpha = Math.max(0, e.lifetime);
-      if (e.lifetime <= 0) rt.deathEffects.splice(i, 1);
+      if (e.lifetime <= 0) swapRemove(rt.deathEffects, i);
     }
   }
   for (let i = rt.comicSlashes.length - 1; i >= 0; i--) {
     const cs = rt.comicSlashes[i];
     cs.timer += dt;
     cs.alpha = Math.max(0, 1 - cs.timer / cs.lifetime);
-    if (cs.alpha <= 0) rt.comicSlashes.splice(i, 1);
+    if (cs.alpha <= 0) swapRemove(rt.comicSlashes, i);
   }
   for (let i = rt.voidRifts.length - 1; i >= 0; i--) {
     const vr = rt.voidRifts[i];
     if (vr.size < vr.maxSize) vr.size = Math.min(vr.maxSize, vr.size + vr.growthRate * dt);
     vr.rotation += dt * 1.4;
     vr.alpha -= dt * 0.28;
-    if (vr.alpha <= 0) rt.voidRifts.splice(i, 1);
+    if (vr.alpha <= 0) swapRemove(rt.voidRifts, i);
   }
   for (let hi = rt.hollowBeams.length - 1; hi >= 0; hi--) {
     rt.hollowBeams[hi].timer -= dt;
-    if (rt.hollowBeams[hi].timer <= 0) rt.hollowBeams.splice(hi, 1);
+    if (rt.hollowBeams[hi].timer <= 0) swapRemove(rt.hollowBeams, hi);
   }
 
   if (rt.introPlaying) return;
@@ -10804,11 +11598,13 @@ export function stepGame(
         if (Math.hypot(ex - z.x, ey - z.y) <= z.radius) {
           const jitterAng = Math.random() * Math.PI * 2;
           const jitterDist = 20 + Math.random() * 14;
-          e.x = Math.max(12, Math.min(rt.arenaWidth - e.size - 12, z.x + Math.cos(jitterAng) * jitterDist - e.size / 2));
-          e.y = Math.max(12, Math.min(rt.arenaHeight - e.size - 12, z.y + Math.sin(jitterAng) * jitterDist - e.size / 2));
-          e.stunTimer = Math.max(e.stunTimer || 0, 2.8);
-          e.chargeState = e.type === 'charger' ? 'roam' : e.chargeState;
-          pulledCount++;
+          if (!e.bladeOnly) {
+            e.x = Math.max(12, Math.min(rt.arenaWidth - e.size - 12, z.x + Math.cos(jitterAng) * jitterDist - e.size / 2));
+            e.y = Math.max(12, Math.min(rt.arenaHeight - e.size - 12, z.y + Math.sin(jitterAng) * jitterDist - e.size / 2));
+            e.stunTimer = Math.max(e.stunTimer || 0, 2.8);
+            e.chargeState = e.type === 'charger' ? 'roam' : e.chargeState;
+            pulledCount++;
+          }
           const pullAng = Math.atan2(z.y - ey, z.x - ex);
           addSlashArc(rt, e.x + e.size / 2, e.y + e.size / 2, pullAng, z.color, 38, vacuumFx);
           damageEnemy(rt, ei, z.ownerId, dmg, pullAng, z.color);
@@ -10947,7 +11743,7 @@ export function stepGame(
           const e = rt.enemies[ei];
           if (!e) continue;
           if (Math.hypot(e.x + e.size / 2 - z.x, e.y + e.size / 2 - z.y) <= z.radius) {
-            e.stunTimer = Math.max(e.stunTimer || 0, 0.75);
+            if (!e.bladeOnly) e.stunTimer = Math.max(e.stunTimer || 0, 0.75);
             if (!hitTarget) hitTarget = { x: e.x + e.size / 2, y: e.y + e.size / 2 };
             damageEnemy(rt, ei, z.ownerId, trapDmg, Math.PI / 2, z.color);
           }
@@ -11059,7 +11855,7 @@ export function stepGame(
         rt.score += shatteredCount * 35;
       }
       rt.enemies.forEach((e) => {
-        if (Math.hypot(e.x + e.size / 2 - pcx, e.y + e.size / 2 - pcy) <= 68) {
+        if (!e.bladeOnly && Math.hypot(e.x + e.size / 2 - pcx, e.y + e.size / 2 - pcy) <= 68) {
           e.stunTimer = 2.2;
         }
       });
@@ -11083,66 +11879,76 @@ export function stepGame(
     pp.x += pp.dx * (dt * 60);
     pp.y += pp.dy * (dt * 60);
     if (pp.lifetime <= 0 || pp.x < -80 || pp.x > rt.arenaWidth + 80 || pp.y < -80 || pp.y > rt.arenaHeight + 80) {
-      rt.playerProjectiles.splice(pi, 1);
+      swapRemove(rt.playerProjectiles, pi);
       continue;
     }
 
     // Hit enemies (multi-HP aware + Assassin 100% Dash Crit scaling + Skill Level scaling)
     const projOwner = rt.players.find((pl) => pl.id === pp.ownerId);
-    const isProjCrit = Boolean(
-      projOwner &&
-        projOwner.critBuffTimer > 0 &&
-        (projOwner.weapon === 'assassin_blades' || (!usesWeaponSystem(rt) && projOwner.heroClass === 'phantom'))
-    );
-    const rawBaseProjDmg =
-      pp.bossDamage ||
-      (pp.kind === 'sniper_arrow'
-        ? 4
-        : pp.kind === 'crescent' || pp.kind === 'cataclysm' || pp.kind === 'ranger_arrow' || pp.kind === 'shadow_kunai'
-        ? 2
-        : 1);
-    const baseProjDmg = resolveWeaponDamageInt(
-      projOwner,
-      rawBaseProjDmg * (pp.skillDamageMult || 1),
-      Boolean(projOwner && projOwner.weapon !== 'none')
-    );
-    const projDmg = isProjCrit ? Math.max(baseProjDmg + 1, Math.round(baseProjDmg * 1.75)) : baseProjDmg;
-    for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
-      const e = rt.enemies[ei];
-      if (!e) continue;
-      if ((e.hitFlashTimer || 0) > 0 && pp.pierce > 2) continue;
-      if (Math.hypot(e.x + e.size / 2 - pp.x, e.y + e.size / 2 - pp.y) < pp.radius + e.size / 2) {
-        damageEnemy(rt, ei, pp.ownerId, projDmg, pp.angle, pp.color, isProjCrit);
-        pp.pierce--;
-        if (pp.pierce <= 0) break;
+    if (rt.enemies.length > 0) {
+      const isProjCrit = Boolean(
+        projOwner &&
+          projOwner.critBuffTimer > 0 &&
+          (projOwner.weapon === 'assassin_blades' || (!usesWeaponSystem(rt) && projOwner.heroClass === 'phantom'))
+      );
+      const rawBaseProjDmg =
+        pp.bossDamage ||
+        (pp.kind === 'sniper_arrow'
+          ? 4
+          : pp.kind === 'crescent' || pp.kind === 'cataclysm' || pp.kind === 'ranger_arrow' || pp.kind === 'shadow_kunai'
+          ? 2
+          : 1);
+      const baseProjDmg = resolveWeaponDamageInt(
+        projOwner,
+        rawBaseProjDmg * (pp.skillDamageMult || 1),
+        Boolean(projOwner && projOwner.weapon !== 'none')
+      );
+      const projDmg = isProjCrit ? Math.max(baseProjDmg + 1, Math.round(baseProjDmg * 1.75)) : baseProjDmg;
+      for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
+        const e = rt.enemies[ei];
+        if (!e) continue;
+        if ((e.hitFlashTimer || 0) > 0 && pp.pierce > 2) continue;
+        if (Math.hypot(e.x + e.size / 2 - pp.x, e.y + e.size / 2 - pp.y) < pp.radius + e.size / 2) {
+          damageEnemy(rt, ei, pp.ownerId, projDmg, pp.angle, pp.color, isProjCrit);
+          pp.pierce--;
+          if (pp.pierce <= 0) break;
+        }
       }
     }
 
     // Hit Oni Shrines & Eclipse Pylons
-    rt.oniShrines.forEach((sh) => {
-      if (sh.active && Math.hypot(sh.x - pp.x, sh.y - pp.y) < pp.radius + sh.size * 0.7) {
-        sh.health--;
-        pp.pierce--;
-        soundEngine.playBossDamaged();
-        if (sh.health <= 0) {
-          sh.active = false;
-          addFloatingText(rt, sh.x, sh.y - 20, 'SHRINE SHATTERED!', '#fbbf24', 1.05);
+    if (pp.pierce > 0 && rt.oniShrines.length > 0) {
+      for (let si = 0; si < rt.oniShrines.length; si++) {
+        const sh = rt.oniShrines[si];
+        if (sh.active && Math.hypot(sh.x - pp.x, sh.y - pp.y) < pp.radius + sh.size * 0.7) {
+          sh.health--;
+          pp.pierce--;
+          soundEngine.playBossDamaged();
+          if (sh.health <= 0) {
+            sh.active = false;
+            addFloatingText(rt, sh.x, sh.y - 20, 'SHRINE SHATTERED!', '#fbbf24', 1.05);
+          }
+          if (pp.pierce <= 0) break;
         }
       }
-    });
+    }
 
-    rt.eclipsePylons.forEach((py) => {
-      if (py.active && Math.hypot(py.x - pp.x, py.y - pp.y) < pp.radius + py.size * 0.85) {
-        py.hp--;
-        pp.pierce--;
-        soundEngine.playBossDamaged();
-        if (py.hp <= 0) {
-          py.active = false;
-          py.rekindleTimer = rt.numPlayers >= 2 ? 3.5 : 0;
-          addFloatingText(rt, py.x, py.y - 24, 'PYLON SHATTERED!', '#fde047', 1.05);
+    if (pp.pierce > 0 && rt.eclipsePylons.length > 0) {
+      for (let pyi = 0; pyi < rt.eclipsePylons.length; pyi++) {
+        const py = rt.eclipsePylons[pyi];
+        if (py.active && Math.hypot(py.x - pp.x, py.y - pp.y) < pp.radius + py.size * 0.85) {
+          py.hp--;
+          pp.pierce--;
+          soundEngine.playBossDamaged();
+          if (py.hp <= 0) {
+            py.active = false;
+            py.rekindleTimer = rt.numPlayers >= 2 ? 3.5 : 0;
+            addFloatingText(rt, py.x, py.y - 24, 'PYLON SHATTERED!', '#fde047', 1.05);
+          }
+          if (pp.pierce <= 0) break;
         }
       }
-    });
+    }
 
     // Hit Sky Battery Turret Nodes with Player Projectiles
     if (
@@ -11218,7 +12024,7 @@ export function stepGame(
     }
 
     if (pp.pierce <= 0) {
-      rt.playerProjectiles.splice(pi, 1);
+      swapRemove(rt.playerProjectiles, pi);
     }
   }
 
@@ -11323,6 +12129,7 @@ export function stepGame(
     if (rt.bossType === 'mecha') updateMechaBoss(rt, dt);
     else if (rt.bossType === 'void') updateVoidBoss(rt, dt);
     else if (rt.bossType === 'eclipse') updateEclipseBoss(rt, dt);
+    else if (rt.bossType === 'invader') updateInvaderBoss(rt, dt);
     else updateOniBoss(rt, dt);
 
     updateBossCounterChannel(rt, dt);
@@ -11489,6 +12296,7 @@ export function stepGame(
   }
 
   // Boss Projectiles + Graze mechanic
+  const hasActiveFrontShield = rt.players.some((pl) => pl.state === 'alive' && pl.frontShieldTimer > 0);
   for (let i = rt.bossProjectiles.length - 1; i >= 0; i--) {
     const proj = rt.bossProjectiles[i];
     if (!proj) continue;
@@ -11510,7 +12318,7 @@ export function stepGame(
       proj.timer = (proj.timer || 0) + dt;
       proj.lifetime = (proj.lifetime || 5) - dt;
       if (proj.lifetime <= 0) {
-        rt.bossProjectiles.splice(i, 1);
+        swapRemove(rt.bossProjectiles, i);
         continue;
       }
       if (proj.timer > (proj.warningTime || 1.7)) proj.armed = true;
@@ -11530,7 +12338,7 @@ export function stepGame(
           }
         });
         if (exploded) {
-          rt.bossProjectiles.splice(i, 1);
+          swapRemove(rt.bossProjectiles, i);
           continue;
         }
       }
@@ -11550,7 +12358,7 @@ export function stepGame(
     } else if (proj.type === 'phantom_clone') {
       proj.lifetime = (proj.lifetime || 0) - dt;
       if (proj.lifetime <= 0) {
-        rt.bossProjectiles.splice(i, 1);
+        swapRemove(rt.bossProjectiles, i);
         continue;
       }
       if (!proj.canDamage) {
@@ -11577,7 +12385,7 @@ export function stepGame(
     }
 
     if (proj.x < -proj.size * 2 || proj.x > rt.arenaWidth + proj.size * 2 || proj.y < -proj.size * 2 || proj.y > rt.arenaHeight + proj.size * 2) {
-      rt.bossProjectiles.splice(i, 1);
+      swapRemove(rt.bossProjectiles, i);
       continue;
     }
 
@@ -11614,13 +12422,13 @@ export function stepGame(
           size: 4,
           color: '#34d399',
         });
-        rt.bossProjectiles.splice(i, 1);
+        swapRemove(rt.bossProjectiles, i);
         continue;
       }
     }
 
     // Tank 4s Frontal Greatshield deletes & purifies incoming enemy projectiles
-    {
+    if (hasActiveFrontShield) {
       const px = proj.x + proj.size / 2;
       const py = proj.y + proj.size / 2;
       const blocker = rt.players.find((pl) => doesFrontShieldInterceptPoint(pl, px, py, proj.size * 0.45));
@@ -11638,12 +12446,13 @@ export function stepGame(
         if (!rt.floatingTexts.some((ft) => ft.text === 'PURIFIED!' && ft.lifetime > 0.65)) {
           addFloatingText(rt, blocker.x + blocker.size / 2, blocker.y - 16, 'PURIFIED!', '#38bdf8', 0.95);
         }
-        rt.bossProjectiles.splice(i, 1);
+        swapRemove(rt.bossProjectiles, i);
         continue;
       }
     }
 
-    for (const player of rt.players) {
+    for (let pi = 0; pi < rt.players.length; pi++) {
+      const player = rt.players[pi];
       if (player.state !== 'alive') continue;
       const isHittable =
         !player.dashImmune &&
@@ -11661,13 +12470,14 @@ export function stepGame(
         player.y + player.size > proj.y
       ) {
         damagePlayer(rt, player, proj.damage ?? 16);
-        rt.bossProjectiles.splice(i, 1);
+        swapRemove(rt.bossProjectiles, i);
         break;
       }
     }
   }
 
   // Enemies
+  const hasHolyGroundZone = rt.skillZones.some((z) => z.kind === 'holy_ground');
   for (let i = rt.enemies.length - 1; i >= 0; i--) {
     const e = rt.enemies[i];
     if (!e) continue;
@@ -11680,11 +12490,13 @@ export function stepGame(
     } else {
       e.rotation += dt * 4.5;
 
-      const zoneSlow = rt.skillZones.some(
-        (z) => z.kind === 'holy_ground' && Math.hypot(e.x + e.size / 2 - z.x, e.y + e.size / 2 - z.y) <= z.radius
-      )
-        ? 0.45
-        : 1;
+      const zoneSlow =
+        hasHolyGroundZone &&
+        rt.skillZones.some(
+          (z) => z.kind === 'holy_ground' && Math.hypot(e.x + e.size / 2 - z.x, e.y + e.size / 2 - z.y) <= z.radius
+        )
+          ? 0.45
+          : 1;
 
       if (e.type === 'charger') {
         e.chargeTimer = (e.chargeTimer || 0) - dt;
@@ -11744,6 +12556,28 @@ export function stepGame(
       } else {
         e.x += e.dx * e.speed * (dt * 60) * zoneSlow;
         e.y += e.dy * e.speed * (dt * 60) * zoneSlow;
+        if (e.bladeOnly && rt.bossType === 'invader') {
+          e.shootTimer = (e.shootTimer ?? 2.4) - dt;
+          if (e.shootTimer <= 0) {
+            e.shootTimer = (rt.boss.phase === 2 ? 2.4 : 3.4) + Math.random() * 1.1;
+            const tp = getRandomAlivePlayer(rt);
+            const dx = tp.x + tp.size / 2 - (e.x + e.size / 2);
+            const dy = tp.y + tp.size / 2 - (e.y + e.size / 2);
+            const d = Math.hypot(dx, dy) || 1;
+            pushBossProj(rt, {
+              uid: rt.nextUid++,
+              x: e.x + e.size / 2,
+              y: e.y + e.size / 2,
+              dx: (dx / d) * 3.5,
+              dy: (dy / d) * 3.5,
+              size: 11,
+              speed: 1,
+              color: '#f43f5e',
+              damage: 12,
+              shape: 'ember',
+            });
+          }
+        }
       }
 
       if (e.x <= 0) { e.x = 0; e.dx = Math.abs(e.dx); }
@@ -11782,8 +12616,8 @@ export function stepGame(
             player.weapon !== 'none'
               ? resolveWeaponDamageInt(player, rawStrikeDmg * WEAPON_DAMAGE_BUFF_MULT, true)
               : rawStrikeDmg;
-          // Held Blade strikes cleanly 1-tap normal dungeon enemies regardless of floor/party HP scaling
-          const strikeDmg = !e.isElite
+          // Held Blade strikes cleanly 1-tap normal & bladeOnly dungeon enemies
+          const strikeDmg = !e.isElite || e.bladeOnly
             ? Math.max(baseStrikeDmg, e.hp || 1)
             : isAssassinBlade
             ? Math.max(baseStrikeDmg, Math.ceil((e.maxHp || 6) * (player.empoweredStrike ? 0.6 : 0.38)))
@@ -11797,6 +12631,7 @@ export function stepGame(
             repositionKnifeForPlayer(rt, player);
           }
           player.postDashInvulnerability = Math.max(player.postDashInvulnerability, 0.28);
+          player.attackAnimTimer = 0.26;
           rt.screenShake = Math.max(rt.screenShake, 8);
           if (
             rt.hitstopCooldown <= 0 &&
@@ -11815,7 +12650,7 @@ export function stepGame(
               other !== e &&
               Math.hypot(other.x + other.size / 2 - hitX, other.y + other.size / 2 - hitY) <= 58
           );
-          damageEnemy(rt, i, player.id, strikeDmg, player.facingAngle, player.color, isBladeCrit);
+          damageEnemy(rt, i, player.id, strikeDmg, player.facingAngle, player.color, isBladeCrit, true);
           addSlashArc(rt, hitX, hitY, player.facingAngle, player.color, 58, player.skillEffectId);
           // Blade Orb Cleave AoE Splash to nearby dungeon enemies within 58px
           for (const target of cleaveTargets) {
@@ -11823,7 +12658,7 @@ export function stepGame(
             if (tIdx === -1) continue;
             const cleaveDmg =
               player.weapon !== 'none' ? resolveWeaponDamageInt(player, WEAPON_DAMAGE_BUFF_MULT, true) : 1;
-            const killedCleave = damageEnemy(rt, tIdx, player.id, cleaveDmg, player.facingAngle, player.color);
+            const killedCleave = damageEnemy(rt, tIdx, player.id, cleaveDmg, player.facingAngle, player.color, false, true);
             if (killedCleave && tIdx < i) {
               i--;
             }
@@ -11980,6 +12815,9 @@ export function stepGame(
           soundEngine.playPowerup();
           picker.recallRelics = (picker.recallRelics || 0) + 1;
           addFloatingText(rt, ld.x, ld.y - 18, '+1 RECALL RELIC!', '#22d3ee', 1.15);
+        } else if (isLootBlockedByCheats(rt)) {
+          rt.lootDrops.splice(li, 1);
+          addFloatingText(rt, ld.x, ld.y - 18, 'CHEATS ACTIVE · NO LOOT!', '#f43f5e', 1.05);
         } else if (ld.lootItem && addLootToBag(picker, ld.lootItem)) {
           rt.lootDrops.splice(li, 1);
           soundEngine.playPowerup();
@@ -12246,6 +13084,8 @@ export function stepGame(
         ? '#c084fc'
         : rt.bossType === 'eclipse'
         ? '#fbbf24'
+        : rt.bossType === 'invader'
+        ? '#f43f5e'
         : '#f97316';
 
     rt.players.forEach((p) => {
@@ -12304,7 +13144,59 @@ export function stepGame(
 
     if (rt.bossDeadTimer >= BOSS_DEAD_DELAY) {
       rt.timeScale = 1;
-      if (rt.isOnlineCampaign && rt.stage !== 'eclipseBoss') {
+      if (rt.bossType === 'invader' && rt.isOnlineCampaign) {
+        rt.isBossLevel = false;
+        rt.invaderHands = [];
+        rt.invaderEyeCharge = 0;
+        rt.bossProjectiles = [];
+        rt.telegraphLines = [];
+        rt.enemies = rt.enemies.filter((e) => !e.bladeOnly);
+        rt.bossDeadTimer = 0;
+        rt.bossDeadBeat = 0;
+        const invaderBounty = 24 + Math.max(0, rt.loopLevel - 1) * 8;
+        rt.players.forEach((pl) => {
+          pl.sealed = false;
+          pl.sealTimer = 0;
+          if (pl.state !== 'spectator') {
+            pl.state = 'alive';
+            pl.invulnerable = false;
+            pl.invulnFrames = 1.5;
+            pl.hp = Math.min(pl.maxHp, pl.hp + 25);
+            pl.coins += invaderBounty;
+          }
+        });
+        rt.coinBursts.push({
+          id: rt.nextUid++,
+          x: cx,
+          y: cy - 12,
+          amount: invaderBounty,
+          ttl: 0.7,
+        });
+        spawnRoomChest(rt, cx - 50, cy, 'treasure');
+        spawnSkillScroll(rt, cx + 50, cy, undefined, undefined, {
+          popFromX: cx,
+          popFromY: cy,
+          popDuration: 0.55,
+          popArcHeight: 44,
+          lockTimer: 0.55,
+        });
+        const room = rt.floorGrid[rt.currentRoomKey];
+        if (room) {
+          room.cleared = true;
+          rt.floorMapRev++;
+          saveCurrentRoomState(rt);
+          spawnConnectedGates(rt, room);
+        }
+        soundEngine.setMusicTrack(getCampaignDungeonStage(rt.bossesDefeatedCount), false);
+        showPhaseAnnounce(rt, 'DREAD WARDEN VANQUISHED! SEEK THE FLOOR BOSS!', '#f43f5e', 3.2);
+      } else if (rt.bossType === 'invader') {
+        rt.invaderHands = [];
+        rt.invaderEyeCharge = 0;
+        rt.victory = true;
+        soundEngine.stopMusic();
+        soundEngine.playVictory();
+        rt.pendingEvent = { type: 'VICTORY' };
+      } else if (rt.isOnlineCampaign && rt.stage !== 'eclipseBoss') {
         rt.bossesDefeatedCount++;
         rt.isBossLevel = false;
         rt.roomKind = 'boss';
@@ -12576,6 +13468,7 @@ const STAGE_LABELS: Record<StageKey, string> = {
   oniDungeon: 'STAGE 3 · ONI SANCTUM',
   oniBoss: 'BOSS 3 · YAMATA-ONI',
   eclipseBoss: 'FINAL ACT · ECLIPSE SANCTUM',
+  invaderBoss: 'INVADER · DREAD WARDEN KRAX',
 };
 
 const TUTORIAL_STATIC_META: Record<number, { title: string; obj: string; total: number }> = {
@@ -12606,6 +13499,11 @@ const TUTORIAL_STATIC_META: Record<number, { title: string; obj: string; total: 
   },
 };
 
+const floorMapHudCache = new WeakMap<
+  GameRuntime,
+  { rev: number; map: FloorMapHudSnapshot }
+>();
+
 export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
   const stageLabels = STAGE_LABELS;
 
@@ -12622,12 +13520,18 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
       ? rt.boss.phase === 2
         ? 'SOLARIS & LUNARIS [UNBOUND]'
         : 'SOLARIS & LUNARIS'
+      : rt.bossType === 'invader'
+      ? rt.boss.phase === 2
+        ? 'DREAD WARDEN KRAX [UNCHAINED]'
+        : 'DREAD WARDEN KRAX'
       : rt.boss.phase === 2
       ? 'YAMATA-ONI [UNLEASHED]'
       : 'YAMATA-ONI';
 
   let coopPrompt: string | null = null;
-  if (rt.isBossLevel && rt.bossType === 'eclipse' && rt.numPlayers >= 2) {
+  if (rt.isBossLevel && rt.bossType === 'invader' && rt.enemies.some((e) => e.bladeOnly)) {
+    coopPrompt = 'WARD ACTIVE! GRAB BLADE ORBS TO SLICE BOUNCERS — THEN UNLEASH SKILLS!';
+  } else if (rt.isBossLevel && rt.bossType === 'eclipse' && rt.numPlayers >= 2) {
     if (rt.boss.state === 'weakened' && rt.eclipseMarkedBy) {
       coopPrompt = `CO-OP COMBO: ALLY STRIKE NOW TO DETONATE TWIN ECLIPSE FINISHER!`;
     } else if (rt.boss.state === 'attacking') {
@@ -12787,8 +13691,13 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
   const p1 = rt.players[0];
   const p2 = rt.players[1] || rt.players[0];
 
-  const floorMap: FloorMapHudSnapshot | undefined = rt.isOnlineCampaign
-    ? {
+  let floorMap: FloorMapHudSnapshot | undefined;
+  if (rt.isOnlineCampaign) {
+    const cachedFloor = floorMapHudCache.get(rt);
+    if (cachedFloor && cachedFloor.rev === rt.floorMapRev) {
+      floorMap = cachedFloor.map;
+    } else {
+      floorMap = {
         floorNumber: rt.floorNumber,
         loopLevel: rt.loopLevel,
         currentRoomKey: rt.currentRoomKey,
@@ -12804,8 +13713,10 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
           revealed: r.revealed,
           connections: { ...r.connections },
         })),
-      }
-    : undefined;
+      };
+      floorMapHudCache.set(rt, { rev: rt.floorMapRev, map: floorMap });
+    }
+  }
 
   return {
     mode: rt.mode,

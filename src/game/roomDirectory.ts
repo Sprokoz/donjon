@@ -1,5 +1,11 @@
 import Peer, { DataConnection } from 'peerjs';
 import { DifficultyKey, GameMode } from './types';
+import {
+  fetchCloudLobbiesOnce,
+  publishCloudLobby,
+  subscribeCloudLobbies,
+  unpublishCloudLobby,
+} from '../firebase';
 
 export interface PublicRoomInfo {
   code: string;
@@ -41,8 +47,10 @@ export class RoomDirectoryClient {
   private anchorConn: DataConnection | null = null;
   private subscriberConns = new Map<string, DataConnection>();
   private roomsMap = new Map<string, PublicRoomInfo>();
+  private cloudRoomsMap = new Map<string, PublicRoomInfo>();
   private hostedRoom: PublicRoomInfo | null = null;
   private bc: BroadcastChannel | null = null;
+  private unsubCloud: (() => void) | null = null;
   private heartbeatTimer: number | null = null;
   private reconnectTimer: number | null = null;
   private destroyed = false;
@@ -53,6 +61,7 @@ export class RoomDirectoryClient {
     this.onRoomsUpdate = onRoomsUpdate;
     this.loadLocalCache();
     this.setupLocalChannel();
+    this.setupCloudDirectory();
     this.startHeartbeat();
     this.connectOrClaimAnchor();
 
@@ -68,7 +77,17 @@ export class RoomDirectoryClient {
 
   public getRooms(): PublicRoomInfo[] {
     this.pruneExpired();
-    return Array.from(this.roomsMap.values()).sort((a, b) => {
+    const merged = new Map<string, PublicRoomInfo>();
+    for (const [code, room] of this.cloudRoomsMap.entries()) {
+      merged.set(code, room);
+    }
+    for (const [code, room] of this.roomsMap.entries()) {
+      const existing = merged.get(code);
+      if (!existing || room.updatedAt >= existing.updatedAt) {
+        merged.set(code, room);
+      }
+    }
+    return Array.from(merged.values()).sort((a, b) => {
       if (a.inGame !== b.inGame) return a.inGame ? 1 : -1;
       return b.updatedAt - a.updatedAt;
     });
@@ -81,6 +100,7 @@ export class RoomDirectoryClient {
     this.roomsMap.set(stamped.code, stamped);
     this.saveLocalCache();
     this.postBroadcast({ type: 'register_room', room: stamped });
+    void publishCloudLobby(room).catch(() => {});
 
     if (this.isAnchor) {
       this.broadcastSnapshotFromAnchor();
@@ -101,8 +121,10 @@ export class RoomDirectoryClient {
       this.hostedRoom = null;
     }
     this.roomsMap.delete(targetCode);
+    this.cloudRoomsMap.delete(targetCode);
     this.saveLocalCache();
     this.postBroadcast({ type: 'unregister_room', code: targetCode });
+    void unpublishCloudLobby(targetCode).catch(() => {});
 
     if (this.isAnchor) {
       this.broadcastSnapshotFromAnchor();
@@ -121,6 +143,17 @@ export class RoomDirectoryClient {
     this.loadLocalCache();
     this.pruneExpired();
     this.emitUpdate();
+
+    void fetchCloudLobbiesOnce()
+      .then((cloudRooms) => {
+        if (this.destroyed) return;
+        this.cloudRoomsMap.clear();
+        for (const r of cloudRooms) {
+          this.cloudRoomsMap.set(r.code, r);
+        }
+        this.emitUpdate();
+      })
+      .catch(() => {});
 
     if (this.isAnchor) {
       if (this.hostedRoom) {
@@ -148,6 +181,14 @@ export class RoomDirectoryClient {
       this.unpublishRoom(this.hostedRoom.code);
     }
     this.destroyed = true;
+    if (this.unsubCloud) {
+      try {
+        this.unsubCloud();
+      } catch {
+        // ignore
+      }
+      this.unsubCloud = null;
+    }
     if (this.heartbeatTimer !== null) {
       window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -167,6 +208,17 @@ export class RoomDirectoryClient {
     }
     this.bc = null;
     this.cleanupPeer();
+  }
+
+  private setupCloudDirectory() {
+    this.unsubCloud = subscribeCloudLobbies((cloudRooms) => {
+      if (this.destroyed) return;
+      this.cloudRoomsMap.clear();
+      for (const r of cloudRooms) {
+        this.cloudRoomsMap.set(r.code, r);
+      }
+      this.emitUpdate();
+    });
   }
 
   private setupLocalChannel() {

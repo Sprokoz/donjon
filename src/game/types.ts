@@ -73,7 +73,20 @@ export type SkillEffectId =
   | 'glacial_aurora'
   | 'cosmic_prismatic'
   | 'chronos_astral'
-  | 'hellfire_eclipse';
+  | 'hellfire_eclipse'
+  | 'zodiac_aries'
+  | 'zodiac_taurus'
+  | 'zodiac_gemini'
+  | 'zodiac_cancer'
+  | 'zodiac_leo'
+  | 'zodiac_virgo'
+  | 'zodiac_libra'
+  | 'zodiac_scorpio'
+  | 'zodiac_sagittarius'
+  | 'zodiac_capricorn'
+  | 'zodiac_aquarius'
+  | 'zodiac_pisces'
+  | 'galaxy_nebula';
 
 export type RoomKind = 'start' | 'combat' | 'shop' | 'treasure' | 'boss';
 
@@ -121,9 +134,10 @@ export type StageKey =
   | 'voidBoss'
   | 'oniDungeon'
   | 'oniBoss'
-  | 'eclipseBoss';
+  | 'eclipseBoss'
+  | 'invaderBoss';
 
-export type BossType = 'mecha' | 'void' | 'oni' | 'eclipse';
+export type BossType = 'mecha' | 'void' | 'oni' | 'eclipse' | 'invader';
 
 export type EnemyType =
   | 'bouncer'
@@ -188,6 +202,7 @@ export interface DifficultyConfig {
   oniPhase2HP: number;
   eclipseHP: number;
   eclipsePhase2HP: number;
+  invaderHP: number;
   scoreMultiplier: number;
   bulletSpeedMult: number;
   cadenceMult: number;
@@ -203,6 +218,11 @@ export interface PlayerControls {
   right: string;
   dash: string;
   ability: string;
+  skill2: string;
+  skill3: string;
+  skill4: string;
+  potion: string;
+  bag: string;
 }
 
 export interface ControlsConfig {
@@ -415,6 +435,8 @@ export interface Player {
   dashDirX: number;
   dashDirY: number;
   animTime: number;
+  attackAnimTimer?: number;
+  hurtAnimTimer?: number;
   cleanDodgeFailed: boolean;
 }
 
@@ -523,6 +545,21 @@ export interface Enemy {
   blinkTimer?: number;
   alpha?: number;
   shootTimer?: number;
+  bladeOnly?: boolean;
+}
+
+export interface InvaderHandState {
+  side: 'left' | 'right';
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  state: 'idle' | 'telegraph' | 'slam' | 'recover';
+  timer: number;
+  maxTimer: number;
+  slamRadius: number;
 }
 
 export type BossChannelKind =
@@ -541,7 +578,8 @@ export type BossChannelKind =
   | 'obsidian_phalanx'
   | 'mirage_ambush'
   | 'sky_battery'
-  | 'blood_curse';
+  | 'blood_curse'
+  | 'invader_summons';
 
 export type BossVariantId =
   | 'mecha_bastion'
@@ -559,12 +597,13 @@ export type BossVariantId =
   | 'eclipse_bastion'
   | 'eclipse_twilight'
   | 'eclipse_judgement'
-  | 'eclipse_cataclysm';
+  | 'eclipse_cataclysm'
+  | 'invader_krax';
 
 export interface BossVariantDef {
   id: BossVariantId;
   bossType: BossType;
-  stage: 'mechaBoss' | 'voidBoss' | 'oniBoss' | 'eclipseBoss';
+  stage: 'mechaBoss' | 'voidBoss' | 'oniBoss' | 'eclipseBoss' | 'invaderBoss';
   name: string;
   shortName: string;
   subtitle: string;
@@ -804,6 +843,21 @@ export const BOSS_VARIANTS: BossVariantDef[] = [
     hardshipNote: 'All-star finale — without suggested counters, coordination and skill timing must be sharp.',
     channelPool: ['meteor_soak', 'bow_weakpoint', 'emp_interrupt', 'sky_battery', 'mirage_ambush'],
     accent: '#fde047',
+  },
+  // === FLOOR INVADER (ANTI-LOOT-ABUSE AMBUSH BOSS) ===
+  {
+    id: 'invader_krax',
+    bossType: 'invader',
+    stage: 'invaderBoss',
+    name: 'DREAD WARDEN KRAX · FLOOR INVADER',
+    shortName: 'INVADER KRAX',
+    subtitle: 'Chain Maces, Eye Sweeps, Twin Slams & Blade-Only Summons',
+    suggestedWeapons: ['warrior_greatsword', 'assassin_blades'],
+    suggestedLabel: 'Any + Blade Orbs',
+    mechanicSummary: 'Relentless floor-greed executioner! Unleashes Twin Hand Slams, Optic Laser Sweeps, Spinning Chain Maces, Meteor Barrages, and Blade-Only Bouncers that shield him until slain with Blade Orbs.',
+    hardshipNote: 'Summoned Bouncers ignore all skills — ONLY Blade Orbs destroy them and shatter Krax’s Ward!',
+    channelPool: ['invader_summons'],
+    accent: '#f43f5e',
   },
 ];
 
@@ -1799,6 +1853,7 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     oniPhase2HP: 65,
     eclipseHP: 155,
     eclipsePhase2HP: 78,
+    invaderHP: 165,
     scoreMultiplier: 1.0,
     bulletSpeedMult: 0.96,
     cadenceMult: 0.96,
@@ -1819,6 +1874,7 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     oniPhase2HP: 112,
     eclipseHP: 265,
     eclipsePhase2HP: 132,
+    invaderHP: 240,
     scoreMultiplier: 1.5,
     bulletSpeedMult: 1.04,
     cadenceMult: 1.05,
@@ -1839,6 +1895,7 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     oniPhase2HP: 140,
     eclipseHP: 330,
     eclipsePhase2HP: 165,
+    invaderHP: 310,
     scoreMultiplier: 2.5,
     bulletSpeedMult: 1.12,
     cadenceMult: 1.14,
@@ -1859,6 +1916,7 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     oniPhase2HP: 188,
     eclipseHP: 440,
     eclipsePhase2HP: 220,
+    invaderHP: 415,
     scoreMultiplier: 3.5,
     bulletSpeedMult: 1.28,
     cadenceMult: 1.28,
@@ -2205,6 +2263,30 @@ export const DEFAULT_HUD_SETTINGS: HudSettings = {
 };
 
 export const DEFAULT_CONTROLS: ControlsConfig = {
-  p1: { up: 'w', down: 's', left: 'a', right: 'd', dash: ' ', ability: 'e' },
-  p2: { up: 'arrowup', down: 'arrowdown', left: 'arrowleft', right: 'arrowright', dash: 'enter', ability: '/' },
+  p1: {
+    up: 'w',
+    down: 's',
+    left: 'a',
+    right: 'd',
+    dash: ' ',
+    ability: 'e',
+    skill2: 'q',
+    skill3: 'r',
+    skill4: 'f',
+    potion: 'c',
+    bag: 'i',
+  },
+  p2: {
+    up: 'arrowup',
+    down: 'arrowdown',
+    left: 'arrowleft',
+    right: 'arrowright',
+    dash: 'enter',
+    ability: '/',
+    skill2: '.',
+    skill3: ';',
+    skill4: "'",
+    potion: 'p',
+    bag: 'o',
+  },
 };

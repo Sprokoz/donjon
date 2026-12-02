@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import {
+  AdminModal,
   BoonDraftModal,
   CheatsModal,
   ChestLootModal,
@@ -18,11 +19,17 @@ import {
   UpdatesModal,
 } from './components/Modals';
 import { SoulShopModal } from './components/SoulShopModal';
+import { COSMETICS_CATALOG, SKILL_EFFECTS_CATALOG } from './game/cosmetics';
 import { PublicRoomInfo, RoomDirectoryClient } from './game/roomDirectory';
 import { HeroSetup, TitleMenu } from './components/TitleFlow';
 import { LandingSplash, SprokozIntro } from './components/IntroSequence';
 import { TutorialModal } from './components/TutorialModal';
+import { AccountModal } from './components/AccountModal';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
+  adminSpawnInvader,
+  adminUnlockAllSkillsAndLoot,
   advanceTutorialStep,
   applyBoon,
   applyOnlineCheckpointToRuntime,
@@ -87,11 +94,14 @@ import { SfxSyncEvent, soundEngine } from './game/soundEngine';
 import { computeRunSoulsAward, loadSoulsProfile, saveSoulsProfile, SoulsProfile } from './game/cosmetics';
 import type { User } from 'firebase/auth';
 import {
+  formatInGameAuthError,
   isFirebaseConfigured,
   loadOrMergeCloudAccount,
+  loginInGameAccount,
+  registerInGameAccount,
+  resolveInGameAuthCredentials,
   saveCloudAccountProfile,
   setLastSyncedUid,
-  signInWithGoogleAccount,
   signOutAccount,
   subscribeToAuth,
 } from './firebase';
@@ -270,12 +280,14 @@ function readLocalGuestInput(
   if (keys[p1.right] || keys[p2.right]) x += 1;
   if (keys[p1.up] || keys[p2.up]) y -= 1;
   if (keys[p1.down] || keys[p2.down]) y += 1;
+  const isP1Bound = (k: string) =>
+    Object.values(p1).includes(k);
   const dash = Boolean(touch.dash || keys[p1.dash] || keys[p2.dash]);
   const ability = Boolean(touch.ability || keys[p1.ability] || keys[p2.ability]);
-  const skill2 = Boolean(touch.skill2 || keys['q'] || keys['2']);
-  const skill3 = Boolean(touch.skill3 || keys['r'] || keys['3']);
-  const skill4 = Boolean(touch.skill4 || keys['f'] || keys['4']);
-  const usePotion = Boolean(touch.usePotion || keys['c'] || keys['h']);
+  const skill2 = Boolean(touch.skill2 || keys[p1.skill2] || keys[p2.skill2] || (!isP1Bound('2') && keys['2']));
+  const skill3 = Boolean(touch.skill3 || keys[p1.skill3] || keys[p2.skill3] || (!isP1Bound('3') && keys['3']));
+  const skill4 = Boolean(touch.skill4 || keys[p1.skill4] || keys[p2.skill4] || (!isP1Bound('4') && keys['4']));
+  const usePotion = Boolean(touch.usePotion || keys[p1.potion] || keys[p2.potion] || (!isP1Bound('h') && keys['h']));
   return {
     x: Math.max(-1, Math.min(1, x)),
     y: Math.max(-1, Math.min(1, y)),
@@ -311,6 +323,7 @@ function computeMouseAimAngle(
 
 export default function App() {
   const initialRoomFromUrl = useRef<string | null>(getInitialRoomCodeFromUrl());
+  const hasInternet = useOnlineStatus();
 
   const [screen, setScreen] = useState<AppScreen>(() =>
     initialRoomFromUrl.current ? 'HERO_SETUP' : 'INTRO'
@@ -400,6 +413,9 @@ export default function App() {
   const [accountUser, setAccountUser] = useState<{ uid: string; displayName: string } | null>(null);
   const [accountSyncStatus, setAccountSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [accountError, setAccountError] = useState<string | null>(null);
+  const [accountNeedsProviderEnable, setAccountNeedsProviderEnable] = useState(false);
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const pendingAuthNameRef = useRef<string | null>(null);
   const [cloudStats, setCloudStats] = useState<{
     bestScore: number;
     highestFloor: number;
@@ -415,6 +431,8 @@ export default function App() {
   const [cheats, setCheats] = useState<CheatsConfig>(DEFAULT_CHEATS);
   const [showControlsModal, setShowControlsModal] = useState(false);
   const [showCheatsModal, setShowCheatsModal] = useState(false);
+  const [showAdminModal, setShowAdminModal] = useState(false);
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [showTutorialModal, setShowTutorialModal] = useState(false);
   const [showInventoryModal, setShowInventoryModal] = useState(false);
   const [showShopModal, setShowShopModal] = useState(false);
@@ -627,9 +645,11 @@ export default function App() {
       setAccountError(null);
       try {
         const localBest = leaderboard.reduce((m, entry) => Math.max(m, entry.score || 0), 0);
+        const preferredName = pendingAuthNameRef.current || localPlayerNameRef.current;
+        pendingAuthNameRef.current = null;
         const cloud = await loadOrMergeCloudAccount(firebaseUser, {
           soulsProfile: soulsProfileRef.current,
-          displayName: localPlayerNameRef.current,
+          displayName: preferredName,
           preferredHeroClass: playerClassesRef.current[1] || 'ronin',
           preferredWeaponId: playerWeaponsRef.current[1] || 'warrior_greatsword',
           bestScore: Math.max(localBest, cloudStatsRef.current.bestScore),
@@ -679,11 +699,14 @@ export default function App() {
         setAccountUser(userSummary);
         cloudSyncReadyRef.current = true;
         setAccountSyncStatus('synced');
+        setAccountNeedsProviderEnable(false);
+        setShowAccountModal(false);
       } catch {
         if (cancelled) return;
+        pendingAuthNameRef.current = null;
         cloudSyncReadyRef.current = false;
         setAccountSyncStatus('error');
-        setAccountError('Could not load cloud save. Try signing in again.');
+        setAccountError('Could not load cloud save. Try logging in again.');
       }
     });
     return () => {
@@ -702,23 +725,53 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [accountUser, localPlayerName, playerClasses, playerWeapons, syncCloudAccountNow]);
 
-  const handleSignInGoogle = useCallback(async () => {
+  const handleLoginInGame = useCallback(async (identifier: string, password: string): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setAccountSyncStatus('idle');
+      setAccountError('Wi-Fi or internet connection required to log in.');
+      setAccountNeedsProviderEnable(false);
+      return false;
+    }
     setAccountError(null);
+    setAccountNeedsProviderEnable(false);
     setAccountSyncStatus('syncing');
     try {
-      await signInWithGoogleAccount();
+      const { displayName } = resolveInGameAuthCredentials(identifier);
+      pendingAuthNameRef.current = displayName;
+      await loginInGameAccount(identifier, password);
+      return true;
     } catch (err: unknown) {
-      const code = (err as { code?: string } | null)?.code;
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setAccountSyncStatus('idle');
-        return;
-      }
+      pendingAuthNameRef.current = null;
+      const formatted = formatInGameAuthError(err);
       setAccountSyncStatus('error');
-      setAccountError(
-        code === 'auth/popup-blocked'
-          ? 'Sign-in popup was blocked — allow popups for this site and try again.'
-          : 'Google sign-in failed. Please try again.'
-      );
+      setAccountError(formatted.message);
+      setAccountNeedsProviderEnable(formatted.needsProviderEnable);
+      return false;
+    }
+  }, []);
+
+  const handleRegisterInGame = useCallback(async (identifier: string, password: string): Promise<boolean> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setAccountSyncStatus('idle');
+      setAccountError('Wi-Fi or internet connection required to create an account.');
+      setAccountNeedsProviderEnable(false);
+      return false;
+    }
+    setAccountError(null);
+    setAccountNeedsProviderEnable(false);
+    setAccountSyncStatus('syncing');
+    try {
+      const { displayName } = resolveInGameAuthCredentials(identifier);
+      pendingAuthNameRef.current = displayName;
+      await registerInGameAccount(identifier, password);
+      return true;
+    } catch (err: unknown) {
+      pendingAuthNameRef.current = null;
+      const formatted = formatInGameAuthError(err);
+      setAccountSyncStatus('error');
+      setAccountError(formatted.message);
+      setAccountNeedsProviderEnable(formatted.needsProviderEnable);
+      return false;
     }
   }, []);
 
@@ -1261,12 +1314,14 @@ export default function App() {
       const isExtractedOrVictory = victory || extracted;
       const extractedLootByPlayer: Record<number, LootItem[]> = {};
       const lostLootByPlayer: Record<number, LootItem[]> = {};
-      for (const pl of rt.players) {
-        if (pl.isBot || !pl.lootBag || pl.lootBag.length === 0) continue;
-        if (isExtractedOrVictory) {
-          extractedLootByPlayer[pl.id] = pl.lootBag.map((it) => ({ ...it }));
-        } else {
-          lostLootByPlayer[pl.id] = pl.lootBag.map((it) => ({ ...it }));
+      if (!cheated) {
+        for (const pl of rt.players) {
+          if (pl.isBot || !pl.lootBag || pl.lootBag.length === 0) continue;
+          if (isExtractedOrVictory) {
+            extractedLootByPlayer[pl.id] = pl.lootBag.map((it) => ({ ...it }));
+          } else {
+            lostLootByPlayer[pl.id] = pl.lootBag.map((it) => ({ ...it }));
+          }
         }
       }
 
@@ -1391,6 +1446,11 @@ export default function App() {
   );
 
   const beginRun = useCallback((resumeFromCheckpoint = false) => {
+    if (coopMode === 'online' && typeof navigator !== 'undefined' && !navigator.onLine) {
+      setOnlineStatus('error');
+      setOnlineError('Wi-Fi or internet connection required for Online Co-op. Play Solo or 2P Local offline.');
+      return;
+    }
     soundEngine.unlock();
     if (stageTransitionTimerRef.current) {
       window.clearTimeout(stageTransitionTimerRef.current);
@@ -1475,7 +1535,7 @@ export default function App() {
       playerNames: resolvedNames,
       playerCosmetics: resolvedCosmetics,
       playerSkillEffects: resolvedSkillEffects,
-      cheats: isOnlineHost ? DEFAULT_CHEATS : cheats,
+      cheats: coopMode === 'solo' ? cheats : DEFAULT_CHEATS,
     });
     if (cpToUse) {
       applyOnlineCheckpointToRuntime(rt, cpToUse);
@@ -2124,6 +2184,12 @@ export default function App() {
   });
 
   const createHostRoom = useCallback(() => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      destroyOnlineSession();
+      setOnlineStatus('error');
+      setOnlineError('Wi-Fi or internet connection required for Online Co-op. Play Solo or 2P Local offline.');
+      return;
+    }
     destroyOnlineSession();
     const code = generateRoomCode();
     setRoomCode(code);
@@ -2274,15 +2340,26 @@ export default function App() {
   }, [destroyOnlineSession, broadcastHostLobbyState]);
 
   const joinGuestRoom = useCallback(
-    (explicitCode?: string, preserveMidRun = false) => {
+    (
+      explicitCode?: string,
+      preserveMidRun = false,
+      overrideMeta?: { mode: GameMode; difficulty: DifficultyKey }
+    ) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setOnlineStatus('error');
+        setOnlineError('Wi-Fi or internet connection required for Online Co-op. Play Solo or 2P Local offline.');
+        return;
+      }
       const code = sanitizeRoomCode(explicitCode ?? (joinInput || lastRoomCodeRef.current));
       if (code.length < 4) return;
       destroyOnlineSession(preserveMidRun);
       lastRoomCodeRef.current = code;
       setJoinInput(code);
       setOnlineError(null);
-      saveRejoinRoomHint(code, modeRef.current, difficultyRef.current);
-      setRejoinRoomHint({ code, mode: modeRef.current, difficulty: difficultyRef.current });
+      const hintMode = overrideMeta?.mode ?? modeRef.current;
+      const hintDiff = overrideMeta?.difficulty ?? difficultyRef.current;
+      saveRejoinRoomHint(code, hintMode, hintDiff);
+      setRejoinRoomHint({ code, mode: hintMode, difficulty: hintDiff });
       if (!preserveMidRun) setLocalReady(false);
 
       const session = new OnlineSession(
@@ -2365,9 +2442,17 @@ export default function App() {
     setScreen('PAUSED');
   }, []);
 
-  // Auto-open Host room when entering HERO_SETUP in ONLINE Host mode
+  // Auto-open Host room when entering HERO_SETUP in ONLINE Host mode (requires Wi-Fi/internet)
   useEffect(() => {
     if (screen !== 'HERO_SETUP' || coopMode !== 'online') return;
+    if (!hasInternet) {
+      if (onlineSessionRef.current) {
+        destroyOnlineSession();
+      }
+      setOnlineStatus('error');
+      setOnlineError('Wi-Fi or internet connection required for Online Co-op. Play Solo or 2P Local offline.');
+      return;
+    }
     if (onlineLobbyRole === 'host') {
       if (!onlineSessionRef.current || onlineSessionRef.current.getRole() !== 'host') {
         createHostRoom();
@@ -2375,22 +2460,22 @@ export default function App() {
     } else if (onlineSessionRef.current && onlineSessionRef.current.getRole() !== 'guest') {
       destroyOnlineSession();
     }
-  }, [screen, coopMode, onlineLobbyRole, createHostRoom, destroyOnlineSession]);
+  }, [screen, coopMode, onlineLobbyRole, hasInternet, createHostRoom, destroyOnlineSession]);
 
   // Auto-join if ?room=CODE was passed in URL
   const autoJoinedUrlRef = useRef(false);
   useEffect(() => {
-    if (autoJoinedUrlRef.current) return;
+    if (autoJoinedUrlRef.current || !hasInternet) return;
     const urlCode = initialRoomFromUrl.current;
     if (urlCode) {
       autoJoinedUrlRef.current = true;
       joinGuestRoom(urlCode);
     }
-  }, [joinGuestRoom]);
+  }, [joinGuestRoom, hasInternet]);
 
   // Sync lobby tweaks & readiness cleanly while in HERO_SETUP
   useEffect(() => {
-    if (screen !== 'HERO_SETUP' || coopMode !== 'online') return;
+    if (screen !== 'HERO_SETUP' || coopMode !== 'online' || !hasInternet) return;
     if (onlineLobbyRole === 'host') {
       broadcastHostLobbyState();
     } else if (onlineStatus === 'connected') {
@@ -2401,6 +2486,7 @@ export default function App() {
     coopMode,
     onlineLobbyRole,
     onlineStatus,
+    hasInternet,
     playerClasses,
     playerWeapons,
     playerColors,
@@ -2414,10 +2500,12 @@ export default function App() {
     sendGuestConfig,
   ]);
 
-  // Live Active Rooms directory lifecycle (runs while browsing lobby or hosting online room)
+  // Live Active Rooms directory lifecycle (runs on Title Menu, Hero Setup, and while hosting online room)
   const directoryActive =
-    coopMode === 'online' &&
-    (screen === 'HERO_SETUP' || (onlineLobbyRole === 'host' && Boolean(roomCode)));
+    hasInternet &&
+    (screen === 'TITLE_MENU' ||
+      screen === 'HERO_SETUP' ||
+      (coopMode === 'online' && onlineLobbyRole === 'host' && Boolean(roomCode)));
 
   useEffect(() => {
     if (!directoryActive) {
@@ -2484,6 +2572,10 @@ export default function App() {
 
   const handleSelectCoopMode = useCallback(
     (next: CoopMode) => {
+      if (next !== 'solo') {
+        setCheats({ ...DEFAULT_CHEATS });
+        setShowCheatsModal(false);
+      }
       if (next !== 'online') {
         destroyOnlineSession();
         clearRejoinRoomHint();
@@ -2492,6 +2584,24 @@ export default function App() {
       setCoopMode(next);
     },
     [destroyOnlineSession]
+  );
+
+  const handleJoinListedRoom = useCallback(
+    (room: PublicRoomInfo) => {
+      setCheats({ ...DEFAULT_CHEATS });
+      setShowCheatsModal(false);
+      setMode(room.mode);
+      modeRef.current = room.mode;
+      setDifficulty(room.difficulty);
+      difficultyRef.current = room.difficulty;
+      setCoopMode('online');
+      coopModeRef.current = 'online';
+      setOnlineLobbyRole('guest');
+      setJoinInput(room.code);
+      setScreen('HERO_SETUP');
+      joinGuestRoom(room.code, false, { mode: room.mode, difficulty: room.difficulty });
+    },
+    [joinGuestRoom]
   );
 
   const handleSelectOnlineRole = useCallback(
@@ -2560,7 +2670,14 @@ export default function App() {
           return;
         }
       }
-      if ((k === 'i' || k === 'b') && screenRef.current === 'PLAYING') {
+      const p1BagKey = controlsRef.current.p1.bag || 'i';
+      const p2BagKey = controlsRef.current.p2.bag || 'o';
+      const isBoundAnywhere =
+        Object.values(controlsRef.current.p1).includes(k) ||
+        (coopModeRef.current === 'local' && Object.values(controlsRef.current.p2).includes(k));
+      const isP1Bag = k === p1BagKey || (k === 'b' && !isBoundAnywhere);
+      const isLocalP2Bag = coopModeRef.current === 'local' && k === p2BagKey;
+      if ((isP1Bag || isLocalP2Bag) && screenRef.current === 'PLAYING') {
         const curHud = hudRef.current;
         if (curHud?.isOnlineCampaign && !curHud.isTutorial && !showControlsModal && !showCheatsModal) {
           e.preventDefault();
@@ -2568,8 +2685,17 @@ export default function App() {
           setShowShopModal(false);
           setActiveChestId(null);
           activeChestIdRef.current = null;
+          const targetBagPid: PlayerId = isLocalP2Bag
+            ? 2
+            : activeOnlineRoleRef.current === 'guest'
+            ? localPlayerIdRef.current
+            : 1;
           setShowInventoryModal((prev) => {
-            if (!prev) setLocalModalPid(1);
+            if (prev && coopModeRef.current === 'local' && localModalPidRef.current !== targetBagPid) {
+              setLocalModalPid(targetBagPid);
+              return true;
+            }
+            if (!prev) setLocalModalPid(targetBagPid);
             return !prev;
           });
           keysRef.current = {};
@@ -2863,7 +2989,9 @@ export default function App() {
               renderGame(ctx, displayRt, localPlayerIdRef.current, hudSettingsRef.current, mobileSkillAimRef.current);
             }
             hudSyncAccum += dt;
-            if (hudSyncAccum >= 0.12) {
+            const guestHudInterval =
+              displayRt.bossProjectiles.length > 80 || displayRt.enemies.length > 16 ? 0.16 : 0.12;
+            if (hudSyncAccum >= guestHudInterval) {
               hudSyncAccum = 0;
               setHud(extractHudSnapshot(displayRt));
             }
@@ -2986,7 +3114,9 @@ export default function App() {
               }
             } else {
               hudSyncAccum += dt;
-              if (hudSyncAccum >= 0.11) {
+              const hostHudInterval =
+                rt.bossProjectiles.length > 80 || rt.enemies.length > 16 ? 0.16 : 0.11;
+              if (hudSyncAccum >= hostHudInterval) {
                 hudSyncAccum = 0;
                 setHud(extractHudSnapshot(rt));
               }
@@ -3378,7 +3508,7 @@ export default function App() {
   }, []);
 
   const handleSellExtractedLoot = useCallback(() => {
-    if (extractedLootSold || !runSummary?.extractedLootByPlayer) return;
+    if (extractedLootSold || !runSummary?.extractedLootByPlayer || runSummary.cheated) return;
     const myPid: PlayerId = activeOnlineRoleRef.current === 'guest' ? localPlayerIdRef.current : 1;
     const myLoot = runSummary.extractedLootByPlayer[myPid] || [];
     const allLoot = Object.values(runSummary.extractedLootByPlayer).flat();
@@ -3455,13 +3585,61 @@ export default function App() {
   }, [screen, hud, activeChestId, showControlsModal, showCheatsModal, handleOpenChest, handleUpdateSoulsProfile]);
 
   const handleUpdateCheats = useCallback((next: CheatsConfig) => {
-    setCheats(next);
     const rt = runtimeRef.current;
+    const isSoloOffline =
+      coopModeRef.current === 'solo' &&
+      activeOnlineRoleRef.current === 'none' &&
+      (!rt || (!rt.isLocalCoop && rt.players.filter((p) => !p.isBot).length <= 1));
+    const safeNext = isSoloOffline ? next : { ...DEFAULT_CHEATS };
+    setCheats(safeNext);
     if (rt) {
-      setRuntimeCheats(rt, next);
+      setRuntimeCheats(rt, safeNext);
       setHud(extractHudSnapshot(rt));
     }
   }, []);
+
+  const handleAdminUnlockAllAccountItems = useCallback(() => {
+    const cur = soulsProfileRef.current;
+    handleUpdateSoulsProfile({
+      ...cur,
+      souls: cur.souls + 100000,
+      unlockedCosmetics: COSMETICS_CATALOG.map((c) => c.id),
+      unlockedSkillEffects: SKILL_EFFECTS_CATALOG.map((e) => e.id),
+      equippedSkillEffect: cur.equippedSkillEffect || 'zodiac_scorpio',
+    });
+  }, [handleUpdateSoulsProfile]);
+
+  const handleAdminGrantSouls = useCallback(
+    (amount: number) => {
+      const cur = soulsProfileRef.current;
+      handleUpdateSoulsProfile({
+        ...cur,
+        souls: cur.souls + amount,
+      });
+    },
+    [handleUpdateSoulsProfile]
+  );
+
+  const handleAdminEquipSecretZodiac = useCallback(
+    (effectId: SkillEffectId = 'zodiac_scorpio') => {
+      const cur = soulsProfileRef.current;
+      const nextFx = cur.unlockedSkillEffects.includes(effectId)
+        ? cur.unlockedSkillEffects
+        : [...cur.unlockedSkillEffects, effectId];
+      handleUpdateSoulsProfile({
+        ...cur,
+        unlockedSkillEffects: nextFx,
+        equippedSkillEffect: effectId,
+      });
+      const rt = runtimeRef.current;
+      if (rt) {
+        rt.playerSkillEffects[1] = effectId;
+        if (rt.players[0]) rt.players[0].skillEffectId = effectId;
+        setHud(extractHudSnapshot(rt));
+      }
+    },
+    [handleUpdateSoulsProfile]
+  );
 
   const anyCheatActive = Object.values(cheats).some(Boolean);
 
@@ -3547,6 +3725,7 @@ export default function App() {
           onOpenSuggestions={() => setShowSuggestionsModal(true)}
           onOpenCredits={() => setShowCreditsModal(true)}
           onOpenSoulShop={() => setShowSoulShopModal(true)}
+          onOpenAdmin={() => setShowAdminModal(true)}
           soulsProfile={soulsProfile}
           onBackToSplash={() => setScreen('LANDING')}
           anyCheatActive={anyCheatActive}
@@ -3564,11 +3743,34 @@ export default function App() {
           accountSyncStatus={accountSyncStatus}
           accountError={accountError}
           cloudStats={cloudStats}
-          onSignInGoogle={handleSignInGoogle}
+          onOpenAccountModal={() => {
+            setAccountError(null);
+            setAccountNeedsProviderEnable(false);
+            setShowAccountModal(true);
+          }}
           onSignOutAccount={handleSignOutAccount}
+          hasWifi={hasInternet}
           leaderboard={leaderboard}
+          publicRooms={publicRooms.filter((r) => r.code !== roomCode)}
+          onJoinListedRoom={handleJoinListedRoom}
+          onRefreshRooms={() => roomDirectoryRef.current?.refresh()}
         />
+        <OfflineIndicator />
         {fullscreenToast}
+        <AccountModal
+          isOpen={showAccountModal}
+          hasWifi={hasInternet}
+          isBusy={accountSyncStatus === 'syncing'}
+          error={accountError}
+          needsProviderEnable={accountNeedsProviderEnable}
+          onLogin={handleLoginInGame}
+          onRegister={handleRegisterInGame}
+          onClose={() => {
+            setAccountError(null);
+            setAccountNeedsProviderEnable(false);
+            setShowAccountModal(false);
+          }}
+        />
         <SoulShopModal
           isOpen={showSoulShopModal}
           onClose={() => setShowSoulShopModal(false)}
@@ -3611,8 +3813,24 @@ export default function App() {
             cheats={cheats}
             cheatsUsed={anyCheatActive}
             inRun={false}
+            soloOnlyBlocked={coopMode !== 'solo'}
             onChange={handleUpdateCheats}
             onClose={() => setShowCheatsModal(false)}
+          />
+        )}
+        {showAdminModal && (
+          <AdminModal
+            isUnlocked={adminUnlocked}
+            onUnlockSuccess={() => setAdminUnlocked(true)}
+            cheats={cheats}
+            inRun={false}
+            canUseCheats={coopMode === 'solo'}
+            soulsProfile={soulsProfile}
+            onUpdateCheats={handleUpdateCheats}
+            onUnlockAllAccountItems={handleAdminUnlockAllAccountItems}
+            onGrantSouls={handleAdminGrantSouls}
+            onEquipSecretZodiac={handleAdminEquipSecretZodiac}
+            onClose={() => setShowAdminModal(false)}
           />
         )}
         {showUpdatesModal && <UpdatesModal onClose={() => setShowUpdatesModal(false)} />}
@@ -3649,7 +3867,7 @@ export default function App() {
           pingByPlayer={pingByPlayer}
           onHostCreateRoom={createHostRoom}
           onGuestJoinRoom={() => joinGuestRoom()}
-          onJoinListedRoom={(code) => joinGuestRoom(code)}
+          onJoinListedRoom={handleJoinListedRoom}
           publicRooms={publicRooms.filter((r) => r.code !== roomCode)}
           onRefreshRooms={() => roomDirectoryRef.current?.refresh()}
           isPublicRoom={isPublicRoom}
@@ -3689,6 +3907,9 @@ export default function App() {
           }}
           rejoinRoomHint={rejoinRoomHint}
           onRejoinRoomHint={handleRejoinRoomHint}
+          hasWifi={hasInternet}
+          anyCheatActive={anyCheatActive}
+          onDisableCheats={() => handleUpdateCheats({ ...DEFAULT_CHEATS })}
           onBack={() => {
             destroyOnlineSession();
             clearRejoinRoomHint();
@@ -3697,6 +3918,7 @@ export default function App() {
           }}
           onStart={() => beginRun(false)}
         />
+        <OfflineIndicator />
         <SoulShopModal
           isOpen={showSoulShopModal}
           onClose={() => setShowSoulShopModal(false)}
@@ -3760,6 +3982,7 @@ export default function App() {
             }
           }}
           onOpenControls={() => setShowControlsModal(true)}
+          controls={controls}
           onSwitchTutorialClass={(cls) => {
             const rt = runtimeRef.current;
             if (!rt) return;
@@ -3853,7 +4076,7 @@ export default function App() {
         </GameHud>
       )}
 
-      {screen === 'PAUSED' && !showControlsModal && !showCheatsModal && !optimizingState?.active && (
+      {screen === 'PAUSED' && !showControlsModal && !showCheatsModal && !showAdminModal && !optimizingState?.active && (
         <PauseModal
           musicVol={musicVol}
           sfxVol={sfxVol}
@@ -3882,6 +4105,8 @@ export default function App() {
           }}
           onControls={() => setShowControlsModal(true)}
           onCheats={() => setShowCheatsModal(true)}
+          canUseCheats={coopMode === 'solo' && activeOnlineRole === 'none'}
+          onAdmin={activeOnlineRole !== 'guest' ? () => setShowAdminModal(true) : undefined}
           cheatsActive={Boolean(hud?.cheatsUsed || anyCheatActive)}
           onRestart={hud?.isTutorial ? beginTutorial : () => beginRun(false)}
           onMenu={handleReturnToMenu}
@@ -3914,11 +4139,12 @@ export default function App() {
         />
       )}
 
-      {showCheatsModal && activeOnlineRole === 'none' && (
+      {showCheatsModal && activeOnlineRole === 'none' && coopMode === 'solo' && (
         <CheatsModal
           cheats={cheats}
           cheatsUsed={Boolean(hud?.cheatsUsed || anyCheatActive)}
           inRun={Boolean(runtimeRef.current)}
+          soloOnlyBlocked={coopMode !== 'solo' || activeOnlineRole !== 'none'}
           onChange={handleUpdateCheats}
           onHealParty={() => {
             const rt = runtimeRef.current;
@@ -3941,6 +4167,56 @@ export default function App() {
             setScreen('PLAYING');
           }}
           onClose={() => setShowCheatsModal(false)}
+        />
+      )}
+
+      {showAdminModal && activeOnlineRole !== 'guest' && (
+        <AdminModal
+          isUnlocked={adminUnlocked}
+          onUnlockSuccess={() => setAdminUnlocked(true)}
+          cheats={cheats}
+          inRun={Boolean(runtimeRef.current)}
+          canUseCheats={coopMode === 'solo' && activeOnlineRole === 'none'}
+          soulsProfile={soulsProfile}
+          onUpdateCheats={handleUpdateCheats}
+          onUnlockAllAccountItems={handleAdminUnlockAllAccountItems}
+          onGrantSouls={handleAdminGrantSouls}
+          onEquipSecretZodiac={handleAdminEquipSecretZodiac}
+          onMaxInRunSkills={() => {
+            const rt = runtimeRef.current;
+            if (!rt) return;
+            adminUnlockAllSkillsAndLoot(rt);
+            setHud(extractHudSnapshot(rt));
+          }}
+          onSpawnInvader={() => {
+            const rt = runtimeRef.current;
+            if (!rt) return;
+            adminSpawnInvader(rt);
+            setHud(extractHudSnapshot(rt));
+            setShowAdminModal(false);
+            setScreen('PLAYING');
+          }}
+          onHealParty={() => {
+            const rt = runtimeRef.current;
+            if (!rt) return;
+            cheatHealParty(rt);
+            setHud(extractHudSnapshot(rt));
+          }}
+          onClearExpose={() => {
+            const rt = runtimeRef.current;
+            if (!rt) return;
+            cheatClearOrExpose(rt);
+            setHud(extractHudSnapshot(rt));
+          }}
+          onWarpStage={(stage) => {
+            const rt = runtimeRef.current;
+            if (!rt) return;
+            cheatWarpBoss(rt, stage);
+            setHud(extractHudSnapshot(rt));
+            setShowAdminModal(false);
+            setScreen('PLAYING');
+          }}
+          onClose={() => setShowAdminModal(false)}
         />
       )}
 

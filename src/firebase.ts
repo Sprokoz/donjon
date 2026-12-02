@@ -1,24 +1,33 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
-  GoogleAuthProvider,
   onAuthStateChanged,
-  signInWithPopup,
+  signInWithEmailAndPassword,
   signOut,
+  updateProfile,
   User,
 } from 'firebase/auth';
 import {
+  collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
   getFirestore,
+  limit,
+  onSnapshot,
+  query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { COSMETICS_CATALOG, SKILL_EFFECTS_CATALOG, SoulsProfile } from './game/cosmetics';
-import { CosmeticId, HeroClassId, SkillEffectId, WeaponClassId } from './game/types';
+import { CosmeticId, DifficultyKey, GameMode, HeroClassId, SkillEffectId, WeaponClassId } from './game/types';
 
 export enum OperationType {
   CREATE = 'create',
@@ -55,9 +64,6 @@ export const isFirebaseConfigured = Boolean(
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export function handleFirestoreError(
   error: unknown,
@@ -158,9 +164,10 @@ function sanitizeSkillEffectList(raw: unknown): SkillEffectId[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<SkillEffectId>();
   for (const item of raw) {
-    if (typeof item === 'string' && VALID_SKILL_EFFECTS.has(item)) {
-      seen.add(item as SkillEffectId);
-      if (seen.size >= 24) break;
+    const normalized = item === 'zodiac_celestial' ? 'zodiac_leo' : item;
+    if (typeof normalized === 'string' && VALID_SKILL_EFFECTS.has(normalized)) {
+      seen.add(normalized as SkillEffectId);
+      if (seen.size >= 64) break;
     }
   }
   return Array.from(seen);
@@ -190,9 +197,13 @@ export function sanitizeCloudAccountProfile(
     raw.equippedCosmetic && unlockedCosmetics.includes(raw.equippedCosmetic)
       ? raw.equippedCosmetic
       : null;
+  const rawEquippedFx =
+    (raw.equippedSkillEffect as string | null | undefined) === 'zodiac_celestial'
+      ? ('zodiac_leo' as SkillEffectId)
+      : raw.equippedSkillEffect;
   const equippedSkillEffect =
-    raw.equippedSkillEffect && unlockedSkillEffects.includes(raw.equippedSkillEffect)
-      ? raw.equippedSkillEffect
+    rawEquippedFx && unlockedSkillEffects.includes(rawEquippedFx)
+      ? rawEquippedFx
       : null;
 
   return {
@@ -237,12 +248,134 @@ export function subscribeToAuth(callback: (user: User | null) => void): () => vo
   return onAuthStateChanged(auth, callback);
 }
 
-export async function signInWithGoogleAccount(): Promise<User> {
+const INGAME_EMAIL_DOMAIN = 'accounts.dungeonbouncer.app';
+
+export function resolveInGameAuthCredentials(identifier: string): {
+  email: string;
+  displayName: string;
+} {
+  const trimmed = identifier.trim();
+  if (!trimmed) {
+    throw new Error('Enter a username or email.');
+  }
+  if (trimmed.includes('@')) {
+    const normalizedEmail = trimmed.toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      throw new Error('Enter a valid email address or plain username.');
+    }
+    const prefix = normalizedEmail.split('@')[0] || 'Slayer';
+    return {
+      email: normalizedEmail,
+      displayName: sanitizeDisplayName(prefix, 'Slayer'),
+    };
+  }
+
+  const normalizedUser = trimmed.toLowerCase();
+  if (!/^[a-z0-9._-]{3,24}$/.test(normalizedUser)) {
+    throw new Error('Username must be 3–24 characters using letters, numbers, ".", "_", or "-".');
+  }
+  return {
+    email: `${normalizedUser}@${INGAME_EMAIL_DOMAIN}`,
+    displayName: sanitizeDisplayName(trimmed, 'Slayer'),
+  };
+}
+
+export function formatInGameAuthError(err: unknown): {
+  message: string;
+  needsProviderEnable: boolean;
+} {
+  const code = (err as { code?: string } | null)?.code;
+  if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+    return {
+      message: 'In-game accounts (Email/Password) must be enabled in Firebase Console first.',
+      needsProviderEnable: true,
+    };
+  }
+  if (code === 'auth/email-already-in-use') {
+    return {
+      message: 'That username / account is already taken. Try logging in instead.',
+      needsProviderEnable: false,
+    };
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return {
+      message: 'Incorrect username or password.',
+      needsProviderEnable: false,
+    };
+  }
+  if (code === 'auth/weak-password') {
+    return {
+      message: 'Password must be at least 6 characters.',
+      needsProviderEnable: false,
+    };
+  }
+  if (code === 'auth/invalid-email') {
+    return {
+      message: 'Enter a valid username (3–24 letters/numbers) or email.',
+      needsProviderEnable: false,
+    };
+  }
+  if (code === 'auth/too-many-requests') {
+    return {
+      message: 'Too many attempts. Please wait a moment and try again.',
+      needsProviderEnable: false,
+    };
+  }
+  if (code === 'auth/network-request-failed') {
+    return {
+      message: 'Network error. Check your Wi-Fi or internet connection.',
+      needsProviderEnable: false,
+    };
+  }
+  if (err instanceof Error && err.message && !err.message.startsWith('Firebase:')) {
+    return {
+      message: err.message,
+      needsProviderEnable: false,
+    };
+  }
+  return {
+    message: 'Account sign-in failed. Please try again.',
+    needsProviderEnable: false,
+  };
+}
+
+export async function registerInGameAccount(
+  identifier: string,
+  password: string
+): Promise<User> {
   if (!isFirebaseConfigured) {
     throw new Error('Cloud accounts are not configured.');
   }
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+  const { email, displayName } = resolveInGameAuthCredentials(identifier);
+  if (password.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
+  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  try {
+    await updateProfile(cred.user, { displayName });
+  } catch {
+    // non-fatal; Firestore profile stores sanitized displayName
+  }
+  return cred.user;
+}
+
+export async function loginInGameAccount(
+  identifier: string,
+  password: string
+): Promise<User> {
+  if (!isFirebaseConfigured) {
+    throw new Error('Cloud accounts are not configured.');
+  }
+  const { email } = resolveInGameAuthCredentials(identifier);
+  if (!password) {
+    throw new Error('Enter your password.');
+  }
+  const cred = await signInWithEmailAndPassword(auth, email, password);
+  return cred.user;
 }
 
 export async function signOutAccount(): Promise<void> {
@@ -279,10 +412,12 @@ export async function loadOrMergeCloudAccount(
     handleFirestoreError(error, OperationType.GET, path);
   }
 
+  const emailHandle =
+    user.email && user.email.includes('@') ? user.email.split('@')[0] : '';
   const fallbackName = sanitizeDisplayName(
-    localState.displayName && localState.displayName !== 'Player'
+    localState.displayName && localState.displayName !== 'Player' && localState.displayName !== 'Player 1'
       ? localState.displayName
-      : user.displayName || localState.displayName || 'Slayer',
+      : user.displayName || emailHandle || localState.displayName || 'Slayer',
     'Slayer'
   );
 
@@ -445,3 +580,136 @@ export async function saveCloudAccountProfile(
   }
   return sanitized;
 }
+
+export interface CloudLobbyEntry {
+  code: string;
+  hostName: string;
+  mode: GameMode;
+  difficulty: DifficultyKey;
+  playersCount: number;
+  maxPlayers: number;
+  inGame: boolean;
+  updatedAt: number;
+}
+
+const LOBBIES_COLLECTION = 'lobbies';
+const VALID_LOBBY_MODES = new Set<GameMode>(['campaign', 'boss_rush', 'teamwork_practice']);
+const VALID_LOBBY_DIFFS = new Set<DifficultyKey>(['easy', 'medium', 'hard', 'cataclysm']);
+
+function parseCloudLobbyDoc(docData: Record<string, unknown>, fallbackCode: string): CloudLobbyEntry | null {
+  const code = typeof docData.code === 'string' && /^[A-Z0-9]{4,12}$/.test(docData.code)
+    ? docData.code
+    : fallbackCode;
+  if (!/^[A-Z0-9]{4,12}$/.test(code)) return null;
+  if (docData.isPublic === false) return null;
+
+  const expiresAtTs = docData.expiresAt as { toMillis?: () => number } | undefined;
+  const expiresMs = expiresAtTs && typeof expiresAtTs.toMillis === 'function' ? expiresAtTs.toMillis() : 0;
+  if (expiresMs > 0 && expiresMs < Date.now()) return null;
+
+  const updatedTs = docData.updatedAt as { toMillis?: () => number } | undefined;
+  const updatedAt =
+    updatedTs && typeof updatedTs.toMillis === 'function' ? updatedTs.toMillis() : Date.now();
+
+  const rawMode = typeof docData.mode === 'string' ? (docData.mode as GameMode) : 'campaign';
+  const mode: GameMode = VALID_LOBBY_MODES.has(rawMode) ? rawMode : 'campaign';
+  const rawDiff = typeof docData.difficulty === 'string' ? (docData.difficulty as DifficultyKey) : 'medium';
+  const difficulty: DifficultyKey = VALID_LOBBY_DIFFS.has(rawDiff) ? rawDiff : 'medium';
+
+  return {
+    code,
+    hostName: sanitizeDisplayName(docData.hostName, 'Host'),
+    mode,
+    difficulty,
+    playersCount: clampInt(docData.playersCount, 1, 5),
+    maxPlayers: clampInt(docData.maxPlayers, 2, 5),
+    inGame: Boolean(docData.inGame),
+    updatedAt,
+  };
+}
+
+export async function publishCloudLobby(entry: Omit<CloudLobbyEntry, 'updatedAt'>): Promise<void> {
+  if (!isFirebaseConfigured || !auth.currentUser || auth.currentUser.isAnonymous) return;
+  const code = entry.code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+  if (code.length < 4) return;
+  const path = `${LOBBIES_COLLECTION}/${code}`;
+  const mode: GameMode = VALID_LOBBY_MODES.has(entry.mode) ? entry.mode : 'campaign';
+  const difficulty: DifficultyKey = VALID_LOBBY_DIFFS.has(entry.difficulty) ? entry.difficulty : 'medium';
+  try {
+    await setDoc(doc(db, LOBBIES_COLLECTION, code), {
+      code,
+      hostUid: auth.currentUser.uid,
+      hostName: sanitizeDisplayName(entry.hostName, 'Host'),
+      mode,
+      difficulty,
+      playersCount: clampInt(entry.playersCount, 1, 5),
+      maxPlayers: clampInt(entry.maxPlayers, 2, 5),
+      inGame: Boolean(entry.inGame),
+      isPublic: true,
+      expiresAt: Timestamp.fromMillis(Date.now() + 45_000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function unpublishCloudLobby(code: string): Promise<void> {
+  if (!isFirebaseConfigured || !auth.currentUser || auth.currentUser.isAnonymous) return;
+  const cleanCode = code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+  if (cleanCode.length < 4) return;
+  const path = `${LOBBIES_COLLECTION}/${cleanCode}`;
+  try {
+    await deleteDoc(doc(db, LOBBIES_COLLECTION, cleanCode));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchCloudLobbiesOnce(): Promise<CloudLobbyEntry[]> {
+  if (!isFirebaseConfigured) return [];
+  const q = query(
+    collection(db, LOBBIES_COLLECTION),
+    where('isPublic', '==', true),
+    limit(40)
+  );
+  try {
+    const snap = await getDocs(q);
+    const out: CloudLobbyEntry[] = [];
+    snap.forEach((docSnap) => {
+      const parsed = parseCloudLobbyDoc(docSnap.data() as Record<string, unknown>, docSnap.id);
+      if (parsed) out.push(parsed);
+    });
+    return out;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, LOBBIES_COLLECTION);
+  }
+}
+
+export function subscribeCloudLobbies(onRooms: (rooms: CloudLobbyEntry[]) => void): () => void {
+  if (!isFirebaseConfigured) return () => {};
+  const q = query(
+    collection(db, LOBBIES_COLLECTION),
+    where('isPublic', '==', true),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const out: CloudLobbyEntry[] = [];
+      snap.forEach((docSnap) => {
+        const parsed = parseCloudLobbyDoc(docSnap.data() as Record<string, unknown>, docSnap.id);
+        if (parsed) out.push(parsed);
+      });
+      onRooms(out);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, LOBBIES_COLLECTION);
+      } catch {
+        // Keep PeerJS fallback directory running smoothly
+      }
+    }
+  );
+}
+

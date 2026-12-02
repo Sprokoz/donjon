@@ -36,6 +36,7 @@ import {
   GroundLootDrop,
   HeroClassId,
   HollowBeamEffect,
+  InvaderHandState,
   Knife,
   LobbyPlayerInfo,
   LootItem,
@@ -202,6 +203,8 @@ export interface SyncedPlayer {
   dashDirX: number;
   dashDirY: number;
   animTime: number;
+  attackAnimTimer?: number;
+  hurtAnimTimer?: number;
   critBuffTimer: number;
   berserkTimer: number;
   assassinUltCharges: number;
@@ -272,6 +275,9 @@ export interface SyncedRuntimeSnapshot {
   eclipseSyncTimer: number;
   eclipseTetherTimer: number;
   eclipseSanctuaryActive: boolean;
+  invaderHands: InvaderHandState[];
+  invaderEyeAngle: number;
+  invaderEyeCharge: number;
   medkits: Medkit[];
   relics: RelicDrop[];
   dustParticles: Particle[];
@@ -611,6 +617,8 @@ export function serializeRuntimeForSync(
       dashDirX: r2(p.dashDirX),
       dashDirY: r2(p.dashDirY),
       animTime: r2(p.animTime),
+      attackAnimTimer: r2(p.attackAnimTimer || 0),
+      hurtAnimTimer: r2(p.hurtAnimTimer || 0),
       critBuffTimer: r2(p.critBuffTimer || 0),
       berserkTimer: r2(p.berserkTimer || 0),
       assassinUltCharges: p.assassinUltCharges || 0,
@@ -726,6 +734,21 @@ export function serializeRuntimeForSync(
     eclipseSyncTimer: r2(rt.eclipseSyncTimer),
     eclipseTetherTimer: r1(rt.eclipseTetherTimer),
     eclipseSanctuaryActive: rt.eclipseSanctuaryActive,
+    invaderHands:
+      rt.isBossLevel && rt.bossType === 'invader'
+        ? rt.invaderHands.map((h) => ({
+            ...h,
+            x: r0(h.x),
+            y: r0(h.y),
+            startX: r0(h.startX),
+            startY: r0(h.startY),
+            targetX: r0(h.targetX),
+            targetY: r0(h.targetY),
+            timer: r2(h.timer),
+          }))
+        : [],
+    invaderEyeAngle: r2(rt.invaderEyeAngle),
+    invaderEyeCharge: r2(rt.invaderEyeCharge),
     medkits: rt.medkits.map((m) => ({ ...m, x: r0(m.x), y: r0(m.y), bob: r2(m.bob) })),
     relics: rt.relics.map((r) => ({ ...r, x: r0(r.x), y: r0(r.y), bob: r2(r.bob) })),
     dustParticles: heavyBossLoad
@@ -937,6 +960,8 @@ function hydratePlayer(sp: SyncedPlayer, prev?: Player): Player {
     assassinUltCharges: sp.assassinUltCharges ?? 0,
     assassinUltTimer: sp.assassinUltTimer ?? 0,
     assassinUltBladeGranted: false,
+    attackAnimTimer: sp.attackAnimTimer ?? 0,
+    hurtAnimTimer: sp.hurtAnimTimer ?? 0,
     swapCooldownTimer: 0,
     learnedSkills: learnedCopy,
     skillLevels: skillLevelsCopy,
@@ -1441,6 +1466,11 @@ export function applySyncedSnapshotToGuest(
       eclipseSyncTimer: snap.eclipseSyncTimer,
       eclipseTetherTimer: snap.eclipseTetherTimer,
       eclipseSanctuaryActive: snap.eclipseSanctuaryActive,
+      floorRoomsVisitedCount: 0,
+      invaderSpawnedThisFloor: false,
+      invaderHands: (snap.invaderHands || []).map((h) => ({ ...h })),
+      invaderEyeAngle: snap.invaderEyeAngle ?? Math.PI / 2,
+      invaderEyeCharge: snap.invaderEyeCharge ?? 0,
       medkits: snap.medkits.map((m) => ({ ...m })),
       relics: snap.relics.map((r) => ({ ...r })),
       dustParticles: snap.dustParticles.map((d) => ({ ...d })),
@@ -1564,6 +1594,9 @@ export function applySyncedSnapshotToGuest(
   displayRt.waveNumber = snap.waveNumber;
   displayRt.bossType = snap.bossType;
   displayRt.isBossLevel = snap.isBossLevel;
+  displayRt.invaderHands = (snap.invaderHands || []).map((h) => ({ ...h }));
+  displayRt.invaderEyeAngle = snap.invaderEyeAngle ?? Math.PI / 2;
+  displayRt.invaderEyeCharge = snap.invaderEyeCharge ?? 0;
   displayRt.arenaWidth = snap.arenaWidth;
   displayRt.arenaHeight = snap.arenaHeight;
 

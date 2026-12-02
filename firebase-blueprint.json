@@ -94,6 +94,82 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PublicLobby": {
+      "title": "Public Online Lobby",
+      "description": "Ephemeral public directory listing for an active Online Co-op room across Campaign, Boss Rush, and Teamwork Practice.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Unique room join code (also used as document ID).",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room host.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display name of the host player.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "mode": {
+          "type": "string",
+          "description": "Game mode hosted in this lobby.",
+          "enum": ["campaign", "boss_rush", "teamwork_practice"]
+        },
+        "difficulty": {
+          "type": "string",
+          "description": "Selected difficulty tier.",
+          "enum": ["easy", "medium", "hard", "cataclysm"]
+        },
+        "playersCount": {
+          "type": "integer",
+          "description": "Current number of connected players in the lobby or match."
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "description": "Maximum allowed players in this lobby."
+        },
+        "inGame": {
+          "type": "boolean",
+          "description": "Whether the match has already started inside the dungeon."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the room is publicly listed in the live lobby browser."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "TTL expiration timestamp refreshed by host heartbeat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest host heartbeat."
+        }
+      },
+      "required": [
+        "code",
+        "hostUid",
+        "hostName",
+        "mode",
+        "difficulty",
+        "playersCount",
+        "maxPlayers",
+        "inGame",
+        "isPublic",
+        "expiresAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -102,6 +178,12 @@
         "$ref": "#/entities/UserAccountProfile"
       },
       "description": "Owner-only player account document storing Souls balance, unlocked cosmetics/VFX, and progression stats."
+    },
+    "/lobbies/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/PublicLobby"
+      },
+      "description": "Live public Online Co-op room directory entries visible across all modes and difficulties."
     }
   }
 }

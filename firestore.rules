@@ -21,12 +21,13 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function isNonAnonymousUser() {
+      return isSignedIn()
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isNonAnonymousUser() && request.auth.uid == userId;
     }
 
     function isValidStringList(arr, maxLen, maxItemLen) {
@@ -82,7 +83,7 @@ service cloud.firestore {
         && data.souls <= 100000000
         && isValidStringList(data.unlockedCosmetics, 32, 40)
         && (data.equippedCosmetic == null || (data.equippedCosmetic is string && data.equippedCosmetic.size() >= 1 && data.equippedCosmetic.size() <= 40))
-        && isValidStringList(data.unlockedSkillEffects, 24, 40)
+        && isValidStringList(data.unlockedSkillEffects, 64, 40)
         && (data.equippedSkillEffect == null || (data.equippedSkillEffect is string && data.equippedSkillEffect.size() >= 1 && data.equippedSkillEffect.size() <= 40))
         && data.totalRuns is int
         && data.totalRuns >= 0
@@ -101,6 +102,60 @@ service cloud.firestore {
         && data.preferredWeaponId is string
         && data.preferredWeaponId in ['holy_staff', 'tank_shield', 'assassin_blades', 'warrior_greatsword', 'ranger_bow']
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicLobby(data, roomId) {
+      return data.keys().hasAll([
+          'code',
+          'hostUid',
+          'hostName',
+          'mode',
+          'difficulty',
+          'playersCount',
+          'maxPlayers',
+          'inGame',
+          'isPublic',
+          'expiresAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'hostUid',
+          'hostName',
+          'mode',
+          'difficulty',
+          'playersCount',
+          'maxPlayers',
+          'inGame',
+          'isPublic',
+          'expiresAt',
+          'updatedAt'
+        ])
+        && data.code is string
+        && data.code == roomId
+        && data.code.size() >= 4
+        && data.code.size() <= 12
+        && data.code.matches('^[A-Z0-9]+$')
+        && data.hostUid is string
+        && isValidId(data.hostUid)
+        && data.hostUid == request.auth.uid
+        && data.hostName is string
+        && data.hostName.size() >= 1
+        && data.hostName.size() <= 32
+        && data.mode is string
+        && data.mode in ['campaign', 'boss_rush', 'teamwork_practice']
+        && data.difficulty is string
+        && data.difficulty in ['easy', 'medium', 'hard', 'cataclysm']
+        && data.playersCount is int
+        && data.playersCount >= 1
+        && data.playersCount <= 5
+        && data.maxPlayers is int
+        && data.maxPlayers >= 2
+        && data.maxPlayers <= 5
+        && data.inGame is bool
+        && data.isPublic is bool
+        && data.expiresAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -136,6 +191,24 @@ service cloud.firestore {
           ])
         );
       allow delete: if false;
+    }
+
+    match /lobbies/{roomId} {
+      allow get, list: if existing().isPublic == true;
+      allow create: if isNonAnonymousUser()
+        && isValidId(roomId)
+        && isValidPublicLobby(incoming(), roomId)
+        && incoming().updatedAt == request.time;
+      allow update: if isNonAnonymousUser()
+        && isValidId(roomId)
+        && existing().hostUid == request.auth.uid
+        && isValidPublicLobby(incoming(), roomId)
+        && incoming().hostUid == existing().hostUid
+        && incoming().code == existing().code
+        && incoming().updatedAt == request.time;
+      allow delete: if isNonAnonymousUser()
+        && isValidId(roomId)
+        && existing().hostUid == request.auth.uid;
     }
   }
 }

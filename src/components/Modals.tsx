@@ -1,15 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RotateCcw, Home, Play, Sparkles, Trophy, Volume2, VolumeX, Skull, Flame, AlertTriangle, Shield, Swords, Zap, Clock, HeartPulse, X, Maximize2, Minimize2, Gamepad2, CheckCircle2, Briefcase, Coins, FlaskConical, ScrollText, Store, Trash2, Wifi, RefreshCw, SlidersHorizontal, Keyboard, Map as MapIcon, Users, Eye, Lightbulb, Lock, Smartphone, Crosshair, Film, Pause, Gem, PackageOpen } from 'lucide-react';
-import { BoonDef, CheatsConfig, ChestDrop, ChestLootEntry, ChestRarity, ControlsConfig, DEFAULT_CHEATS, DEFAULT_HUD_SETTINGS, DIFFICULTY_SETTINGS, DifficultyKey, FinalVoteState, GAME_VERSION, getDifficultyLootMultiplier, HERO_CLASSES, HudSettings, LOOT_RARITY_META, LootItem, MAX_INVENTORY_SLOTS, PlayerControls, PlayerHudState, PlayerId, RunSummary, ShopItem, SkillScrollItem, StageKey, WEAPONS_CATALOG, WeaponClassId } from '../game/types';
+import { RotateCcw, Home, Play, Sparkles, Trophy, Volume2, VolumeX, Skull, Flame, AlertTriangle, Shield, Swords, Zap, Clock, HeartPulse, X, Maximize2, Minimize2, Gamepad2, CheckCircle2, Briefcase, Coins, FlaskConical, ScrollText, Store, Trash2, Wifi, RefreshCw, SlidersHorizontal, Keyboard, Map as MapIcon, Users, Eye, Lightbulb, Lock, Smartphone, Crosshair, Film, Pause, Gem, PackageOpen, KeyRound, Unlock } from 'lucide-react';
+import { BoonDef, CheatsConfig, ChestDrop, ChestLootEntry, ChestRarity, ControlsConfig, DEFAULT_CHEATS, DEFAULT_HUD_SETTINGS, DIFFICULTY_SETTINGS, DifficultyKey, FinalVoteState, GAME_VERSION, getDifficultyLootMultiplier, HERO_CLASSES, HudSettings, LOOT_RARITY_META, LootItem, MAX_INVENTORY_SLOTS, PlayerControls, PlayerHudState, PlayerId, RunSummary, ShopItem, SkillEffectId, SkillScrollItem, StageKey, WEAPONS_CATALOG, WeaponClassId } from '../game/types';
+import { COSMETICS_CATALOG, SKILL_EFFECTS_CATALOG, SoulsProfile } from '../game/cosmetics';
 import { formatDuration } from './PixelHeart';
 import { soundEngine } from '../game/soundEngine';
 
 function formatKeyName(key: string): string {
+  if (!key) return '---';
   if (key === ' ') return 'SPACE';
   if (key === 'arrowup') return '↑';
   if (key === 'arrowdown') return '↓';
   if (key === 'arrowleft') return '←';
   if (key === 'arrowright') return '→';
+  if (key === 'enter') return 'ENTER';
+  if (key === 'shift') return 'SHIFT';
+  if (key === 'control') return 'CTRL';
+  if (key === 'alt') return 'ALT';
+  if (key === 'tab') return 'TAB';
   return key.toUpperCase();
 }
 
@@ -69,6 +76,10 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
       e.preventDefault();
       e.stopPropagation();
       const key = e.key.toLowerCase();
+      if (key === 'escape') {
+        setListening(null);
+        return;
+      }
       const next: ControlsConfig = {
         p1: { ...controls.p1 },
         p2: { ...controls.p2 },
@@ -88,7 +99,12 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
     { key: 'left', label: 'Move Left' },
     { key: 'right', label: 'Move Right' },
     { key: 'dash', label: 'Dash' },
-    { key: 'ability', label: 'Hero Skill' },
+    { key: 'ability', label: 'Skill 1 / Interact' },
+    { key: 'skill2', label: 'Skill 2' },
+    { key: 'skill3', label: 'Skill 3' },
+    { key: 'skill4', label: 'Skill 4 (Ult)' },
+    { key: 'potion', label: 'Crimson Flask' },
+    { key: 'bag', label: 'Bag / Inventory' },
   ];
 
   const updateHud = (patch: Partial<HudSettings>) => {
@@ -352,23 +368,30 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
               )}
             </div>
 
-            <div className={`grid gap-4 ${numPlayers === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-              {([1, ...(numPlayers === 2 ? [2] : [])] as (1 | 2)[]).map((pid) => {
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {([1, 2] as const).map((pid) => {
                 const pCtrl = pid === 1 ? controls.p1 : controls.p2;
                 return (
-                  <div key={pid} className="bg-white/[0.03] border border-white/10 rounded-lg p-3.5 space-y-2">
-                    <h3 className="text-xs font-semibold text-stone-300 pb-1 border-b border-white/10">
-                      Player {pid} Keybinds
-                    </h3>
+                  <div key={pid} className="bg-white/[0.03] border border-white/10 rounded-lg p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between pb-1.5 border-b border-white/10">
+                      <h3 className="text-xs font-semibold text-stone-200">
+                        Player {pid} Keybinds
+                      </h3>
+                      {pid === 2 && (
+                        <span className="text-[10px] font-mono-num text-cyan-300/90">
+                          {numPlayers === 2 ? '2P Active' : '2P Local'}
+                        </span>
+                      )}
+                    </div>
                     {actions.map((act) => {
                       const isL = listening?.player === pid && listening?.action === act.key;
                       return (
-                        <div key={act.key} className="flex items-center justify-between text-xs py-0.5">
-                          <span className="text-stone-300">{act.label}</span>
+                        <div key={act.key} className="flex items-center justify-between gap-2 text-xs py-0.5">
+                          <span className="text-stone-300 truncate">{act.label}</span>
                           <button
                             type="button"
                             onClick={() => setListening({ player: pid, action: act.key })}
-                            className={`min-w-[72px] py-1 px-2.5 rounded-md border font-mono-num text-xs cursor-pointer ${
+                            className={`min-w-[74px] py-1 px-2 rounded-md border font-mono-num text-xs cursor-pointer shrink-0 ${
                               isL
                                 ? 'bg-amber-500/25 border-amber-400 text-amber-200 animate-pulse'
                                 : 'bg-black/40 border-white/15 text-stone-200 hover:border-white/35'
@@ -385,7 +408,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-400 px-1">
-              <span>Skills 2–4: Q / R / F · Flask: C · Bag: I · Skip: TAB</span>
+              <span>Skip Boss Intro: TAB · Pause: ESC (ESC cancels rebind)</span>
               {onResetControls && (
                 <button
                   type="button"
@@ -665,6 +688,8 @@ interface PauseModalProps {
   onResume: () => void;
   onControls: () => void;
   onCheats: () => void;
+  canUseCheats?: boolean;
+  onAdmin?: () => void;
   cheatsActive?: boolean;
   onRestart: () => void;
   onMenu: () => void;
@@ -690,6 +715,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onResume,
   onControls,
   onCheats,
+  canUseCheats = true,
+  onAdmin,
   cheatsActive,
   onRestart,
   onMenu,
@@ -821,7 +848,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               </button>
             )
           )}
-          {!isOnline && (
+          {!isOnline && canUseCheats && (
             <button
               type="button"
               onClick={onCheats}
@@ -833,6 +860,19 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             >
               <Skull className="w-3.5 h-3.5 text-red-400" />
               <span>{cheatsActive ? 'Cheats (SHAME ON YOU)' : 'Cheats & Forbidden Tome'}</span>
+            </button>
+          )}
+          {onlineRole !== 'guest' && onAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                onAdmin();
+              }}
+              className="w-full py-2.5 rounded-md bg-amber-950/45 hover:bg-amber-900/60 border border-amber-500/60 text-amber-200 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-amber-300" />
+              <span>Admin Console</span>
             </button>
           )}
           {onlineRole !== 'guest' && (
@@ -936,6 +976,7 @@ interface CheatsModalProps {
   cheats: CheatsConfig;
   cheatsUsed: boolean;
   inRun: boolean;
+  soloOnlyBlocked?: boolean;
   onChange: (next: CheatsConfig) => void;
   onHealParty?: () => void;
   onClearExpose?: () => void;
@@ -1012,6 +1053,7 @@ export const CheatsModal: React.FC<CheatsModalProps> = ({
   cheats,
   cheatsUsed,
   inRun,
+  soloOnlyBlocked = false,
   onChange,
   onHealParty,
   onClearExpose,
@@ -1022,11 +1064,13 @@ export const CheatsModal: React.FC<CheatsModalProps> = ({
   const showShame = anyOn || cheatsUsed;
 
   const toggle = (key: keyof CheatsConfig) => {
+    if (soloOnlyBlocked) return;
     soundEngine.playUiClick();
     onChange({ ...cheats, [key]: !cheats[key] });
   };
 
   const setAll = (val: boolean) => {
+    if (soloOnlyBlocked && val) return;
     soundEngine.playUiClick();
     const next = { ...DEFAULT_CHEATS };
     (Object.keys(next) as (keyof CheatsConfig)[]).forEach((k) => {
@@ -1046,7 +1090,7 @@ export const CheatsModal: React.FC<CheatsModalProps> = ({
                 FORBIDDEN TOME · CHEATS
               </h2>
               <p className="text-[11px] text-stone-400">
-                Bend the laws of the Iron Depths at the cost of your honor.
+                Offline Singleplayer Only · Turning on cheats forfeits ALL Souls and ALL Dungeon Loot.
               </p>
             </div>
           </div>
@@ -1060,6 +1104,29 @@ export const CheatsModal: React.FC<CheatsModalProps> = ({
           </button>
         </div>
 
+        {/* Offline Singleplayer + Zero Rewards Warning */}
+        <div
+          className={`rounded-md border px-3.5 py-2.5 text-xs font-mono-num space-y-1 ${
+            soloOnlyBlocked
+              ? 'border-red-500/80 bg-red-950/60 text-red-200'
+              : 'border-amber-600/50 bg-amber-950/35 text-amber-200'
+          }`}
+        >
+          <div className="font-bold uppercase tracking-wide flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>
+              {soloOnlyBlocked
+                ? 'Cheats Locked — Offline 1P Singleplayer Only'
+                : 'Offline 1P Singleplayer Only · 0 Souls & 0 Loot'}
+            </span>
+          </div>
+          <p className="text-[11px] opacity-90">
+            {soloOnlyBlocked
+              ? 'Cheats cannot be used in Online Co-op or 2P Local mode. Switch to 1 PLAYER (Offline) to enable cheats.'
+              : 'While any cheat is enabled, you cannot play 2P Local or Online Co-op, and you earn 0 Souls and 0 Dungeon Loot (chests & drops contain no loot).'}
+          </p>
+        </div>
+
         {/* Prominent SHAME ON YOU Banner whenever cheats are activated */}
         {showShame && (
           <div className="rounded-md border-2 border-red-600/80 bg-gradient-to-r from-red-950/80 via-[#1a080c] to-amber-950/60 px-4 py-3 text-center space-y-1 shadow-[0_0_24px_rgba(220,38,38,0.25)]">
@@ -1069,7 +1136,7 @@ export const CheatsModal: React.FC<CheatsModalProps> = ({
               <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
             </div>
             <p className="text-xs text-amber-200/85 font-mono-num">
-              The First Flame scorns thy dishonor... yet permits thee to cheat anyway.
+              0 Souls &amp; 0 Loot · The First Flame strips all spoils from dishonored runs.
             </p>
           </div>
         )}
@@ -1082,8 +1149,9 @@ export const CheatsModal: React.FC<CheatsModalProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={soloOnlyBlocked}
               onClick={() => setAll(true)}
-              className="px-2.5 py-1 rounded bg-red-950/70 hover:bg-red-900/70 border border-red-700/70 text-red-200 font-semibold cursor-pointer"
+              className="px-2.5 py-1 rounded bg-red-950/70 hover:bg-red-900/70 disabled:opacity-40 disabled:cursor-not-allowed border border-red-700/70 text-red-200 font-semibold cursor-pointer"
             >
               Unleash All
             </button>
@@ -1105,11 +1173,14 @@ export const CheatsModal: React.FC<CheatsModalProps> = ({
               <button
                 key={opt.key}
                 type="button"
+                disabled={soloOnlyBlocked}
                 onClick={() => toggle(opt.key)}
-                className={`text-left p-3 rounded-md border transition-all cursor-pointer flex items-start justify-between gap-3 ${
-                  on
-                    ? 'bg-stone-900/95 border-amber-500/80 shadow-[0_0_16px_rgba(245,158,11,0.14)]'
-                    : 'bg-black/70 border-stone-800 hover:border-stone-600'
+                className={`text-left p-3 rounded-md border transition-all flex items-start justify-between gap-3 ${
+                  soloOnlyBlocked
+                    ? 'opacity-45 cursor-not-allowed bg-black/50 border-stone-800'
+                    : on
+                    ? 'cursor-pointer bg-stone-900/95 border-amber-500/80 shadow-[0_0_16px_rgba(245,158,11,0.14)]'
+                    : 'cursor-pointer bg-black/70 border-stone-800 hover:border-stone-600'
                 }`}
               >
                 <div className="flex items-start gap-2.5 min-w-0">
@@ -1132,7 +1203,7 @@ export const CheatsModal: React.FC<CheatsModalProps> = ({
         </div>
 
         {/* Instant In-Run Forbidden Actions */}
-        {inRun && (
+        {inRun && !soloOnlyBlocked && (
           <div className="border-t border-stone-800 pt-3.5 space-y-2.5">
             <div className="font-mono-num text-[10px] tracking-wider text-stone-400 uppercase">
               Instant Arena Commands
@@ -1195,6 +1266,410 @@ export const CheatsModal: React.FC<CheatsModalProps> = ({
           className="w-full py-2.5 rounded-md bg-red-700 hover:bg-red-600 text-white text-xs font-semibold cursor-pointer"
         >
           {showShame ? 'Accept Shame & Continue' : 'Close Forbidden Tome'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+interface AdminModalProps {
+  isUnlocked: boolean;
+  onUnlockSuccess: () => void;
+  cheats: CheatsConfig;
+  inRun: boolean;
+  canUseCheats?: boolean;
+  soulsProfile: SoulsProfile;
+  onUpdateCheats: (next: CheatsConfig) => void;
+  onUnlockAllAccountItems: () => void;
+  onGrantSouls: (amount: number) => void;
+  onEquipSecretZodiac: (effectId?: SkillEffectId) => void;
+  onMaxInRunSkills?: () => void;
+  onSpawnInvader?: () => void;
+  onHealParty?: () => void;
+  onClearExpose?: () => void;
+  onWarpStage?: (stage: StageKey) => void;
+  onClose: () => void;
+}
+
+export const AdminModal: React.FC<AdminModalProps> = ({
+  isUnlocked,
+  onUnlockSuccess,
+  cheats,
+  inRun,
+  canUseCheats = true,
+  soulsProfile,
+  onUpdateCheats,
+  onUnlockAllAccountItems,
+  onGrantSouls,
+  onEquipSecretZodiac,
+  onMaxInRunSkills,
+  onSpawnInvader,
+  onHealParty,
+  onClearExpose,
+  onWarpStage,
+  onClose,
+}) => {
+  const [passwordInput, setPasswordInput] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  const handlePasswordSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (passwordInput.trim() === 'blink123') {
+      soundEngine.playBoonSelect();
+      setErrorMsg(null);
+      onUnlockSuccess();
+    } else {
+      soundEngine.playArmorClang();
+      setErrorMsg('Incorrect Admin password.');
+    }
+  };
+
+  const setAllCheats = (val: boolean) => {
+    soundEngine.playUiClick();
+    const next = { ...DEFAULT_CHEATS };
+    (Object.keys(next) as (keyof CheatsConfig)[]).forEach((k) => {
+      next[k] = val;
+    });
+    onUpdateCheats(next);
+    setStatusNotice(val ? 'All combat cheats enabled.' : 'All combat cheats disabled.');
+  };
+
+  if (!isUnlocked) {
+    return (
+      <div className="fixed inset-0 z-55 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4">
+        <form
+          onSubmit={handlePasswordSubmit}
+          className="w-full max-w-sm bg-[#09080f] border-2 border-amber-500/70 rounded-xl p-6 space-y-4 shadow-[0_0_40px_rgba(245,158,11,0.2)]"
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-stone-800 pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-400/50 text-amber-300">
+                <KeyRound className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-souls text-base font-bold text-stone-100 tracking-wider">
+                  ADMIN AUTHENTICATION
+                </h2>
+                <p className="text-[11px] text-stone-400">
+                  Enter developer passcode to unlock everything.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-400 hover:text-white cursor-pointer"
+              aria-label="Close Admin"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-[11px] font-mono-num uppercase tracking-wider text-amber-300">
+              Admin Password
+            </label>
+            <input
+              type="password"
+              autoFocus
+              value={passwordInput}
+              onChange={(e) => {
+                setPasswordInput(e.target.value);
+                setErrorMsg(null);
+              }}
+              placeholder="Enter passcode..."
+              className="w-full px-3 py-2.5 rounded-lg bg-black border border-stone-700 focus:border-amber-400 outline-none text-sm text-white font-mono-num"
+            />
+            {errorMsg && (
+              <p className="text-xs text-rose-400 font-semibold">{errorMsg}</p>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-2.5 rounded-lg bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-300 text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="flex-1 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              <span>Unlock Admin</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-55 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-2xl max-h-[92dvh] bg-[#09080f] border-2 border-amber-500/70 rounded-xl p-5 sm:p-6 flex flex-col gap-4 overflow-y-auto shadow-[0_0_45px_rgba(245,158,11,0.18)]">
+        <div className="flex items-center justify-between gap-3 border-b border-stone-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-400/60 text-amber-300">
+              <KeyRound className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="font-souls text-lg font-bold text-amber-200 tracking-wider">
+                ADMIN DEVELOPER CONSOLE
+              </h2>
+              <p className="text-[11px] text-stone-400">
+                Full access to all Secrets, Cosmetics, VFX, Cheats &amp; Boss Encounters.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-400 hover:text-white cursor-pointer"
+            aria-label="Close Admin"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {statusNotice && (
+          <div className="px-3 py-2 rounded-lg bg-emerald-950/70 border border-emerald-500/60 text-emerald-200 text-xs font-semibold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{statusNotice}</span>
+          </div>
+        )}
+
+        {/* Section 1: Account & Secret Armory */}
+        <div className="space-y-2.5 bg-black/60 border border-stone-800 rounded-lg p-3.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-mono-num text-[11px] tracking-wider uppercase text-amber-300 font-bold">
+              Account &amp; Secret Vault ({soulsProfile.unlockedCosmetics.length}/{COSMETICS_CATALOG.length} Gear · {soulsProfile.unlockedSkillEffects.length}/{SKILL_EFFECTS_CATALOG.length} VFX)
+            </span>
+            <span className="font-mono-num text-xs text-amber-200 font-bold tabular-nums">
+              {soulsProfile.souls.toLocaleString()} Souls
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playBoonSelect();
+                onUnlockAllAccountItems();
+                setStatusNotice('Unlocked ALL Cosmetics, ALL Skill Effects (12 Secret Zodiacs + Galaxy), +100,000 Souls!');
+              }}
+              className="py-2.5 px-3 rounded-lg bg-gradient-to-r from-amber-600/80 to-rose-600/80 hover:from-amber-500 hover:to-rose-500 border border-amber-300/70 text-white text-xs font-bold cursor-pointer"
+            >
+              Unlock All Gear + 13 Secrets
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playBoonSelect();
+                onEquipSecretZodiac('galaxy_nebula');
+                setStatusNotice('Unlocked & Equipped SECRET: Cosmic Galaxy VFX!');
+              }}
+              className="py-2.5 px-3 rounded-lg bg-indigo-950/75 hover:bg-indigo-900/75 border border-sky-400/70 text-sky-200 text-xs font-bold cursor-pointer"
+            >
+              Equip Cosmic Galaxy VFX
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                onGrantSouls(100000);
+                setStatusNotice('Granted +100,000 Souls to your Armory!');
+              }}
+              className="py-2.5 px-3 rounded-lg bg-cyan-950/70 hover:bg-cyan-900/70 border border-cyan-500/70 text-cyan-200 text-xs font-bold cursor-pointer"
+            >
+              +100,000 Souls
+            </button>
+          </div>
+          <div className="pt-1 space-y-1.5">
+            <div className="font-mono-num text-[10px] text-fuchsia-300/90 uppercase">
+              Quick Equip Any of the 12 Secret Zodiacs
+            </div>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
+              {SKILL_EFFECTS_CATALOG.filter((fx) => fx.rarity === 'secret' && fx.id !== 'galaxy_nebula').map((fx) => {
+                const isEquipped = soulsProfile.equippedSkillEffect === fx.id;
+                return (
+                  <button
+                    key={fx.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playBoonSelect();
+                      onEquipSecretZodiac(fx.id);
+                      setStatusNotice(`Equipped SECRET: ${fx.name}!`);
+                    }}
+                    className={`py-1 px-1.5 rounded border text-[10px] font-semibold truncate cursor-pointer ${
+                      isEquipped
+                        ? 'bg-fuchsia-700/80 border-fuchsia-300 text-white'
+                        : 'bg-fuchsia-950/50 hover:bg-fuchsia-900/70 border-fuchsia-500/40 text-fuchsia-200'
+                    }`}
+                  >
+                    {fx.name.replace('Zodiac: ', '')}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Section 2: In-Run Sandbox & Invader Trigger */}
+        <div className="space-y-2.5 bg-black/60 border border-stone-800 rounded-lg p-3.5">
+          <div className="font-mono-num text-[11px] tracking-wider uppercase text-rose-300 font-bold">
+            Live Run &amp; Boss Controls {inRun ? '(Active Match)' : '(Start a Run to Trigger)'}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={!inRun || !onMaxInRunSkills}
+              onClick={() => {
+                onMaxInRunSkills?.();
+                setStatusNotice('All Weapons Skills Lv.5 unlocked, Full Heal, Shield & +5,000g granted!');
+              }}
+              className="py-2.5 px-3 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 disabled:opacity-40 disabled:cursor-not-allowed border border-amber-500/60 text-amber-200 text-xs font-bold cursor-pointer"
+            >
+              Max All Weapon Skills Lv.5 + 5,000g
+            </button>
+            <button
+              type="button"
+              disabled={!inRun || !onSpawnInvader}
+              onClick={() => {
+                onSpawnInvader?.();
+                onClose();
+              }}
+              className="py-2.5 px-3 rounded-lg bg-rose-950/75 hover:bg-rose-900/80 disabled:opacity-40 disabled:cursor-not-allowed border border-rose-500/70 text-rose-200 text-xs font-bold cursor-pointer"
+            >
+              Spawn Invader Boss (Dread Warden)
+            </button>
+            <button
+              type="button"
+              disabled={!inRun || !onHealParty}
+              onClick={() => {
+                soundEngine.playUiClick();
+                onHealParty?.();
+                setStatusNotice('Party healed, Shielded & +10 Estus Kits!');
+              }}
+              className="py-2 px-3 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/70 disabled:opacity-40 disabled:cursor-not-allowed border border-emerald-600/60 text-emerald-200 text-xs font-semibold cursor-pointer"
+            >
+              Full Heal &amp; +10 Estus Kits
+            </button>
+            <button
+              type="button"
+              disabled={!inRun || !onClearExpose}
+              onClick={() => {
+                soundEngine.playUiClick();
+                onClearExpose?.();
+                setStatusNotice('Bullets cleared & active Boss exposed (2x DMG)!');
+              }}
+              className="py-2 px-3 rounded-lg bg-sky-950/60 hover:bg-sky-900/70 disabled:opacity-40 disabled:cursor-not-allowed border border-sky-600/60 text-sky-200 text-xs font-semibold cursor-pointer"
+            >
+              Wipe Bullets / Expose Boss Now
+            </button>
+          </div>
+
+          {inRun && onWarpStage && (
+            <div className="pt-1 space-y-1.5">
+              <div className="font-mono-num text-[10px] text-stone-400 uppercase">Warp Directly to Boss</div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                {(
+                  [
+                    { stage: 'mechaBoss', label: 'Iron Destroyer' },
+                    { stage: 'voidBoss', label: 'Void Phantom' },
+                    { stage: 'oniBoss', label: 'Yamata-Oni' },
+                    { stage: 'eclipseBoss', label: 'Eclipse' },
+                    { stage: 'invaderBoss', label: 'Invader Krax' },
+                  ] as { stage: StageKey; label: string }[]
+                ).map((w) => (
+                  <button
+                    key={w.stage}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      onWarpStage(w.stage);
+                      onClose();
+                    }}
+                    className={`py-1.5 px-2 rounded border text-[11px] font-semibold cursor-pointer truncate ${
+                      w.stage === 'invaderBoss'
+                        ? 'bg-rose-950/70 hover:bg-rose-900 border-rose-500/70 text-rose-200'
+                        : 'bg-stone-900 hover:bg-stone-800 border-stone-700 hover:border-amber-500 text-stone-200'
+                    }`}
+                  >
+                    {w.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Section 3: Cheats Toggles (Offline 1P Solo Only) */}
+        <div className="space-y-2.5 bg-black/60 border border-stone-800 rounded-lg p-3.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-mono-num text-[11px] tracking-wider uppercase text-stone-300 font-bold">
+              Admin Cheats Override ({Object.values(cheats).filter(Boolean).length}/8)
+              {!canUseCheats && ' · Offline 1P Only'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!canUseCheats}
+                onClick={() => setAllCheats(true)}
+                className="px-2.5 py-1 rounded bg-red-950/70 hover:bg-red-900 disabled:opacity-40 disabled:cursor-not-allowed border border-red-600/70 text-red-200 text-[11px] font-bold cursor-pointer"
+              >
+                Enable All
+              </button>
+              <button
+                type="button"
+                onClick={() => setAllCheats(false)}
+                className="px-2.5 py-1 rounded bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-300 text-[11px] font-semibold cursor-pointer"
+              >
+                Disable All
+              </button>
+            </div>
+          </div>
+          {!canUseCheats && (
+            <div className="text-[11px] text-rose-300 font-mono-num">
+              Cheats are disabled during Online Co-op &amp; 2P Local runs. Switch to Offline 1P Solo to use cheats (0 Souls &amp; 0 Loot).
+            </div>
+          )}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            {CHEAT_OPTIONS.map((opt) => {
+              const on = cheats[opt.key];
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  disabled={!canUseCheats}
+                  onClick={() => {
+                    if (!canUseCheats) return;
+                    soundEngine.playUiClick();
+                    onUpdateCheats({ ...cheats, [opt.key]: !on });
+                  }}
+                  className={`px-2.5 py-2 rounded border text-left text-[11px] font-semibold flex items-center justify-between gap-1.5 ${
+                    !canUseCheats
+                      ? 'opacity-45 cursor-not-allowed bg-stone-900/40 border-stone-800 text-stone-500'
+                      : on
+                      ? 'cursor-pointer bg-amber-950/60 border-amber-400/75 text-amber-200'
+                      : 'cursor-pointer bg-stone-900/70 border-stone-800 text-stone-400 hover:border-stone-600'
+                  }`}
+                >
+                  <span className="truncate">{opt.label.split(' (')[0]}</span>
+                  <span className={on ? 'text-amber-300' : 'text-stone-500'}>{on ? 'ON' : 'OFF'}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full py-2.5 rounded-lg bg-stone-100 hover:bg-white text-stone-950 text-xs font-bold cursor-pointer"
+        >
+          Close Admin Console
         </button>
       </div>
     </div>
@@ -1451,16 +1926,20 @@ export const EndScreenModal: React.FC<EndScreenModalProps> = ({
                   <span className="text-purple-300">{summary.soulsBreakdown.multiplier}x</span>
                 </div>
               </div>
+            ) : summary.cheated ? (
+              <div className="text-[11px] text-rose-300 font-semibold">
+                0 Souls &amp; 0 Dungeon Loot — Cheats disable all Souls and forfeit all Loot.
+              </div>
             ) : summary.soulsEarned === 0 ? (
               <div className="text-[11px] text-stone-400">
-                No Souls awarded in Practice, Tutorial, or when Forbidden Cheats are active.
+                No Souls awarded in Practice or Tutorial runs.
               </div>
             ) : null}
           </div>
         )}
 
         {/* Extracted Dungeon Loot (Sellable for Souls) or Lost Loot on Wipeout */}
-        {isVictory && sellableLoot.length > 0 && (
+        {isVictory && !summary.cheated && sellableLoot.length > 0 && (
           <div className="bg-emerald-950/20 border border-emerald-500/45 rounded p-3 text-left space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-200 uppercase tracking-wide">
@@ -1514,7 +1993,7 @@ export const EndScreenModal: React.FC<EndScreenModalProps> = ({
           </div>
         )}
 
-        {!isVictory && lostLoot.length > 0 && (
+        {!isVictory && !summary.cheated && lostLoot.length > 0 && (
           <div className="bg-red-950/25 border border-red-700/50 rounded p-3 text-left space-y-2">
             <div className="flex items-center justify-between gap-2 font-mono-num text-xs">
               <span className="inline-flex items-center gap-1.5 font-bold text-red-300 uppercase">

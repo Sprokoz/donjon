@@ -1,7 +1,7 @@
 export type PlayerId = 1 | 2 | 3 | 4 | 5;
 
 export type DifficultyKey = 'easy' | 'medium' | 'hard' | 'cataclysm';
-export type GameMode = 'campaign' | 'boss_rush' | 'teamwork_practice' | 'tutorial';
+export type GameMode = 'campaign' | 'boss_rush' | 'teamwork_practice' | 'pvp' | 'tutorial';
 export type HeroClassId = 'ronin' | 'phantom' | 'vanguard' | 'volt';
 
 export interface MobileSkillAimState {
@@ -438,6 +438,7 @@ export interface Player {
   attackAnimTimer?: number;
   hurtAnimTimer?: number;
   cleanDodgeFailed: boolean;
+  stats?: PlayerMatchStats;
 }
 
 export interface PlayerProjectile {
@@ -1477,6 +1478,66 @@ export interface PlayerHudState {
   assassinUltTimer?: number;
   nearMerchant?: boolean;
   nearbyChestId?: number | null;
+  stats?: PlayerMatchStats;
+}
+
+export interface PlayerMatchStats {
+  damageDealt: number;
+  bossDamageDealt: number;
+  healingDone: number;
+  kills: number;
+  bossesSlain: number;
+  chestsOpened: number;
+  grazes: number;
+  revives: number;
+  damageTaken: number;
+  biggestHit: number;
+  deaths: number;
+  coinsCollected: number;
+}
+
+export interface PlayerMatchRecord extends PlayerMatchStats {
+  playerId: PlayerId;
+  name: string;
+  heroClass: HeroClassId;
+  weapon: WeaponId;
+  color: string;
+  cosmeticId?: CosmeticId | null;
+  skillEffectId?: SkillEffectId | null;
+  isBot?: boolean;
+  pvpPoints?: number;
+  floorReached?: number;
+  awards?: string[];
+}
+
+export interface PvpPlayerStanding {
+  playerId: PlayerId;
+  name: string;
+  color: string;
+  heroClass: HeroClassId;
+  weapon: WeaponId;
+  cosmeticId?: CosmeticId | null;
+  skillEffectId?: SkillEffectId | null;
+  points: number;
+  kills: number;
+  bossesSlain: number;
+  chestsOpened: number;
+  floorNumber: number;
+  roomDepth: number;
+  deaths: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  finished?: boolean;
+  isBot?: boolean;
+}
+
+export interface PvpHudState {
+  timeRemaining: number;
+  durationSeconds: number;
+  seed: number;
+  standings: PvpPlayerStanding[];
+  localPoints: number;
 }
 
 export interface HudSnapshot {
@@ -1550,6 +1611,7 @@ export interface HudSnapshot {
   players: PlayerHudState[];
   p1: PlayerHudState;
   p2: PlayerHudState;
+  pvpState?: PvpHudState | null;
 }
 
 export interface CheatsConfig {
@@ -1600,6 +1662,10 @@ export interface RunSummary {
     victory: number;
     multiplier: number;
   };
+  playerRecords?: PlayerMatchRecord[];
+  pvpWinnerId?: PlayerId;
+  pvpWinnerName?: string;
+  pvpStandings?: PvpPlayerStanding[];
 }
 
 export interface LeaderboardEntry {
@@ -2220,6 +2286,85 @@ export const WEAPONS_CATALOG: WeaponDef[] = [
   },
 ];
 
+export type MobileButtonActionId =
+  | 'dash'
+  | 'skill1'
+  | 'skill2'
+  | 'skill3'
+  | 'skill4'
+  | 'potion'
+  | 'interact'
+  | 'bag';
+
+export type MobileButtonSlotId =
+  | 'btn_dash'
+  | 'btn_skill1'
+  | 'btn_skill2'
+  | 'btn_skill3'
+  | 'btn_skill4'
+  | 'btn_potion'
+  | 'btn_interact'
+  | 'btn_bag';
+
+export interface MobileSlotCustomization {
+  action: MobileButtonActionId;
+  offsetX: number;
+  offsetY: number;
+  scale: number;
+  visible: boolean;
+}
+
+export interface MobileLayoutSettings {
+  leftHanded: boolean;
+  buttonScale: number;
+  buttonOpacity: number;
+  joystickSize: number;
+  dragToAim: boolean;
+  slots: Record<MobileButtonSlotId, MobileSlotCustomization>;
+}
+
+export const DEFAULT_MOBILE_LAYOUT: MobileLayoutSettings = {
+  leftHanded: false,
+  buttonScale: 1,
+  buttonOpacity: 0.94,
+  joystickSize: 118,
+  dragToAim: true,
+  slots: {
+    btn_dash: { action: 'dash', offsetX: 0, offsetY: 0, scale: 1, visible: true },
+    btn_skill1: { action: 'skill1', offsetX: 0, offsetY: 0, scale: 1, visible: true },
+    btn_skill2: { action: 'skill2', offsetX: 0, offsetY: 0, scale: 1, visible: true },
+    btn_skill3: { action: 'skill3', offsetX: 0, offsetY: 0, scale: 1, visible: true },
+    btn_skill4: { action: 'skill4', offsetX: 0, offsetY: 0, scale: 1, visible: true },
+    btn_potion: { action: 'potion', offsetX: 0, offsetY: 0, scale: 1, visible: true },
+    btn_interact: { action: 'interact', offsetX: 0, offsetY: 0, scale: 1, visible: true },
+    btn_bag: { action: 'bag', offsetX: 0, offsetY: 0, scale: 1, visible: true },
+  },
+};
+
+export function normalizeMobileLayout(raw?: Partial<MobileLayoutSettings>): MobileLayoutSettings {
+  const srcSlots = (raw?.slots || {}) as Partial<Record<MobileButtonSlotId, Partial<MobileSlotCustomization>>>;
+  const slots = {} as Record<MobileButtonSlotId, MobileSlotCustomization>;
+  (Object.keys(DEFAULT_MOBILE_LAYOUT.slots) as MobileButtonSlotId[]).forEach((slotId) => {
+    const def = DEFAULT_MOBILE_LAYOUT.slots[slotId];
+    const s = srcSlots[slotId];
+    slots[slotId] = {
+      action: s?.action ?? def.action,
+      offsetX: typeof s?.offsetX === 'number' && Number.isFinite(s.offsetX) ? Math.max(-220, Math.min(220, s.offsetX)) : 0,
+      offsetY: typeof s?.offsetY === 'number' && Number.isFinite(s.offsetY) ? Math.max(-220, Math.min(220, s.offsetY)) : 0,
+      scale: typeof s?.scale === 'number' && Number.isFinite(s.scale) ? Math.max(0.7, Math.min(1.4, s.scale)) : 1,
+      visible: typeof s?.visible === 'boolean' ? s.visible : true,
+    };
+  });
+  return {
+    leftHanded: Boolean(raw?.leftHanded),
+    buttonScale: typeof raw?.buttonScale === 'number' ? Math.max(0.75, Math.min(1.35, raw.buttonScale)) : 1,
+    buttonOpacity: typeof raw?.buttonOpacity === 'number' ? Math.max(0.4, Math.min(1, raw.buttonOpacity)) : 0.94,
+    joystickSize: typeof raw?.joystickSize === 'number' ? Math.max(92, Math.min(156, raw.joystickSize)) : 118,
+    dragToAim: raw?.dragToAim !== undefined ? Boolean(raw.dragToAim) : true,
+    slots,
+  };
+}
+
 export interface HudSettings {
   scale: number;
   opacity: number;
@@ -2239,6 +2384,7 @@ export interface HudSettings {
   autoSkipBossIntro: boolean;
   mouseAiming: boolean;
   cameraMode: 'team' | 'self';
+  mobileLayout?: MobileLayoutSettings;
 }
 
 export const DEFAULT_HUD_SETTINGS: HudSettings = {
@@ -2260,6 +2406,7 @@ export const DEFAULT_HUD_SETTINGS: HudSettings = {
   autoSkipBossIntro: false,
   mouseAiming: false,
   cameraMode: 'team',
+  mobileLayout: DEFAULT_MOBILE_LAYOUT,
 };
 
 export const DEFAULT_CONTROLS: ControlsConfig = {

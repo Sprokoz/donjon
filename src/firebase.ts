@@ -593,7 +593,7 @@ export interface CloudLobbyEntry {
 }
 
 const LOBBIES_COLLECTION = 'lobbies';
-const VALID_LOBBY_MODES = new Set<GameMode>(['campaign', 'boss_rush', 'teamwork_practice']);
+const VALID_LOBBY_MODES = new Set<GameMode>(['campaign', 'boss_rush', 'teamwork_practice', 'pvp']);
 const VALID_LOBBY_DIFFS = new Set<DifficultyKey>(['easy', 'medium', 'hard', 'cataclysm']);
 
 function parseCloudLobbyDoc(docData: Record<string, unknown>, fallbackCode: string): CloudLobbyEntry | null {

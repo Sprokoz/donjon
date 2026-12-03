@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Swords, Trophy, Users, User, Flame, Shield, ArrowLeft, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, WifiOff, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone, Film, LogIn, LogOut, Cloud, KeyRound } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
   COLOR_OPTIONS,
   ColorOption,
+  CosmeticId,
   DIFFICULTY_SETTINGS,
   DifficultyKey,
   GAME_VERSION,
@@ -13,10 +14,13 @@ import {
   LeaderboardEntry,
   LobbyPlayerInfo,
   PlayerId,
+  SkillEffectId,
   WeaponClassId,
+  WeaponId,
   WEAPONS_CATALOG,
 } from '../game/types';
 import { OnlineCampaignCheckpoint } from '../game/engine';
+import { renderLobbyHeroPreview } from '../game/renderer';
 import { formatDuration } from './PixelHeart';
 import { soundEngine } from '../game/soundEngine';
 import {
@@ -33,6 +37,58 @@ import {
   SKILL_EFFECTS_CATALOG,
   SoulsProfile,
 } from '../game/cosmetics';
+
+const LobbyHeroCanvas: React.FC<{
+  heroClass: HeroClassId;
+  weaponId: WeaponId;
+  colorHex: string;
+  cosmeticId: CosmeticId | null;
+  skillEffectId: SkillEffectId | null;
+  ready?: boolean;
+  width?: number;
+  height?: number;
+  className?: string;
+}> = React.memo(({ heroClass, weaponId, colorHex, cosmeticId, skillEffectId, ready = false, width = 136, height = 116, className = '' }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const optsRef = useRef({ heroClass, weaponId, colorHex, cosmeticId, skillEffectId, ready });
+  optsRef.current = { heroClass, weaponId, colorHex, cosmeticId, skillEffectId, ready };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+
+    let rafId = 0;
+    let lastDraw = 0;
+    const draw = (now: number) => {
+      rafId = requestAnimationFrame(draw);
+      if (now - lastDraw < 32) return;
+      lastDraw = now;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      renderLobbyHeroPreview(ctx, width, height, {
+        ...optsRef.current,
+        now,
+      });
+    };
+    rafId = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  }, [width, height]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{ width, height }}
+      className={`rounded-md border border-slate-800/80 bg-[#070a12] block shrink-0 ${className}`}
+    />
+  );
+});
 
 interface TitleMenuProps {
   difficulty: DifficultyKey;
@@ -87,6 +143,10 @@ const MODE_BADGE_META: Record<GameMode, { label: string; colorClass: string }> =
     label: 'Practice',
     colorClass: 'border-sky-500/45 bg-sky-950/45 text-sky-200',
   },
+  pvp: {
+    label: 'PvP Race',
+    colorClass: 'border-fuchsia-500/45 bg-fuchsia-950/45 text-fuchsia-200',
+  },
   tutorial: {
     label: 'Tutorial',
     colorClass: 'border-slate-500/45 bg-slate-900 text-slate-300',
@@ -101,7 +161,7 @@ const CrossModeLobbyList: React.FC<{
   onRefresh?: () => void;
   onJoinRoom?: (room: PublicRoomInfo) => void;
 }> = ({ rooms, hasWifi, isConnecting = false, compact = false, onRefresh, onJoinRoom }) => {
-  const [modeFilter, setModeFilter] = useState<'all' | 'campaign' | 'boss_rush' | 'teamwork_practice'>('all');
+  const [modeFilter, setModeFilter] = useState<'all' | 'campaign' | 'boss_rush' | 'teamwork_practice' | 'pvp'>('all');
 
   const filteredRooms = useMemo(() => {
     if (modeFilter === 'all') return rooms;
@@ -134,13 +194,14 @@ const CrossModeLobbyList: React.FC<{
       </div>
 
       {/* Mode Filter Tabs */}
-      <div className="grid grid-cols-4 gap-1 p-0.5 bg-black/60 border border-slate-800 rounded">
+      <div className="grid grid-cols-5 gap-1 p-0.5 bg-black/60 border border-slate-800 rounded">
         {(
           [
             { id: 'all', label: `All (${rooms.length})` },
             { id: 'campaign', label: 'Campaign' },
             { id: 'boss_rush', label: 'Boss Rush' },
             { id: 'teamwork_practice', label: 'Practice' },
+            { id: 'pvp', label: 'PvP' },
           ] as const
         ).map((tab) => (
           <button
@@ -150,7 +211,7 @@ const CrossModeLobbyList: React.FC<{
               soundEngine.playUiClick();
               setModeFilter(tab.id);
             }}
-            className={`py-1 px-1.5 rounded text-[10px] font-mono-num font-semibold cursor-pointer transition-colors truncate ${
+            className={`py-1 px-1 rounded text-[10px] font-mono-num font-semibold cursor-pointer transition-colors truncate ${
               modeFilter === tab.id
                 ? 'bg-cyan-600/80 text-white'
                 : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
@@ -460,12 +521,14 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                 <span className="text-xs text-slate-500 truncate">
                   {mode === 'campaign'
                     ? 'Dungeon · 4 Bosses (1–5P)'
+                    : mode === 'pvp'
+                    ? 'Separate Dungeons · 3m Point Race (1–5P)'
                     : mode === 'teamwork_practice'
                     ? 'Boss Drills & AI Dummies'
                     : 'All 4 Skills · 4 Bosses'}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5 p-1 bg-black/50 border border-white/10 rounded-lg">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-black/50 border border-white/10 rounded-lg">
                 <button
                   type="button"
                   onClick={() => {
@@ -513,6 +576,22 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                 >
                   <Shield className="w-3.5 h-3.5 shrink-0" />
                   <span>Practice</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onSelectMode('pvp');
+                  }}
+                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    mode === 'pvp'
+                      ? 'bg-fuchsia-500/20 text-fuchsia-100 border border-fuchsia-400/50'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <Trophy className="w-3.5 h-3.5 shrink-0 text-fuchsia-300" />
+                  <span>PvP Race</span>
                 </button>
               </div>
             </div>
@@ -926,6 +1005,8 @@ interface HeroSetupProps {
   onSelectClass: (playerNum: PlayerId, cls: HeroClassId) => void;
   playerWeapons: Record<number, WeaponClassId>;
   onSelectWeapon: (playerNum: PlayerId, weapon: WeaponClassId) => void;
+  playerCosmetics?: Record<number, CosmeticId | null>;
+  playerSkillEffects?: Record<number, SkillEffectId | null>;
   localPlayerName: string;
   onChangeLocalPlayerName: (val: string) => void;
   p2LocalName?: string;
@@ -983,6 +1064,8 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
   onSelectClass,
   playerWeapons,
   onSelectWeapon,
+  playerCosmetics,
+  playerSkillEffects,
   localPlayerName,
   onChangeLocalPlayerName,
   p2LocalName = 'Partner',
@@ -1012,11 +1095,12 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
   const numPlayers: 1 | 2 = coopMode === 'solo' ? 1 : 2;
   const isOnline = coopMode === 'online';
   const isCampaignMode = mode === 'campaign';
+  const isPvpMode = mode === 'pvp';
   const isOnlineCampaign = isOnline && isCampaignMode;
   const isPracticeMode = mode === 'teamwork_practice';
   const isBossRushMode = mode === 'boss_rush';
-  const isMultiOnline = isOnline && (isCampaignMode || isPracticeMode || isBossRushMode);
-  const usesWeaponLoadout = isCampaignMode || isPracticeMode;
+  const isMultiOnline = isOnline && (isCampaignMode || isPracticeMode || isBossRushMode || isPvpMode);
+  const usesWeaponLoadout = isCampaignMode || isPracticeMode || isPvpMode;
   const isOnlineConnected = onlineStatus === 'connected';
   const maxOnlineSlots = isMultiOnline ? 5 : 2;
 
@@ -1067,7 +1151,11 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
             <span>Back</span>
           </button>
           <h2 className="font-arcade text-xs sm:text-base text-white tracking-wider text-center truncate">
-            {isOnlineCampaign
+            {isPvpMode
+              ? isOnline
+                ? 'ONLINE PVP RACE LOBBY'
+                : 'SOLO PVP DUNGEON RACE'
+              : isOnlineCampaign
               ? 'ONLINE CAMPAIGN LOBBY'
               : isCampaignMode
               ? 'DUNGEON CAMPAIGN LOADOUT'
@@ -1176,23 +1264,27 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
               <User className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="font-arcade text-xs text-white">1 PLAYER</div>
+              <div className="font-arcade text-xs text-white">{isPvpMode ? 'SOLO VS AI' : '1 PLAYER'}</div>
               <div className="text-[11px] text-slate-400 mt-1 truncate">
-                {anyCheatActive ? 'Offline Solo · Cheats ON' : 'Solo Arena'}
+                {anyCheatActive
+                  ? 'Offline Solo · Cheats ON'
+                  : isPvpMode
+                  ? 'Race 2 Shadow Rivals'
+                  : 'Solo Arena'}
               </div>
             </div>
           </button>
 
           <button
             type="button"
-            disabled={anyCheatActive}
+            disabled={anyCheatActive || isPvpMode}
             onClick={() => {
-              if (anyCheatActive) return;
+              if (anyCheatActive || isPvpMode) return;
               soundEngine.playUiClick();
               onSelectCoopMode('local');
             }}
             className={`p-3.5 rounded-md border text-left transition-all flex items-center gap-3 ${
-              anyCheatActive
+              anyCheatActive || isPvpMode
                 ? 'opacity-45 cursor-not-allowed bg-black/40 border-slate-800'
                 : coopMode === 'local'
                 ? 'cursor-pointer bg-cyan-950/25 border-cyan-400 shadow-[0_0_20px_rgba(34,211,238,0.16)]'
@@ -1205,7 +1297,11 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
             <div className="min-w-0">
               <div className="font-arcade text-xs text-white">2P LOCAL</div>
               <div className="text-[11px] text-slate-400 mt-1 truncate">
-                {anyCheatActive ? 'Disable Cheats First' : 'Same Keyboard Co-op'}
+                {anyCheatActive
+                  ? 'Disable Cheats First'
+                  : isPvpMode
+                  ? 'Separate Screens Online'
+                  : 'Same Keyboard Co-op'}
               </div>
             </div>
           </button>
@@ -1231,7 +1327,9 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <div className="font-arcade text-xs text-white">ONLINE CO-OP</div>
+                <div className="font-arcade text-xs text-white">
+                  {isPvpMode ? 'ONLINE PVP' : 'ONLINE CO-OP'}
+                </div>
                 {!hasWifi && (
                   <span className="inline-flex items-center gap-1 text-[10px] font-mono-num text-amber-300">
                     <WifiOff className="w-3 h-3" />
@@ -1246,6 +1344,8 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                   ? 'Connect to Wi-Fi to play Online'
                   : mode === 'campaign'
                   ? '1–5P Dungeon Campaign'
+                  : mode === 'pvp'
+                  ? '2–5P Separate-Dungeon Race'
                   : mode === 'boss_rush'
                   ? '1–5P Boss Rush'
                   : '1–5P Teamwork Practice'}
@@ -1544,13 +1644,15 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
               </div>
             )}
 
-            {/* Connected Party Slots + Ping + Ready Roster (1–5P Campaign or 2P Boss Rush) */}
+            {/* Live Animated Party Showcase Stage (Heroes + Cosmetics + Active Skill Effects) */}
             {(onlineRole === 'host' || isOnlineConnected) && (
-              <div className="pt-2 border-t border-slate-800/80 space-y-2">
+              <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
                 <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-400">
                   <span>
-                    PARTY ROSTER ({connectedCount}/{maxOnlineSlots} JOINED ·{' '}
-                    {isMultiOnline
+                    {isPvpMode ? 'PVP CONTENDERS' : 'PARTY SHOWCASE'} ({connectedCount}/{maxOnlineSlots} JOINED ·{' '}
+                    {isPvpMode
+                      ? 'SEPARATE DUNGEONS · 3M RACE'
+                      : isMultiOnline
                       ? isPracticeMode
                         ? 'TEAMWORK DRILLS'
                         : `${Math.round((1 + Math.max(0, connectedCount - 1) * 0.5) * 10) / 10}x MOBS`
@@ -1565,7 +1667,7 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                 </div>
 
                 <div
-                  className={`grid gap-2 ${
+                  className={`grid gap-2.5 ${
                     maxOnlineSlots >= 5
                       ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
                       : 'grid-cols-1 sm:grid-cols-2'
@@ -1578,7 +1680,7 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                       return (
                         <div
                           key={slotId}
-                          className="p-2.5 rounded border border-dashed border-slate-800 bg-slate-950/40 flex flex-col justify-center gap-1 min-h-[68px]"
+                          className="p-2.5 rounded-lg border border-dashed border-slate-800 bg-slate-950/40 flex flex-col items-center justify-center gap-1 min-h-[170px] text-center"
                         >
                           <div className="font-mono-num text-[10px] text-slate-600 font-bold">
                             SLOT P{slotId} · OPEN
@@ -1590,32 +1692,52 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                       );
                     }
                     const isYou = info.id === localPlayerId;
-                    const clsInfo = HERO_CLASSES.find((c) => c.id === info.heroClass);
-                    const slotPing =
-                      info.isHost ? 0 : pingByPlayer[info.id] ?? info.pingMs ?? null;
+                    const slotPing = info.isHost ? 0 : pingByPlayer[info.id] ?? info.pingMs ?? null;
+                    const liveColorHex =
+                      isYou
+                        ? (playerColors[localPlayerId]?.hex || info.colorHex)
+                        : info.colorHex;
+                    const liveWeaponId: WeaponId = usesWeaponLoadout
+                      ? isCampaignMode || isPvpMode
+                        ? 'warrior_greatsword'
+                        : info.weaponId || 'tank_shield'
+                      : isYou
+                      ? playerWeapons[localPlayerId] || info.weaponId || 'warrior_greatsword'
+                      : info.weaponId || 'warrior_greatsword';
+                    const liveCosmetic =
+                      isYou
+                        ? (playerCosmetics?.[localPlayerId] ?? soulsProfile?.equippedCosmetic ?? info.cosmeticId ?? null)
+                        : info.cosmeticId ?? null;
+                    const liveEffect =
+                      isYou
+                        ? (playerSkillEffects?.[localPlayerId] ?? soulsProfile?.equippedSkillEffect ?? info.skillEffectId ?? null)
+                        : info.skillEffectId ?? null;
+                    const cosDef = liveCosmetic ? getCosmeticDef(liveCosmetic) : null;
+                    const fxDef = liveEffect ? getSkillEffectDef(liveEffect) : null;
+
                     return (
                       <div
                         key={slotId}
-                        className={`p-2.5 rounded border flex flex-col justify-between gap-2 min-h-[68px] ${
+                        className={`p-2 rounded-lg border flex flex-col items-center gap-1.5 transition-colors ${
                           info.ready
-                            ? 'bg-emerald-950/20 border-emerald-500/60'
-                            : 'bg-slate-950/80 border-slate-700/80'
+                            ? 'bg-emerald-950/20 border-emerald-500/65 shadow-[0_0_16px_rgba(16,185,129,0.12)]'
+                            : 'bg-slate-950/85 border-slate-700/80'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="w-full flex items-center justify-between gap-1 text-[10px] font-mono-num">
+                          <div className="flex items-center gap-1 min-w-0">
                             <span
-                              className="w-3 h-3 rounded-full shrink-0 border border-white/60"
-                              style={{ backgroundColor: info.colorHex }}
+                              className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                              style={{ backgroundColor: liveColorHex }}
                             />
-                            <span className="font-arcade text-[10px] text-white truncate">
+                            <span className="font-arcade text-[9px] text-white truncate">
                               {info.playerName?.trim() || `P${info.id}`}
                               {info.isHost ? ' ★' : ''}
                               {isYou ? ' (YOU)' : ''}
                             </span>
                           </div>
                           <span
-                            className={`px-1.5 py-0.5 rounded border font-mono-num text-[9px] font-bold shrink-0 ${pingBadgeClass(
+                            className={`px-1 py-0.5 rounded border text-[9px] font-bold shrink-0 tabular-nums ${pingBadgeClass(
                               slotPing
                             )}`}
                           >
@@ -1623,56 +1745,76 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                           </span>
                         </div>
 
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="font-mono-num text-[10px] text-slate-400 truncate">
-                            P{info.id} ·{' '}
-                            {usesWeaponLoadout
-                              ? 'Adventurer'
-                              : WEAPONS_CATALOG.find((w) => w.id === info.weaponId)?.shortTag ||
-                                clsInfo?.name ||
-                                'GREATSWORD'}
-                            {(info.cosmeticId || info.skillEffectId) && (
-                              <span className="text-sky-300">
-                                {' '}
-                                · {getCosmeticDef(info.cosmeticId)?.name || getSkillEffectDef(info.skillEffectId)?.name}
-                              </span>
+                        <LobbyHeroCanvas
+                          heroClass={info.heroClass || playerClasses[info.id] || 'ronin'}
+                          weaponId={liveWeaponId}
+                          colorHex={liveColorHex}
+                          cosmeticId={liveCosmetic}
+                          skillEffectId={liveEffect}
+                          ready={info.ready}
+                          width={136}
+                          height={98}
+                        />
+
+                        <div className="w-full space-y-0.5 text-center font-mono-num text-[9px]">
+                          <div className="text-slate-300 truncate">
+                            {cosDef ? cosDef.name : 'No Cosmetic'}
+                          </div>
+                          <div
+                            className="truncate font-semibold"
+                            style={{ color: fxDef?.primary || '#64748b' }}
+                          >
+                            {fxDef ? fxDef.name : 'Default VFX'}
+                          </div>
+                        </div>
+
+                        <div className="w-full flex items-center justify-between gap-1 pt-0.5">
+                          {isYou && onOpenSoulShop ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playUiClick();
+                                onOpenSoulShop();
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-sky-950/75 hover:bg-sky-900 border border-sky-500/60 text-sky-200 font-mono-num text-[9px] font-bold cursor-pointer"
+                            >
+                              Style
+                            </button>
+                          ) : onlineRole === 'host' && !info.isHost && onKickPlayer ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playUiClick();
+                                onKickPlayer(info.id);
+                              }}
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-950/70 hover:bg-red-900/90 border border-red-600/60 text-red-200 font-mono-num text-[9px] font-bold cursor-pointer transition-colors"
+                              title={`Kick ${info.playerName || `P${info.id}`}`}
+                            >
+                              <UserX className="w-2.5 h-2.5" />
+                              <span>KICK</span>
+                            </button>
+                          ) : (
+                            <span className="font-mono-num text-[9px] text-slate-500">P{info.id}</span>
+                          )}
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono-num text-[9px] font-bold shrink-0 ${
+                              info.ready
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                                : 'bg-amber-500/15 text-amber-300 border border-amber-500/40'
+                            }`}
+                          >
+                            {info.ready ? (
+                              <>
+                                <CheckCircle2 className="w-2.5 h-2.5" />
+                                <span>READY</span>
+                              </>
+                            ) : (
+                              <>
+                                <Clock className="w-2.5 h-2.5" />
+                                <span>WAIT</span>
+                              </>
                             )}
                           </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {onlineRole === 'host' && !info.isHost && onKickPlayer && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  soundEngine.playUiClick();
-                                  onKickPlayer(info.id);
-                                }}
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-950/70 hover:bg-red-900/90 border border-red-600/60 text-red-200 font-mono-num text-[9px] font-bold cursor-pointer transition-colors"
-                                title={`Kick ${info.playerName || `P${info.id}`}`}
-                              >
-                                <UserX className="w-2.5 h-2.5" />
-                                <span>KICK</span>
-                              </button>
-                            )}
-                            <span
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono-num text-[9px] font-bold shrink-0 ${
-                                info.ready
-                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
-                                  : 'bg-amber-500/15 text-amber-300 border border-amber-500/40'
-                              }`}
-                            >
-                              {info.ready ? (
-                                <>
-                                  <CheckCircle2 className="w-2.5 h-2.5" />
-                                  <span>READY</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Clock className="w-2.5 h-2.5" />
-                                  <span>WAIT</span>
-                                </>
-                              )}
-                            </span>
-                          </div>
                         </div>
                       </div>
                     );
@@ -1728,7 +1870,68 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
           </div>
         )}
 
-        {/* CAMPAIGN ONLINE OR TEAMWORK PRACTICE: Color + Name + Ready Check + Mode Overview */}
+        {/* Offline Hero Preview Stage (Shows Live Character + Cosmetics + Active Skill Effects) */}
+        {!isOnline && (
+          <div className="rounded-lg border border-slate-800 bg-black/70 p-3 flex flex-wrap items-center justify-center sm:justify-start gap-3">
+            {([1, ...(numPlayers === 2 ? [2] : [])] as PlayerId[]).map((pid) => {
+              const colHex = (playerColors[pid] || COLOR_OPTIONS[Math.max(0, pid - 1)] || COLOR_OPTIONS[0]).hex;
+              const cosId = pid === 1 ? (playerCosmetics?.[1] ?? soulsProfile?.equippedCosmetic ?? null) : null;
+              const fxId = pid === 1 ? (playerSkillEffects?.[1] ?? soulsProfile?.equippedSkillEffect ?? null) : null;
+              const cosDef = cosId ? getCosmeticDef(cosId) : null;
+              const fxDef = fxId ? getSkillEffectDef(fxId) : null;
+              const wpnId: WeaponId = usesWeaponLoadout
+                ? isPracticeMode
+                  ? 'tank_shield'
+                  : 'warrior_greatsword'
+                : playerWeapons[pid] || 'warrior_greatsword';
+              return (
+                <div
+                  key={pid}
+                  className="flex items-center gap-3 rounded-lg border border-slate-800/90 bg-slate-950/80 p-2.5 pr-4 flex-1 min-w-[240px]"
+                >
+                  <LobbyHeroCanvas
+                    heroClass={playerClasses[pid] || 'ronin'}
+                    weaponId={wpnId}
+                    colorHex={colHex}
+                    cosmeticId={cosId}
+                    skillEffectId={fxId}
+                    ready={true}
+                    width={116}
+                    height={92}
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <div className="font-arcade text-xs truncate" style={{ color: colHex }}>
+                      {pid === 1 ? localPlayerName.trim() || 'PLAYER 1' : p2LocalName.trim() || 'PLAYER 2'}
+                    </div>
+                    <div className="font-mono-num text-[10px] text-slate-300 truncate">
+                      Cosmetic: <span className="text-sky-300">{cosDef ? cosDef.name : 'Standard'}</span>
+                    </div>
+                    <div className="font-mono-num text-[10px] text-slate-300 truncate">
+                      Skill VFX:{' '}
+                      <span style={{ color: fxDef?.primary || '#94a3b8' }}>
+                        {fxDef ? fxDef.name : 'Default Slash'}
+                      </span>
+                    </div>
+                    {pid === 1 && onOpenSoulShop && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onOpenSoulShop();
+                        }}
+                        className="mt-1 px-2.5 py-1 rounded bg-sky-950/75 hover:bg-sky-900 border border-sky-500/60 text-sky-200 font-mono-num text-[10px] font-bold cursor-pointer"
+                      >
+                        Change Style / Effects
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* CAMPAIGN ONLINE, PVP RACE, OR TEAMWORK PRACTICE: Color + Name + Ready Check + Mode Overview */}
         {usesWeaponLoadout ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Left: Your Color Swatch & Ready Toggle */}
@@ -1767,7 +1970,11 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                 </div>
 
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  {isPracticeMode ? (
+                  {isPvpMode ? (
+                    <>
+                      Every contender enters their own <strong className="text-fuchsia-300">seeded fair dungeon</strong> for a 3-minute point race! Earn points from <strong className="text-amber-300">kills (+100/+250), chests (+180), &amp; bosses (+1500)</strong>. Highest score wins!
+                    </>
+                  ) : isPracticeMode ? (
                     <>
                       Practice Boss Teamwork attacks in <strong className="text-cyan-300">1P Solo (with AI Dummies)</strong> or <strong className="text-emerald-300">1–5P Online Co-op</strong>. Swap weapons &amp; trigger mechanics anytime!
                     </>
@@ -1894,6 +2101,10 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                       : 'Host can launch once all joined players mark Ready.'}
                   </p>
                 </div>
+              ) : isPvpMode ? (
+                <div className="pt-2 border-t border-slate-800/80 font-mono-num text-[11px] text-fuchsia-300 text-center">
+                  Solo PvP Race · You vs 2 AI Shadow Rivals across identical seeded dungeons!
+                </div>
               ) : isCampaignMode ? (
                 <div className="pt-2 border-t border-slate-800/80 font-mono-num text-[11px] text-amber-300 text-center">
                   {numPlayers === 2
@@ -1907,8 +2118,41 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
               )}
             </div>
 
-            {/* Right: Campaign or Teamwork Practice Rules */}
-            {isPracticeMode ? (
+            {/* Right: Campaign, PvP Race, or Teamwork Practice Rules */}
+            {isPvpMode ? (
+              <div className="lg:col-span-6 p-4 sm:p-5 rounded-md bg-black/75 border border-fuchsia-700/60 space-y-3.5">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                  <div className="flex items-center gap-2 text-fuchsia-300 font-souls text-sm font-bold tracking-wider">
+                    <Trophy className="w-4 h-4 text-fuchsia-400" />
+                    <span>PVP SEPARATE-DUNGEON RACE</span>
+                  </div>
+                  <span className="font-mono-num text-[10px] text-amber-300">
+                    3:00 TIMED · SEEDED FAIRNESS
+                  </span>
+                </div>
+
+                <div className="space-y-2.5 text-xs text-slate-300">
+                  <div className="p-2.5 rounded bg-slate-950/90 border border-slate-800/90">
+                    <div className="font-semibold text-white">Identical Seeded Dungeons</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      Every contender explores the exact same floor layout, chest spawns, and boss order in parallel solo dungeons!
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-slate-950/90 border border-slate-800/90">
+                    <div className="font-semibold text-amber-200">Scoring Breakdown</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      Slay Enemies <strong className="text-white">(+100)</strong> · Elites <strong className="text-cyan-300">(+250)</strong> · Open Chests <strong className="text-yellow-300">(+180)</strong> · Boss Hits <strong className="text-rose-300">(+35)</strong> · Slay Boss <strong className="text-amber-300">(+1,500)</strong>.
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-slate-950/90 border border-slate-800/90">
+                    <div className="font-semibold text-emerald-200">Fast Respawn · Zero Elimination</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      If knocked down in your dungeon, you auto-respawn after 2.2s so the point race stays fast until the 3:00 buzzer!
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : isPracticeMode ? (
               <div className="lg:col-span-6 p-4 sm:p-5 rounded-md bg-black/75 border border-cyan-800/70 space-y-3.5">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
                   <div className="flex items-center gap-2 text-cyan-300 font-souls text-sm font-bold tracking-wider">
@@ -2208,6 +2452,10 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
               ? !localReady
                 ? 'MARK YOURSELF READY TO DEPLOY'
                 : `WAITING ON ${notReadyPlayers.length} PLAYER(S) TO READY...`
+              : isPvpMode
+              ? isOnline
+                ? `START ${connectedCount}P PVP RACE`
+                : 'START SOLO PVP RACE'
               : isPracticeMode
               ? isOnline
                 ? `LAUNCH ${connectedCount}P TEAMWORK PRACTICE`

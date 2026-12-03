@@ -123,7 +123,7 @@
         "mode": {
           "type": "string",
           "description": "Game mode hosted in this lobby.",
-          "enum": ["campaign", "boss_rush", "teamwork_practice"]
+          "enum": ["campaign", "boss_rush", "teamwork_practice", "pvp"]
         },
         "difficulty": {
           "type": "string",

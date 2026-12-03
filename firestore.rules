@@ -144,7 +144,7 @@ service cloud.firestore {
         && data.hostName.size() >= 1
         && data.hostName.size() <= 32
         && data.mode is string
-        && data.mode in ['campaign', 'boss_rush', 'teamwork_practice']
+        && data.mode in ['campaign', 'boss_rush', 'teamwork_practice', 'pvp']
         && data.difficulty is string
         && data.difficulty in ['easy', 'medium', 'hard', 'cataclysm']
         && data.playersCount is int

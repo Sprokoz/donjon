@@ -70,7 +70,11 @@ import {
   Player,
   PlayerHudState,
   PlayerId,
+  PlayerMatchRecord,
+  PlayerMatchStats,
   PlayerProjectile,
+  PvpHudState,
+  PvpPlayerStanding,
   RelicDrop,
   RelicType,
   RoomKind,
@@ -257,6 +261,27 @@ export interface GameRuntime {
   bossHitCooldowns: Record<number, number>;
   bossProjBurstCooldowns: Record<number, number>;
   dungeonCleanDodgeTimer: number;
+  pvpSeed?: number;
+  pvpDuration?: number;
+  pvpTimeRemaining?: number;
+  pvpLocalPoints?: number;
+  pvpMatchEnded?: boolean;
+  pvpState?: PvpHudState | null;
+  pvpAiRivals?: Array<{
+    id: PlayerId;
+    name: string;
+    color: string;
+    heroClass: HeroClassId;
+    weapon: WeaponId;
+    points: number;
+    floorNumber: number;
+    roomDepth: number;
+    kills: number;
+    bossesSlain: number;
+    chestsOpened: number;
+    deaths: number;
+    nextTick: number;
+  }>;
   pendingEvent:
     | null
     | { type: 'STAGE_CLEARED'; clearedStage: StageKey; nextStage: StageKey; offerBoons: boolean }
@@ -265,7 +290,7 @@ export interface GameRuntime {
 }
 
 function usesWeaponSystem(rt: GameRuntime): boolean {
-  return rt.isOnlineCampaign || rt.isTeamworkPractice || rt.mode === 'boss_rush';
+  return rt.isOnlineCampaign || rt.isTeamworkPractice || rt.mode === 'boss_rush' || rt.mode === 'pvp';
 }
 
 const INTRO_DURATION = 2.2;
@@ -350,6 +375,167 @@ function getStyleRank(pts: number): HudSnapshot['styleRank'] {
   if (pts >= 20) return 'B';
   if (pts >= 8) return 'C';
   return 'D';
+}
+
+export function createEmptyPlayerStats(): PlayerMatchStats {
+  return {
+    damageDealt: 0,
+    bossDamageDealt: 0,
+    healingDone: 0,
+    damageTaken: 0,
+    kills: 0,
+    bossesSlain: 0,
+    deaths: 0,
+    revives: 0,
+    grazes: 0,
+    chestsOpened: 0,
+    coinsCollected: 0,
+    biggestHit: 0,
+  };
+}
+
+function ensurePlayerStats(p: Player): PlayerMatchStats {
+  if (!p.stats) {
+    p.stats = createEmptyPlayerStats();
+  }
+  return p.stats;
+}
+
+function addPvpPoints(rt: GameRuntime, pts: number, label?: string, color = '#fbbf24') {
+  if (rt.mode !== 'pvp' || rt.pvpMatchEnded) return;
+  rt.pvpLocalPoints = Math.max(0, Math.round((rt.pvpLocalPoints || 0) + pts));
+  rt.score = rt.pvpLocalPoints;
+  if (label) {
+    const target = rt.players.find((pl) => pl.state === 'alive') || rt.players[0];
+    if (target) {
+      addFloatingText(rt, target.x + target.size / 2, target.y - 26, label, color, 1.05);
+    }
+  }
+}
+
+function recordDamageStat(
+  rt: GameRuntime,
+  ownerId: PlayerId,
+  dmg: number,
+  opts?: { isBoss?: boolean; isKill?: boolean; isBossKill?: boolean; isElite?: boolean }
+) {
+  const pl = rt.players.find((p) => p.id === ownerId);
+  const amount = Math.max(0, Math.round(dmg));
+  if (pl) {
+    const st = ensurePlayerStats(pl);
+    if (amount > 0) {
+      st.damageDealt += amount;
+      if (opts?.isBoss) st.bossDamageDealt += amount;
+      if (amount > st.biggestHit) st.biggestHit = amount;
+    }
+    if (opts?.isKill) st.kills += 1;
+    if (opts?.isBossKill) st.bossesSlain += 1;
+  }
+  if (rt.mode === 'pvp') {
+    if (opts?.isBoss && amount > 0) addPvpPoints(rt, 35 * Math.min(8, amount));
+    if (opts?.isBossKill) addPvpPoints(rt, 1500, 'BOSS SLAIN +1500 PTS!', '#fbbf24');
+    else if (opts?.isKill) addPvpPoints(rt, opts?.isElite ? 250 : 100);
+  }
+}
+
+export function buildLocalPvpStanding(rt: GameRuntime): PvpPlayerStanding {
+  const pl = rt.players.find((p) => !p.isBot && p.state !== 'spectator') || rt.players[0];
+  const pid = pl?.id ?? 1;
+  const st = pl?.stats;
+  return {
+    playerId: pid,
+    name: pl?.name || `Player ${pid}`,
+    color: pl?.color || '#ef4444',
+    heroClass: pl?.heroClass || 'ronin',
+    weapon: pl?.weapon || 'none',
+    cosmeticId: rt.playerCosmetics?.[pid] ?? null,
+    skillEffectId: rt.playerSkillEffects?.[pid] ?? null,
+    points: Math.round(rt.pvpLocalPoints ?? rt.score ?? 0),
+    kills: st?.kills ?? rt.kills,
+    bossesSlain: st?.bossesSlain ?? rt.bossesDefeatedCount,
+    chestsOpened: st?.chestsOpened ?? 0,
+    floorNumber: rt.floorNumber,
+    roomDepth: rt.roomDepth,
+    deaths: st?.deaths ?? 0,
+    hp: Math.round(pl?.hp ?? 0),
+    maxHp: Math.round(pl?.maxHp ?? 100),
+    alive: pl ? pl.state === 'alive' : false,
+    finished: Boolean(rt.pvpMatchEnded),
+    isBot: false,
+  };
+}
+
+export function buildPlayerMatchRecords(rt: GameRuntime): PlayerMatchRecord[] {
+  const rows: PlayerMatchRecord[] = [];
+  for (const p of rt.players) {
+    if (p.isBot) continue;
+    const st = { ...createEmptyPlayerStats(), ...(p.stats || {}) };
+    const touched =
+      p.state !== 'spectator' ||
+      st.damageDealt > 0 ||
+      st.healingDone > 0 ||
+      st.kills > 0 ||
+      st.damageTaken > 0 ||
+      st.chestsOpened > 0;
+    if (!touched) continue;
+    rows.push({
+      ...st,
+      playerId: p.id,
+      name: p.name || `Player ${p.id}`,
+      heroClass: p.heroClass,
+      weapon: p.weapon,
+      color: p.color,
+      cosmeticId: rt.playerCosmetics?.[p.id] ?? null,
+      skillEffectId: rt.playerSkillEffects?.[p.id] ?? null,
+      isBot: false,
+      pvpPoints: rt.mode === 'pvp' ? Math.round(rt.pvpLocalPoints ?? rt.score ?? 0) : undefined,
+      floorReached: rt.floorNumber,
+      awards: [],
+    });
+  }
+  if (rows.length === 0 && rt.players[0]) {
+    const p = rt.players[0];
+    const st = { ...createEmptyPlayerStats(), ...(p.stats || {}) };
+    rows.push({
+      ...st,
+      playerId: p.id,
+      name: p.name || 'Player 1',
+      heroClass: p.heroClass,
+      weapon: p.weapon,
+      color: p.color,
+      cosmeticId: rt.playerCosmetics?.[p.id] ?? null,
+      skillEffectId: rt.playerSkillEffects?.[p.id] ?? null,
+      isBot: false,
+      pvpPoints: rt.mode === 'pvp' ? Math.round(rt.pvpLocalPoints ?? rt.score ?? 0) : undefined,
+      floorReached: rt.floorNumber,
+      awards: [],
+    });
+  }
+  const maxVal = (fn: (r: PlayerMatchRecord) => number) =>
+    rows.reduce((m, r) => Math.max(m, fn(r)), 0);
+  const topDmg = maxVal((r) => r.damageDealt);
+  const topBossDmg = maxVal((r) => r.bossDamageDealt);
+  const topHeal = maxVal((r) => r.healingDone);
+  const topGrazes = maxVal((r) => r.grazes);
+  const topChests = maxVal((r) => r.chestsOpened);
+  const topRevives = maxVal((r) => r.revives);
+  const minTaken = rows.reduce((m, r) => Math.min(m, r.damageTaken), Infinity);
+
+  rows.forEach((r) => {
+    const awards = r.awards || (r.awards = []);
+    if (topDmg > 0 && r.damageDealt === topDmg) awards.push('TOP DMG');
+    if (topBossDmg > 0 && r.bossDamageDealt === topBossDmg && (rows.length > 1 || r.bossesSlain > 0)) {
+      awards.push('BOSS SLAYER');
+    }
+    if (topHeal > 0 && r.healingDone === topHeal) awards.push('TOP HEALER');
+    if (topRevives > 0 && r.revives === topRevives) awards.push('CLUTCH MEDIC');
+    if (topGrazes >= 3 && r.grazes === topGrazes) awards.push('DODGE MASTER');
+    if (topChests > 0 && r.chestsOpened === topChests) awards.push('LOOT HUNTER');
+    if (r.deaths === 0 && r.damageTaken === minTaken && (r.damageDealt > 0 || r.healingDone > 0)) {
+      awards.push('UNTOUCHABLE');
+    }
+  });
+  return rows;
 }
 
 function createAmbientMotes(count = 28, width = CANVAS_WIDTH, height = CANVAS_HEIGHT): AmbientMote[] {
@@ -482,6 +668,7 @@ function createPlayer(
     cleanDodgeFailed: false,
     cosmeticId,
     skillEffectId,
+    stats: createEmptyPlayerStats(),
   };
 }
 
@@ -659,9 +846,15 @@ export function createInitialGameRuntime(params: {
   isOnlineCampaign?: boolean;
   isLocalCoop?: boolean;
   activePlayerIds?: PlayerId[];
+  localPlayerId?: PlayerId;
+  pvpSeed?: number;
+  pvpDuration?: number;
+  pvpParticipants?: PvpPlayerStanding[];
   cheats?: CheatsConfig;
 }): GameRuntime {
+  const isPvp = params.mode === 'pvp';
   const soloCheatsAllowed =
+    !isPvp &&
     !params.isLocalCoop &&
     params.numPlayers <= 1 &&
     (!params.activePlayerIds || params.activePlayerIds.length <= 1);
@@ -674,14 +867,19 @@ export function createInitialGameRuntime(params: {
   const isTeamworkPractice = params.mode === 'teamwork_practice';
   const isBossRush = params.mode === 'boss_rush';
   const isBossStart = isBossRush || isTeamworkPractice;
-  const isOnlineCampaign = params.mode === 'campaign';
+  const isOnlineCampaign = params.mode === 'campaign' || isPvp;
   const usesWeapons = isOnlineCampaign || isTeamworkPractice || isBossRush;
   const startW = isBossStart ? BOSS_ARENA_WIDTH : isOnlineCampaign ? DUNGEON_ARENA_WIDTH : CANVAS_WIDTH;
   const startH = isBossStart ? BOSS_ARENA_HEIGHT : isOnlineCampaign ? DUNGEON_ARENA_HEIGHT : CANVAS_HEIGHT;
 
-  const activeSet = params.activePlayerIds && params.activePlayerIds.length > 0 ? new Set(params.activePlayerIds) : null;
+  const pvpLocalId = params.localPlayerId || params.activePlayerIds?.[0] || 1;
+  const activeSet = isPvp
+    ? new Set<PlayerId>([pvpLocalId])
+    : params.activePlayerIds && params.activePlayerIds.length > 0
+    ? new Set(params.activePlayerIds)
+    : null;
   const spawnSoloDummies = isTeamworkPractice && params.numPlayers === 1;
-  const effectiveNumPlayers = spawnSoloDummies ? 3 : params.numPlayers;
+  const effectiveNumPlayers = isPvp ? 1 : spawnSoloDummies ? 3 : params.numPlayers;
   const maxActiveId = activeSet ? Math.max(...Array.from(activeSet)) : effectiveNumPlayers;
   const slotCount =
     isOnlineCampaign || isTeamworkPractice || isBossRush
@@ -718,6 +916,43 @@ export function createInitialGameRuntime(params: {
   }
 
   const startStage: StageKey = isBossStart ? 'mechaBoss' : 'ironDungeon';
+  const resolvedPvpSeed = isPvp ? params.pvpSeed ?? Math.floor(100000 + Math.random() * 899999) : undefined;
+  const resolvedPvpDuration = isPvp ? params.pvpDuration ?? 180 : undefined;
+  const soloPvpRivals =
+    isPvp && (!params.pvpParticipants || params.pvpParticipants.length <= 1)
+      ? [
+          {
+            id: 2 as PlayerId,
+            name: 'Vex Shadow',
+            color: '#ef4444',
+            heroClass: 'phantom' as HeroClassId,
+            weapon: 'assassin_blades' as WeaponId,
+            points: 0,
+            floorNumber: 1,
+            roomDepth: 1,
+            kills: 0,
+            bossesSlain: 0,
+            chestsOpened: 0,
+            deaths: 0,
+            nextTick: 1.4,
+          },
+          {
+            id: 3 as PlayerId,
+            name: 'Kael Nova',
+            color: '#38bdf8',
+            heroClass: 'volt' as HeroClassId,
+            weapon: 'ranger_bow' as WeaponId,
+            points: 0,
+            floorNumber: 1,
+            roomDepth: 1,
+            kills: 0,
+            bossesSlain: 0,
+            chestsOpened: 0,
+            deaths: 0,
+            nextTick: 1.9,
+          },
+        ]
+      : undefined;
 
   const runtime: GameRuntime = {
     difficulty: params.difficulty,
@@ -865,6 +1100,63 @@ export function createInitialGameRuntime(params: {
     bossHitCooldowns: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
     bossProjBurstCooldowns: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
     dungeonCleanDodgeTimer: 0,
+    pvpSeed: resolvedPvpSeed,
+    pvpDuration: resolvedPvpDuration,
+    pvpTimeRemaining: resolvedPvpDuration,
+    pvpLocalPoints: isPvp ? 0 : undefined,
+    pvpMatchEnded: false,
+    pvpAiRivals: soloPvpRivals,
+    pvpState: isPvp
+      ? {
+          seed: resolvedPvpSeed || 100001,
+          durationSeconds: resolvedPvpDuration || 180,
+          timeRemaining: resolvedPvpDuration || 180,
+          localPoints: 0,
+          standings:
+            params.pvpParticipants && params.pvpParticipants.length > 0
+              ? params.pvpParticipants.map((s) => ({ ...s }))
+              : [
+                  {
+                    playerId: pvpLocalId,
+                    name: params.playerNames?.[pvpLocalId] || `Player ${pvpLocalId}`,
+                    color: params.playerColors[pvpLocalId] || '#ef4444',
+                    heroClass: params.playerClasses[pvpLocalId] || 'ronin',
+                    weapon: 'none',
+                    cosmeticId: params.playerCosmetics?.[pvpLocalId] ?? null,
+                    skillEffectId: params.playerSkillEffects?.[pvpLocalId] ?? null,
+                    points: 0,
+                    kills: 0,
+                    bossesSlain: 0,
+                    chestsOpened: 0,
+                    floorNumber: 1,
+                    roomDepth: 1,
+                    deaths: 0,
+                    hp: players[Math.max(0, pvpLocalId - 1)]?.maxHp ?? diffSettings.baseMaxHp,
+                    maxHp: players[Math.max(0, pvpLocalId - 1)]?.maxHp ?? diffSettings.baseMaxHp,
+                    alive: true,
+                    isBot: false,
+                  },
+                  ...(soloPvpRivals || []).map((r) => ({
+                    playerId: r.id,
+                    name: r.name,
+                    color: r.color,
+                    heroClass: r.heroClass,
+                    weapon: r.weapon,
+                    points: 0,
+                    kills: 0,
+                    bossesSlain: 0,
+                    chestsOpened: 0,
+                    floorNumber: 1,
+                    roomDepth: 1,
+                    deaths: 0,
+                    hp: 100,
+                    maxHp: 100,
+                    alive: true,
+                    isBot: true,
+                  })),
+                ],
+        }
+      : null,
     pendingEvent: null,
   };
 
@@ -919,7 +1211,14 @@ export function createInitialGameRuntime(params: {
   } else if (isOnlineCampaign) {
     generateFloorGrid(runtime);
     soundEngine.setMusicTrack('ironDungeon', false);
-    showPhaseAnnounce(rtOrNull(runtime), 'FLOOR 1 · CLEAR ENTRY HALL FOR CHEST & MAP GATES', '#fbbf24', 3.0);
+    showPhaseAnnounce(
+      rtOrNull(runtime),
+      isPvp
+        ? 'PVP ARENA · RACE YOUR OWN DUNGEON & FARM POINTS!'
+        : 'FLOOR 1 · CLEAR ENTRY HALL FOR CHEST & MAP GATES',
+      isPvp ? '#f43f5e' : '#fbbf24',
+      3.0
+    );
   } else {
     soundEngine.setMusicTrack('ironDungeon', false);
   }
@@ -1189,6 +1488,8 @@ function emitBossWeakenedSparks(rt: GameRuntime) {
 
 function awardCleanDodge(rt: GameRuntime, player: Player) {
   rt.grazes++;
+  ensurePlayerStats(player).grazes += 1;
+  if (rt.mode === 'pvp') addPvpPoints(rt, 40);
   rt.stylePoints = Math.min(100, rt.stylePoints + 8);
   rt.score += Math.round(150 * getScoreMult(rt));
   const shave = hasBoon(rt, 'blade_magnet') ? 2.5 : 1.5;
@@ -3596,17 +3897,79 @@ export function dropRecallRelic(rt: GameRuntime, p: Player): boolean {
   return true;
 }
 
+function activateChestOpen(rt: GameRuntime, ch: ChestDrop, opener?: Player): void {
+  if (ch.lootSpawned) return;
+  ch.opened = true;
+  ch.openAnim = 1;
+  ch.lootSpawned = true;
+  soundEngine.playBoonSelect();
+  const rarityCol =
+    ch.rarity === 'mythical'
+      ? '#f43f5e'
+      : ch.rarity === 'legendary'
+      ? '#fbbf24'
+      : ch.rarity === 'epic'
+      ? '#a855f7'
+      : '#94a3b8';
+  rt.energyWaves.push({ x: ch.x, y: ch.y - 4, radius: 10, maxRadius: 175, alpha: 0.95, speed: 360, color: rarityCol });
+  for (let k = 0; k < 18; k++) {
+    const a = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7 + (Math.random() - 0.5) * 0.9;
+    const sp = 95 + Math.random() * 190;
+    addParticle(rt, {
+      x: ch.x + (Math.random() - 0.5) * 14,
+      y: ch.y - 8,
+      dx: Math.cos(a) * sp,
+      dy: Math.sin(a) * sp - 35,
+      alpha: 1,
+      size: 3 + Math.random() * 2.5,
+      color: k % 3 === 0 ? '#ffffff' : k % 2 === 0 ? rarityCol : '#fbbf24',
+    });
+  }
+
+  const activeParty = rt.players.filter((pl) => pl.state !== 'spectator');
+  const perPlayer = Math.max(4, Math.round((ch.coinsTotal || 14) / Math.max(1, activeParty.length)));
+  activeParty.forEach((pl) => {
+    pl.coins += perPlayer;
+    ensurePlayerStats(pl).coinsCollected += perPlayer;
+  });
+  if (opener) {
+    ensurePlayerStats(opener).chestsOpened += 1;
+  } else if (activeParty[0]) {
+    ensurePlayerStats(activeParty[0]).chestsOpened += 1;
+  }
+  if (rt.mode === 'pvp') {
+    addPvpPoints(rt, 180);
+  }
+  rt.coinBursts.push({
+    id: rt.nextUid++,
+    x: ch.x,
+    y: ch.y - 12,
+    amount: perPlayer,
+    ttl: 0.85,
+  });
+
+  populateChestEntries(rt, ch);
+  const rarityLabel = ch.rarity.toUpperCase();
+  addFloatingText(
+    rt,
+    ch.x,
+    ch.y - 28,
+    `${rarityLabel} CHEST OPENED! +${perPlayer}g`,
+    rarityCol,
+    1.25
+  );
+}
+
 export function openChestById(rt: GameRuntime, p: Player, chestId: number): boolean {
   if (p.state !== 'alive') return false;
   const ch = rt.chests.find((c) => c.id === chestId);
   if (!ch) return false;
-  if (!ch.opened) {
-    ch.opened = true;
-    ch.openAnim = 0.45;
-    ch.lootSpawned = false;
-    soundEngine.playUiClick();
+  if (Math.hypot(p.x + p.size / 2 - ch.x, p.y + p.size / 2 - ch.y) > 108) return false;
+  if (!ch.opened || !ch.lootSpawned) {
+    activateChestOpen(rt, ch, p);
+  } else {
+    populateChestEntries(rt, ch);
   }
-  populateChestEntries(rt, ch);
   return true;
 }
 
@@ -3722,7 +4085,9 @@ export function claimChestEntry(
       return { ok: true };
     }
     if (p.hp < p.maxHp) {
+      const prevHp = p.hp;
       p.hp = Math.min(p.maxHp, p.hp + 35);
+      ensurePlayerStats(p).healingDone += Math.max(0, Math.round(p.hp - prevHp));
       entry.claimed = true;
       soundEngine.playMedkit();
       addFloatingText(rt, p.x + p.size / 2, p.y - 16, '+35 HP FLASK', '#34d399', 1.05);
@@ -3781,7 +4146,9 @@ export function usePlayerPotion(rt: GameRuntime, p: Player) {
   }
   p.potions--;
   p.potionCooldownTimer = 90;
+  const prevHp = p.hp;
   p.hp = Math.min(p.maxHp, p.hp + 45);
+  ensurePlayerStats(p).healingDone += Math.max(0, Math.round(p.hp - prevHp));
   soundEngine.playMedkit();
   rt.energyWaves.push({
     x: p.x + p.size / 2,
@@ -4186,6 +4553,15 @@ const DIR_DELTA: Record<GateDir, { dx: number; dy: number }> = {
 };
 
 function generateFloorGrid(rt: GameRuntime) {
+  // Deterministic PRNG when playing PvP so every rival shares the exact fair dungeon layout per floor
+  let seedState = rt.pvpSeed ? ((rt.pvpSeed + rt.floorNumber * 9973) >>> 0) || 1 : 0;
+  const rng = (): number => {
+    if (!rt.pvpSeed) return Math.random();
+    seedState = (seedState + 0x6d2b79f5) | 0;
+    let t = Math.imul(seedState ^ (seedState >>> 15), 1 | seedState);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
   const combatStage = getCampaignDungeonStage(rt.bossesDefeatedCount);
   const nextBoss = getNextCampaignBossStage(rt.bossesDefeatedCount);
   const startKey = '2,2';
@@ -4199,9 +4575,9 @@ function generateFloorGrid(rt: GameRuntime) {
   let guard = 0;
   while (keysList.length < 10 && guard < 360) {
     guard++;
-    const baseKey = keysList[Math.floor(Math.random() * keysList.length)];
+    const baseKey = keysList[Math.floor(rng() * keysList.length)];
     const base = coords[baseKey];
-    const dirs: GateDir[] = (['top', 'bottom', 'left', 'right'] as GateDir[]).sort(() => Math.random() - 0.5);
+    const dirs: GateDir[] = (['top', 'bottom', 'left', 'right'] as GateDir[]).sort(() => rng() - 0.5);
     for (const dir of dirs) {
       const nx = base.gx + DIR_DELTA[dir].dx;
       const ny = base.gy + DIR_DELTA[dir].dy;
@@ -4233,7 +4609,7 @@ function generateFloorGrid(rt: GameRuntime) {
         !node.connections[dir] &&
         k !== startKey &&
         nKey !== startKey &&
-        Math.random() < 0.35
+        rng() < 0.35
       ) {
         node.connections[dir] = nKey;
         coords[nKey].connections[OPPOSITE_DIR[dir]] = k;
@@ -4259,9 +4635,9 @@ function generateFloorGrid(rt: GameRuntime) {
   const others = keysList.filter((k) => k !== startKey).sort((a, b) => (distMap[b] || 0) - (distMap[a] || 0));
   const leafOthers = others.filter((k) => Object.keys(coords[k].connections).length === 1);
   const bossKey = leafOthers[0] || others[0];
-  const nonBossOthers = others.filter((k) => k !== bossKey).sort(() => Math.random() - 0.5);
+  const nonBossOthers = others.filter((k) => k !== bossKey).sort(() => rng() - 0.5);
   const shopKeys = new Set(nonBossOthers.slice(0, 1));
-  const vaultCount = Math.random() < 0.55 ? 1 : 0;
+  const vaultCount = rng() < 0.55 ? 1 : 0;
   const treasureKeys = new Set(nonBossOthers.slice(shopKeys.size, shopKeys.size + vaultCount));
 
   const grid: Record<string, PersistedRoomState> = {};
@@ -5637,7 +6013,9 @@ function damagePlayer(rt: GameRuntime, player: Player, rawDamage = 18) {
     4,
     Math.round(rawDamage * (rt.isTutorial ? 0.8 : rt.diffSettings.damageMultiplier * loopDmgMult) * fortifyFactor)
   );
+  const prevHp = player.hp;
   player.hp = Math.max(0, player.hp - dmg);
+  ensurePlayerStats(player).damageTaken += Math.max(0, Math.round(prevHp - player.hp));
   player.hurtAnimTimer = 0.32;
   player.cleanDodgeFailed = true;
   player.invulnFrames = 0.95;
@@ -5671,7 +6049,12 @@ function damagePlayer(rt: GameRuntime, player: Player, rawDamage = 18) {
       player.invulnFrames = 1.5;
       addFloatingText(rt, player.x + player.size / 2, player.y - 26, 'TRAINING RECOVERY!', '#34d399', 1.15);
     } else {
+      ensurePlayerStats(player).deaths += 1;
+      if (rt.mode === 'pvp') {
+        addPvpPoints(rt, -150, '-150 PTS (DOWNED)', '#f43f5e');
+      }
       player.state = 'down';
+      player.reviveProgress = 0;
       player.hasKnife = false;
       repositionKnifeForPlayer(rt, player);
     }
@@ -5971,11 +6354,21 @@ function purgeEnemyEffectsInRadius(
           if (ally.state === 'spectator') return;
           if (Math.hypot(ally.x + ally.size / 2 - cx, ally.y + ally.size / 2 - cy) <= 280) {
             if (ally.state === 'alive') {
+              const prevHp = ally.hp;
               ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
+              ensurePlayerStats(p).healingDone += Math.max(0, Math.round(ally.hp - prevHp));
               count++;
               addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, `+${healAmt} HP`, '#fde047', 1.0);
             } else if (ally.state === 'down') {
               ally.reviveProgress = Math.min(REVIVE_TIME, ally.reviveProgress + REVIVE_TIME * 0.3);
+              if (ally.reviveProgress >= REVIVE_TIME) {
+                ally.state = 'alive';
+                ally.hp = Math.min(ally.maxHp, Math.round(ally.maxHp * 0.5));
+                ally.reviveProgress = 0;
+                ally.invulnFrames = 2.0;
+                ensurePlayerStats(p).revives += 1;
+                soundEngine.playRevive();
+              }
               count++;
               addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, '+30% REVIVE', '#34d399', 1.0);
             }
@@ -6084,10 +6477,20 @@ function purgeEnemyEffectsInRadius(
         const reviveHeal = Math.round(24 * healScale);
         rt.players.forEach((ally) => {
           if (ally.state === 'alive') {
+            const prevHp = ally.hp;
             ally.hp = Math.min(ally.maxHp, ally.hp + reviveHeal);
+            ensurePlayerStats(p).healingDone += Math.max(0, Math.round(ally.hp - prevHp));
             addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, `+${reviveHeal} HP DAWN!`, '#fef08a', 1.05);
           } else if (ally.state === 'down') {
             ally.reviveProgress = Math.min(REVIVE_TIME, ally.reviveProgress + REVIVE_TIME * 0.7);
+            if (ally.reviveProgress >= REVIVE_TIME) {
+              ally.state = 'alive';
+              ally.hp = Math.min(ally.maxHp, Math.round(ally.maxHp * 0.65));
+              ally.reviveProgress = 0;
+              ally.invulnFrames = 2.0;
+              ensurePlayerStats(p).revives += 1;
+              soundEngine.playRevive();
+            }
             addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, '+70% REVIVE!', '#34d399', 1.1);
           }
         });
@@ -7719,6 +8122,10 @@ function handleBossHit(
   b.health = Math.max(0, b.health - dmg);
   b.flashIntensity = 1;
   player.attackAnimTimer = consumeKnife ? 0.28 : 0.22;
+  recordDamageStat(rt, player.id, dmg, {
+    isBoss: true,
+    isBossKill: b.health <= 0,
+  });
   if (isWeakened) {
     b.weakenedHits++;
   }
@@ -11171,11 +11578,13 @@ function damageEnemy(
     }
     return false;
   }
-  e.hp = (e.hp ?? 1) - Math.max(1, dmg);
+  const inflicted = Math.max(1, dmg);
+  e.hp = (e.hp ?? 1) - inflicted;
   e.maxHp = e.maxHp ?? 1;
 
   const ownerFx = getOwnerSkillEffect(rt, ownerId);
   if (e.hp > 0) {
+    recordDamageStat(rt, ownerId, inflicted);
     e.hitFlashTimer = 0.22;
     e.x = Math.max(0, Math.min(rt.arenaWidth - e.size, e.x + Math.cos(fxAngle) * 14));
     e.y = Math.max(0, Math.min(rt.arenaHeight - e.size, e.y + Math.sin(fxAngle) * 14));
@@ -11192,6 +11601,7 @@ function damageEnemy(
     return false;
   }
 
+  recordDamageStat(rt, ownerId, inflicted, { isKill: true, isElite: Boolean(e.isElite) });
   rt.lastKilledPos = { x: ecx, y: ecy };
   rt.enemies.splice(enemyIndex, 1);
   rt.kills++;
@@ -11486,7 +11896,7 @@ export function stepGame(
     if (pl.state === 'spectator') return;
     if (pl.isBot) {
       updatePracticeBot(rt, pl, dt);
-    } else if (pl.id === 1) {
+    } else if (pl.id === 1 || rt.mode === 'pvp') {
       updatePlayer(rt, pl, dt, keys, controls.p1, touchInput);
     } else {
       const rem = remoteMap[pl.id];
@@ -11657,10 +12067,13 @@ export function stepGame(
           if (staffOwner) registerMiasmaPurge(rt, staffOwner, true);
         }
         const zHeal = Math.round(6 * ((z.damageMult || 1) / WEAPON_DAMAGE_BUFF_MULT));
+        const zHealer = rt.players.find((pl) => pl.id === z.ownerId);
         rt.players.forEach((ally) => {
           if (Math.hypot(ally.x + ally.size / 2 - z.x, ally.y + ally.size / 2 - z.y) <= z.radius) {
             if (ally.state === 'alive') {
+              const prevHp = ally.hp;
               ally.hp = Math.min(ally.maxHp, ally.hp + zHeal);
+              ensurePlayerStats(zHealer || ally).healingDone += Math.max(0, Math.round(ally.hp - prevHp));
               addFloatingText(rt, ally.x + ally.size / 2, ally.y - 10, `+${zHeal} HP`, '#fde047', 0.85);
             } else if (ally.state === 'down') {
               ally.reviveProgress = Math.min(REVIVE_TIME, ally.reviveProgress + REVIVE_TIME * 0.1);
@@ -12190,6 +12603,7 @@ export function stepGame(
     rt.players.forEach((p) => {
       if (picked || p.state !== 'alive') return;
       if (Math.hypot(p.x + p.size / 2 - (m.x + m.size / 2), p.y + p.size / 2 - (m.y + m.size / 2)) < p.size * 0.75 + m.size / 2) {
+        const prevHp = p.hp;
         if (isNightmarePlus(rt) && !rt.isTutorial) {
           rt.medkitInventoryCount++;
           p.hp = Math.min(p.maxHp, p.hp + 25);
@@ -12198,6 +12612,7 @@ export function stepGame(
           p.hp = Math.min(p.maxHp, p.hp + 35);
           addFloatingText(rt, p.x + p.size / 2, p.y - 10, '+35 HP ESTUS', '#34d399', 1.1);
         }
+        ensurePlayerStats(p).healingDone += Math.max(0, Math.round(p.hp - prevHp));
         soundEngine.playMedkit();
         rt.medkits.splice(mi, 1);
         picked = true;
@@ -12286,6 +12701,7 @@ export function stepGame(
             downP.invulnFrames = 2.0;
             downP.reviveProgress = 0;
             downP.hp = Math.min(downP.maxHp, 50);
+            ensurePlayerStats(aliveP).revives += 1;
             soundEngine.playRevive();
             addFloatingText(rt, downP.x + downP.size / 2, downP.y - 12, 'REVIVED!', '#34d399', 1.2);
           }
@@ -12834,71 +13250,13 @@ export function stepGame(
       }
     }
 
-    // 2. Chests (Albion-style per-player loot chest inventory — items stay in chest modal until claimed)
+    // 2. Chests (button-only [E] / Interact to open and immediately claim coins & inspect loot)
     rt.chests.forEach((ch) => {
       if (ch.opened) {
-        ch.openAnim = Math.min(1, ch.openAnim + dt * 1.55);
-        if (ch.openAnim >= 0.4 && !ch.lootSpawned) {
-          ch.lootSpawned = true;
-          soundEngine.playBoonSelect();
-          const rarityCol =
-            ch.rarity === 'mythical'
-              ? '#f43f5e'
-              : ch.rarity === 'legendary'
-              ? '#fbbf24'
-              : ch.rarity === 'epic'
-              ? '#a855f7'
-              : '#94a3b8';
-          rt.energyWaves.push({ x: ch.x, y: ch.y - 4, radius: 10, maxRadius: 175, alpha: 0.95, speed: 360, color: rarityCol });
-          for (let k = 0; k < 18; k++) {
-            const a = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7 + (Math.random() - 0.5) * 0.9;
-            const sp = 95 + Math.random() * 190;
-            addParticle(rt, {
-              x: ch.x + (Math.random() - 0.5) * 14,
-              y: ch.y - 8,
-              dx: Math.cos(a) * sp,
-              dy: Math.sin(a) * sp - 35,
-              alpha: 1,
-              size: 3 + Math.random() * 2.5,
-              color: k % 3 === 0 ? '#ffffff' : k % 2 === 0 ? rarityCol : '#fbbf24',
-            });
-          }
-
-          const activeParty = rt.players.filter((pl) => pl.state !== 'spectator');
-          const perPlayer = Math.max(4, Math.round((ch.coinsTotal || 14) / Math.max(1, activeParty.length)));
-          activeParty.forEach((pl) => {
-            pl.coins += perPlayer;
-          });
-          rt.coinBursts.push({
-            id: rt.nextUid++,
-            x: ch.x,
-            y: ch.y - 12,
-            amount: perPlayer,
-            ttl: 0.7,
-          });
-
-          populateChestEntries(rt, ch);
-          const rarityLabel = ch.rarity.toUpperCase();
-          addFloatingText(
-            rt,
-            ch.x,
-            ch.y - 28,
-            `${rarityLabel} CHEST OPENED! +${perPlayer}g · INSPECT LOOT [E]`,
-            rarityCol,
-            1.28
-          );
+        ch.openAnim = Math.min(1, ch.openAnim + dt * 2.2);
+        if (!ch.lootSpawned) {
+          activateChestOpen(rt, ch);
         }
-        return;
-      }
-
-      const opener = rt.players.find(
-        (pl) => pl.state === 'alive' && Math.hypot(pl.x + pl.size / 2 - ch.x, pl.y + pl.size / 2 - ch.y) <= 44
-      );
-      if (opener) {
-        ch.opened = true;
-        ch.openAnim = 0;
-        ch.lootSpawned = false;
-        soundEngine.playUiClick();
       }
     });
 
@@ -13020,14 +13378,107 @@ export function stepGame(
     return;
   }
 
-  // Game Over check
-  const activePlayers = rt.players.filter((p) => p.state !== 'spectator');
-  if (!rt.gameOver && activePlayers.every((p) => p.state === 'down')) {
-    rt.gameOver = true;
-    soundEngine.stopMusic();
-    soundEngine.playLose();
-    rt.pendingEvent = { type: 'GAME_OVER' };
-    return;
+  // Separate-Dungeon PvP Mode: timer, auto-respawn, offline AI shadow rivals, no party game-over
+  if (rt.mode === 'pvp') {
+    if (!rt.pvpMatchEnded) {
+      rt.pvpTimeRemaining = Math.max(0, (rt.pvpTimeRemaining ?? rt.pvpDuration ?? 180) - dt);
+      rt.players.forEach((pl) => {
+        if (pl.state === 'down') {
+          pl.reviveProgress += dt;
+          if (pl.reviveProgress >= 2.2) {
+            pl.state = 'alive';
+            pl.hp = pl.maxHp;
+            pl.reviveProgress = 0;
+            pl.invulnFrames = 2.4;
+            pl.invulnerable = false;
+            pl.sealed = false;
+            soundEngine.playRevive();
+            addFloatingText(rt, pl.x + pl.size / 2, pl.y - 14, 'RESPAWNED IN PVP!', '#34d399', 1.1);
+          }
+        }
+      });
+
+      const localContender = rt.players.find((pl) => pl.state !== 'spectator') || rt.players[0];
+      const localStanding = buildLocalPvpStanding(rt);
+      if (rt.pvpAiRivals && rt.pvpAiRivals.length > 0 && rt.pvpState) {
+        rt.pvpAiRivals.forEach((rv) => {
+          rv.nextTick -= dt;
+          if (rv.nextTick <= 0) {
+            rv.nextTick = 1.2 + Math.random() * 1.4;
+            const pts = 95 + Math.floor(Math.random() * 145) + rv.floorNumber * 20;
+            rv.points += pts;
+            rv.kills += 1 + (Math.random() < 0.25 ? 1 : 0);
+            if (Math.random() < 0.14) {
+              rv.chestsOpened += 1;
+              rv.points += 180;
+            }
+            rv.roomDepth = Math.min(10, Math.max(1, Math.floor((rv.kills % 12) + 1)));
+            if (rv.kills > rv.floorNumber * 12 && Math.random() < 0.35) {
+              rv.floorNumber++;
+              rv.bossesSlain++;
+              rv.points += 650;
+            }
+          }
+        });
+        const standings: PvpPlayerStanding[] = [
+          localStanding,
+          ...rt.pvpAiRivals.map((r) => ({
+            playerId: r.id,
+            name: r.name,
+            color: r.color,
+            heroClass: r.heroClass,
+            weapon: r.weapon,
+            points: Math.round(r.points),
+            kills: r.kills,
+            bossesSlain: r.bossesSlain,
+            chestsOpened: r.chestsOpened,
+            floorNumber: r.floorNumber,
+            roomDepth: r.roomDepth,
+            deaths: r.deaths,
+            hp: 100,
+            maxHp: 100,
+            alive: true,
+            finished: (rt.pvpTimeRemaining || 0) <= 0,
+            isBot: true,
+          })),
+        ].sort((a, b) => b.points - a.points);
+        rt.pvpState = {
+          ...rt.pvpState,
+          timeRemaining: Math.ceil(rt.pvpTimeRemaining || 0),
+          localPoints: localStanding.points,
+          standings,
+        };
+        if ((rt.pvpTimeRemaining || 0) <= 0) {
+          rt.pvpMatchEnded = true;
+          rt.victory = standings[0]?.playerId === localContender.id;
+          soundEngine.stopMusic();
+          if (rt.victory) soundEngine.playVictory();
+          else soundEngine.playLose();
+          rt.pendingEvent = { type: 'VICTORY' };
+          return;
+        }
+      } else if (rt.pvpState) {
+        const merged = rt.pvpState.standings.some((s) => s.playerId === localStanding.playerId)
+          ? rt.pvpState.standings.map((s) => (s.playerId === localStanding.playerId ? localStanding : s))
+          : [...rt.pvpState.standings, localStanding];
+        rt.pvpState = {
+          ...rt.pvpState,
+          timeRemaining: Math.ceil(rt.pvpTimeRemaining || 0),
+          localPoints: localStanding.points,
+          standings: merged.sort((a, b) => b.points - a.points),
+        };
+      }
+    }
+  } else {
+    // Game Over check (Co-op / Solo non-PvP modes)
+    const activePlayers = rt.players.filter((p) => p.state !== 'spectator');
+    if (!rt.gameOver && activePlayers.every((p) => p.state === 'down')) {
+      rt.gameOver = true;
+      soundEngine.stopMusic();
+      soundEngine.playLose();
+      rt.pendingEvent = { type: 'GAME_OVER' };
+      return;
+    }
   }
 
   // Wave & Stage progression
@@ -13047,6 +13498,9 @@ export function stepGame(
           const cxDrop = rt.lastKilledPos ? rt.lastKilledPos.x : rt.arenaWidth / 2;
           const cyDrop = rt.lastKilledPos ? rt.lastKilledPos.y : rt.arenaHeight / 2;
           spawnRoomChest(rt, cxDrop, cyDrop);
+          if (rt.mode === 'pvp') {
+            addPvpPoints(rt, 350, 'ROOM CLEARED +350 PTS!', '#34d399');
+          }
           saveCurrentRoomState(rt);
           spawnConnectedGates(rt, room);
           soundEngine.playParry();
@@ -13196,8 +13650,15 @@ export function stepGame(
         soundEngine.stopMusic();
         soundEngine.playVictory();
         rt.pendingEvent = { type: 'VICTORY' };
-      } else if (rt.isOnlineCampaign && rt.stage !== 'eclipseBoss') {
+      } else if (rt.isOnlineCampaign && (rt.stage !== 'eclipseBoss' || rt.mode === 'pvp')) {
         rt.bossesDefeatedCount++;
+        if (rt.stage === 'eclipseBoss' && rt.mode === 'pvp') {
+          rt.bossesDefeatedCount = 0;
+          rt.loopLevel++;
+        }
+        if (rt.mode === 'pvp') {
+          addPvpPoints(rt, 500, 'FLOOR BOSS BONUS +500 PTS!', '#fbbf24');
+        }
         rt.isBossLevel = false;
         rt.roomKind = 'boss';
         rt.bossProjectiles = [];
@@ -13220,8 +13681,11 @@ export function stepGame(
             pl.state = 'alive';
             pl.invulnerable = false;
             pl.invulnFrames = 1.5;
+            const prevHp = pl.hp;
             pl.hp = Math.min(pl.maxHp, pl.hp + 30);
+            ensurePlayerStats(pl).healingDone += Math.max(0, Math.round(pl.hp - prevHp));
             pl.coins += bossCoinBonus;
+            ensurePlayerStats(pl).coinsCollected += bossCoinBonus;
           }
         });
         rt.coinBursts.push({
@@ -13248,7 +13712,7 @@ export function stepGame(
           spawnConnectedGates(rt, room);
         }
         soundEngine.setMusicTrack(getCampaignDungeonStage(rt.bossesDefeatedCount), false);
-        showPhaseAnnounce(rt, 'BOSS VANQUISHED! LOOT CHEST, SCROLL & ENTER NEXT FLOOR PORTAL!', '#fbbf24', 3.4);
+        showPhaseAnnounce(rt, 'BOSS VANQUISHED! OPEN CHEST & ENTER NEXT FLOOR PORTAL!', '#fbbf24', 3.4);
       } else if (rt.isOnlineCampaign && rt.stage === 'eclipseBoss') {
         rt.bossesDefeatedCount++;
         const room = rt.floorGrid[rt.currentRoomKey];
@@ -13557,7 +14021,7 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
     if (activeGate) {
       coopPrompt = `${activeGate.dir.toUpperCase()} GATE (${activeGate.label}): ${activeGate.playersInside.length}/${aliveCnt} IN POSITION`;
     } else if (rt.chests.some((c) => !c.opened)) {
-      coopPrompt = 'WALK OVER CHEST TO UNLOCK · PRESS [E] TO LOOT · [I] INVENTORY';
+      coopPrompt = 'NEAR CHEST: PRESS [E] OR CHEST BUTTON TO OPEN & CLAIM COINS!';
     } else if (rt.chests.some((c) => c.entries?.some((e) => !e.claimed))) {
       coopPrompt = 'CHEST HAS UNCLAIMED LOOT — WALK NEAR & PRESS [E] TO CLAIM!';
     } else if (rt.weaponDrops.length > 0) {
@@ -13681,6 +14145,7 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
       cloak: pl.cloakTimer,
       sealed: pl.sealed,
       combo: rt.playerCombos[pl.id]?.count || 0,
+      stats: { ...createEmptyPlayerStats(), ...(pl.stats || {}) },
     };
   };
 
@@ -13823,8 +14288,14 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
     tutorialProgress: tm.prog,
     tutorialTotal: tm.total,
     players: activePlayerHuds,
-    p1: toPlayerHud(p1),
+    p1: rt.mode === 'pvp' && activePlayerHuds[0] ? activePlayerHuds[0] : toPlayerHud(p1),
     p2: toPlayerHud(p2),
+    pvpState: rt.pvpState
+      ? {
+          ...rt.pvpState,
+          standings: rt.pvpState.standings.map((s) => ({ ...s })),
+        }
+      : null,
     cameraState: { ...rt.camera },
     coinBursts: rt.coinBursts.map((b) => ({ id: b.id, x: b.x, y: b.y, amount: b.amount })),
   };

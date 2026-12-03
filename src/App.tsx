@@ -33,6 +33,8 @@ import {
   advanceTutorialStep,
   applyBoon,
   applyOnlineCheckpointToRuntime,
+  buildLocalPvpStanding,
+  buildPlayerMatchRecords,
   castFinalVote,
   cheatClearOrExpose,
   cheatHealParty,
@@ -127,8 +129,10 @@ import {
   LeaderboardEntry,
   LobbyPlayerInfo,
   MobileSkillAimState,
+  normalizeMobileLayout,
   PlayerId,
   LootItem,
+  PvpPlayerStanding,
   RunSummary,
   SkillEffectId,
   StageKey,
@@ -247,7 +251,12 @@ function loadSavedHudSettings(): HudSettings {
   try {
     const raw = localStorage.getItem(HUD_SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_HUD_SETTINGS;
-    return { ...DEFAULT_HUD_SETTINGS, ...(JSON.parse(raw) || {}) };
+    const parsed = JSON.parse(raw) || {};
+    return {
+      ...DEFAULT_HUD_SETTINGS,
+      ...parsed,
+      mobileLayout: normalizeMobileLayout(parsed.mobileLayout),
+    };
   } catch {
     return DEFAULT_HUD_SETTINGS;
   }
@@ -462,6 +471,7 @@ export default function App() {
   const [fullscreenNote, setFullscreenNote] = useState<string | null>(null);
   const [menuAudioBlocked, setMenuAudioBlocked] = useState(false);
   const [showTouchControls, setShowTouchControls] = useState<boolean>(loadSavedMobileMode);
+  const [mobileCustomizerOpen, setMobileCustomizerOpen] = useState(false);
 
   const handleToggleTouchControls = useCallback(() => {
     setShowTouchControls((prev) => {
@@ -550,6 +560,9 @@ export default function App() {
     highestFloor: 0,
   });
   const countedChestIdsRef = useRef<Set<number>>(new Set());
+  const pvpStandingsRef = useRef<Record<number, PvpPlayerStanding>>({});
+  const pvpEndBroadcastedRef = useRef<boolean>(false);
+  const lastPvpSyncSentRef = useRef<number>(0);
 
   useEffect(() => {
     hudSettingsRef.current = hudSettings;
@@ -829,6 +842,7 @@ export default function App() {
       setShowShopModal(false);
       setActiveChestId(null);
       activeChestIdRef.current = null;
+      setMobileCustomizerOpen(false);
     }
   }, [screen]);
 
@@ -1043,9 +1057,13 @@ export default function App() {
   }, [handleSaveControls]);
 
   const handleChangeHudSettings = useCallback((next: HudSettings) => {
-    setHudSettings(next);
+    const normalized: HudSettings = {
+      ...next,
+      mobileLayout: normalizeMobileLayout(next.mobileLayout),
+    };
+    setHudSettings(normalized);
     try {
-      localStorage.setItem(HUD_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(HUD_SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
     } catch {
       // ignore storage errors
     }
@@ -1325,8 +1343,37 @@ export default function App() {
         }
       }
 
+      const isPvp = rt.mode === 'pvp';
+      const playerRecords = buildPlayerMatchRecords(rt);
+      let pvpStandings: PvpPlayerStanding[] | undefined;
+      let pvpWinnerId: PlayerId | undefined;
+      let pvpWinnerName: string | undefined;
+      let finalVictory = isExtractedOrVictory;
+
+      if (isPvp) {
+        const localSt = buildLocalPvpStanding(rt);
+        pvpStandingsRef.current[localSt.playerId] = { ...localSt, finished: true };
+        const mergedMap = new Map<number, PvpPlayerStanding>();
+        (rt.pvpState?.standings || []).forEach((s) => mergedMap.set(s.playerId, { ...s, finished: true }));
+        Object.values(pvpStandingsRef.current).forEach((s) => {
+          const prev = mergedMap.get(s.playerId);
+          if (!prev || s.points >= prev.points) {
+            mergedMap.set(s.playerId, { ...s, finished: true });
+          }
+        });
+        mergedMap.set(localSt.playerId, { ...localSt, finished: true });
+        pvpStandings = Array.from(mergedMap.values()).sort((a, b) => b.points - a.points || b.kills - a.kills);
+        if (rt.pvpState) {
+          rt.pvpState = { ...rt.pvpState, timeRemaining: 0, standings: pvpStandings };
+        }
+        pvpWinnerId = pvpStandings[0]?.playerId;
+        pvpWinnerName = pvpStandings[0]?.name;
+        const myPid = activeOnlineRoleRef.current === 'guest' ? localPlayerIdRef.current : 1;
+        finalVictory = pvpWinnerId ? pvpWinnerId === myPid : victory;
+      }
+
       const base = {
-        victory: isExtractedOrVictory,
+        victory: finalVictory,
         extracted,
         score: Math.round(rt.score),
         elapsedSeconds: rt.elapsedSeconds,
@@ -1335,7 +1382,7 @@ export default function App() {
         kills: rt.kills,
         difficulty: rt.difficulty,
         mode: rt.mode,
-        numPlayers: rt.numPlayers,
+        numPlayers: isPvp && pvpStandings ? Math.max(1, pvpStandings.length) : rt.numPlayers,
         boons: [...rt.activeBoons],
         cheated,
         bossesDefeated,
@@ -1343,6 +1390,10 @@ export default function App() {
         soulsBreakdown: award.breakdown,
         extractedLootByPlayer: Object.keys(extractedLootByPlayer).length > 0 ? extractedLootByPlayer : undefined,
         lostLootByPlayer: Object.keys(lostLootByPlayer).length > 0 ? lostLootByPlayer : undefined,
+        playerRecords,
+        pvpWinnerId,
+        pvpWinnerName,
+        pvpStandings,
       };
       const summary: RunSummary = {
         ...base,
@@ -1379,9 +1430,24 @@ export default function App() {
       const updatedBoard = saveLeaderboardEntry(summary);
       setLeaderboard(updatedBoard);
       setRunSummary(summary);
-      const nextScreen: AppScreen = isExtractedOrVictory ? 'VICTORY' : 'GAME_OVER';
+      const nextScreen: AppScreen = finalVictory ? 'VICTORY' : 'GAME_OVER';
       setScreen(nextScreen);
-      broadcastScreenMessage({ type: 'screen', screen: nextScreen, summary });
+      if (isPvp && activeOnlineRoleRef.current === 'host' && onlineSessionRef.current?.isConnected() && pvpStandings) {
+        pvpEndBroadcastedRef.current = true;
+        onlineSessionRef.current.send(
+          {
+            type: 'pvp_standings',
+            timeRemaining: 0,
+            standings: pvpStandings,
+            ended: true,
+            summary,
+          },
+          undefined,
+          true
+        );
+      } else if (!isPvp) {
+        broadcastScreenMessage({ type: 'screen', screen: nextScreen, summary });
+      }
     },
     [broadcastScreenMessage, handleUpdateSoulsProfile, syncCloudAccountNow]
   );
@@ -1459,9 +1525,10 @@ export default function App() {
 
     clearRendererCaches();
     const isOnlineHost = coopMode === 'online' && onlineLobbyRole === 'host';
+    const isPvpMode = mode === 'pvp';
     const isCampaignMode = mode === 'campaign';
     const isOnlineCampaignCheckpoint = isOnlineHost && isCampaignMode;
-    if (isOnlineHost) {
+    if (isOnlineHost && !isPvpMode) {
       pendingSfxRef.current = [];
       soundEngine.setSfxBroadcastHook((ev) => {
         if (pendingSfxRef.current.length < 32) {
@@ -1469,11 +1536,14 @@ export default function App() {
         }
       });
     } else {
+      pendingSfxRef.current = [];
       soundEngine.setSfxBroadcastHook(null);
     }
 
     const guestIds = isOnlineHost ? onlineSessionRef.current?.getConnectedGuestIds() || [] : [];
-    const activePlayerIds: PlayerId[] = isOnlineHost
+    const activePlayerIds: PlayerId[] = isPvpMode
+      ? [1]
+      : isOnlineHost
       ? ([1, ...guestIds] as PlayerId[])
       : coopMode === 'local'
       ? [1, 2]
@@ -1521,21 +1591,61 @@ export default function App() {
     runRewardedRef.current = false;
     countedChestIdsRef.current.clear();
     setLocalModalPid(1);
+    const pvpSeed = isPvpMode ? Math.floor(100000 + Math.random() * 899999) : undefined;
+    const pvpDuration = 180;
+    const pvpParticipants: PvpPlayerStanding[] | undefined =
+      isPvpMode && isOnlineHost && guestIds.length > 0
+        ? ([1, ...guestIds] as PlayerId[]).map((pid) => ({
+            playerId: pid,
+            name: resolvedNames[pid] || `Player ${pid}`,
+            color: resolvedColors[pid] || '#ef4444',
+            heroClass: resolvedClasses[pid] || 'ronin',
+            weapon: 'none' as WeaponId,
+            cosmeticId: resolvedCosmetics[pid] ?? null,
+            skillEffectId: resolvedSkillEffects[pid] ?? null,
+            points: 0,
+            kills: 0,
+            bossesSlain: 0,
+            chestsOpened: 0,
+            floorNumber: 1,
+            roomDepth: 1,
+            deaths: 0,
+            hp: 100,
+            maxHp: 100,
+            alive: true,
+            finished: false,
+            isBot: false,
+          }))
+        : undefined;
+
+    pvpStandingsRef.current = {};
+    if (pvpParticipants) {
+      pvpParticipants.forEach((st) => {
+        pvpStandingsRef.current[st.playerId] = { ...st };
+      });
+    }
+    pvpEndBroadcastedRef.current = false;
+    lastPvpSyncSentRef.current = 0;
+
     const cpToUse = resumeFromCheckpoint && isOnlineCampaignCheckpoint ? savedCheckpoint : null;
     const rt = createInitialGameRuntime({
       difficulty: cpToUse ? cpToUse.difficulty : difficulty,
       mode: mode === 'tutorial' ? 'campaign' : mode,
       numPlayers: activePlayerIds.length,
-      isOnlineCampaign: isCampaignMode,
-      isLocalCoop: coopMode === 'local',
+      isOnlineCampaign: isCampaignMode || isPvpMode,
+      isLocalCoop: !isPvpMode && coopMode === 'local',
       activePlayerIds,
+      localPlayerId: 1,
       playerColors: resolvedColors,
       playerClasses: resolvedClasses,
       playerWeapons: resolvedWeapons,
       playerNames: resolvedNames,
       playerCosmetics: resolvedCosmetics,
       playerSkillEffects: resolvedSkillEffects,
-      cheats: coopMode === 'solo' ? cheats : DEFAULT_CHEATS,
+      pvpSeed,
+      pvpDuration,
+      pvpParticipants,
+      cheats: coopMode === 'solo' && !isPvpMode ? cheats : DEFAULT_CHEATS,
     });
     if (cpToUse) {
       applyOnlineCheckpointToRuntime(rt, cpToUse);
@@ -1573,25 +1683,40 @@ export default function App() {
     }
 
     if (isOnlineHost && onlineSessionRef.current?.isConnected()) {
-      onlineSessionRef.current.send({ type: 'screen', screen: 'PLAYING' });
-      if (rt.isOnlineCampaign) {
-        const fm = buildFloorMapSnapshot(rt);
-        if (fm) {
-          hostSentFloorRevRef.current = rt.floorMapRev;
-          onlineSessionRef.current.send({
-            type: 'floor_sync',
-            rev: rt.floorMapRev,
-            stage: rt.stage,
-            floorMap: fm,
-          });
+      onlineSessionRef.current.resetSyncSeq();
+      if (isPvpMode && pvpParticipants) {
+        onlineSessionRef.current.send(
+          {
+            type: 'pvp_start',
+            seed: pvpSeed!,
+            durationSeconds: pvpDuration,
+            difficulty,
+            participants: pvpParticipants,
+          },
+          undefined,
+          true
+        );
+      } else {
+        onlineSessionRef.current.send({ type: 'screen', screen: 'PLAYING' });
+        if (rt.isOnlineCampaign) {
+          const fm = buildFloorMapSnapshot(rt);
+          if (fm) {
+            hostSentFloorRevRef.current = rt.floorMapRev;
+            onlineSessionRef.current.send({
+              type: 'floor_sync',
+              rev: rt.floorMapRev,
+              stage: rt.stage,
+              floorMap: fm,
+            });
+          }
         }
+        const sfx = pendingSfxRef.current.splice(0);
+        onlineSessionRef.current.send({
+          type: 'sync',
+          snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
+          sfx,
+        });
       }
-      const sfx = pendingSfxRef.current.splice(0);
-      onlineSessionRef.current.send({
-        type: 'sync',
-        snap: serializeRuntimeForSync(rt, optimizeConnectionRef.current),
-        sfx,
-      });
     }
   }, [coopMode, onlineLobbyRole, difficulty, mode, playerColors, playerClasses, playerWeapons, guestConfigs, cheats, localPlayerName, p2LocalName, savedCheckpoint]);
 
@@ -1709,7 +1834,12 @@ export default function App() {
       const session = onlineSessionRef.current;
       if (!session || session.getRole() !== 'host') return;
       const maxPlayers =
-        modeRef.current === 'campaign' || modeRef.current === 'teamwork_practice' || modeRef.current === 'boss_rush' ? 5 : 2;
+        modeRef.current === 'campaign' ||
+        modeRef.current === 'teamwork_practice' ||
+        modeRef.current === 'boss_rush' ||
+        modeRef.current === 'pvp'
+          ? 5
+          : 2;
       session.setMaxPlayers(maxPlayers);
       const roster = buildHostRoster(overrideGuests, overridePings);
       if (session.isConnected()) {
@@ -1980,6 +2110,20 @@ export default function App() {
           const rt = runtimeRef.current;
           const session = onlineSessionRef.current;
           if (rt && session) {
+            if (rt.mode === 'pvp') {
+              session.send(
+                {
+                  type: 'pvp_start',
+                  seed: rt.pvpSeed || 123456,
+                  durationSeconds: Math.max(10, Math.ceil(rt.pvpTimeRemaining || 180)),
+                  difficulty: rt.difficulty,
+                  participants: rt.pvpState?.standings || Object.values(pvpStandingsRef.current),
+                },
+                fromPlayerId,
+                true
+              );
+              return;
+            }
             session.send(
               {
                 type: 'screen',
@@ -2028,6 +2172,20 @@ export default function App() {
               setDisconnectModal({ isHost: true });
             }
           }
+        }
+      } else if (msg.type === 'pvp_update') {
+        pvpStandingsRef.current[msg.standing.playerId] = msg.standing;
+        const rt = runtimeRef.current;
+        if (rt && rt.mode === 'pvp' && rt.pvpState) {
+          const hostSt = buildLocalPvpStanding(rt);
+          pvpStandingsRef.current[hostSt.playerId] = hostSt;
+          const sorted = Object.values(pvpStandingsRef.current).sort(
+            (a, b) => b.points - a.points || b.kills - a.kills
+          );
+          rt.pvpState = {
+            ...rt.pvpState,
+            standings: sorted,
+          };
         }
       }
     };
@@ -2161,6 +2319,158 @@ export default function App() {
           setRunSummary(msg.summary);
           setScreen(msg.screen);
         }
+      } else if (msg.type === 'pvp_start') {
+        clearRendererCaches();
+        releaseGuestNetState(guestDisplayRtRef.current);
+        guestDisplayRtRef.current = null;
+        latestGuestSnapRef.current = null;
+        guestFloorCacheRef.current = null;
+        guestSnapSeqRef.current = 0;
+        guestAppliedSeqRef.current = 0;
+        onlineSessionRef.current?.resetSyncSeq();
+        runRewardedRef.current = false;
+        countedChestIdsRef.current.clear();
+        pvpEndBroadcastedRef.current = false;
+        lastPvpSyncSentRef.current = 0;
+        setMode('pvp');
+        modeRef.current = 'pvp';
+        setDifficulty(msg.difficulty);
+        difficultyRef.current = msg.difficulty;
+
+        const myPid = localPlayerIdRef.current;
+        const myPt = msg.participants.find((pt) => pt.playerId === myPid);
+        const pNames: Record<number, string> = {};
+        const pCols: Record<number, string> = {};
+        const pCls: Record<number, HeroClassId> = {};
+        const pWpns: Record<number, WeaponClassId> = {};
+        const pCos: Record<number, CosmeticId | null> = {};
+        const pFx: Record<number, SkillEffectId | null> = {};
+        msg.participants.forEach((pt) => {
+          pNames[pt.playerId] = pt.name;
+          pCols[pt.playerId] = pt.color;
+          pCls[pt.playerId] = pt.heroClass;
+          pCos[pt.playerId] = pt.cosmeticId ?? null;
+          pFx[pt.playerId] = pt.skillEffectId ?? null;
+        });
+        pNames[myPid] = localPlayerNameRef.current.trim() || myPt?.name || `Player ${myPid}`;
+        pCols[myPid] = playerColorsRef.current[myPid]?.hex || myPt?.color || '#22d3ee';
+        pCls[myPid] = playerClassesRef.current[myPid] || myPt?.heroClass || 'phantom';
+        pWpns[myPid] = playerWeaponsRef.current[myPid] || 'warrior_greatsword';
+        pCos[myPid] = soulsProfileRef.current.equippedCosmetic;
+        pFx[myPid] = soulsProfileRef.current.equippedSkillEffect;
+
+        const map: Record<number, PvpPlayerStanding> = {};
+        msg.participants.forEach((pt) => {
+          map[pt.playerId] = { ...pt };
+        });
+        pvpStandingsRef.current = map;
+
+        const rt = createInitialGameRuntime({
+          difficulty: msg.difficulty,
+          mode: 'pvp',
+          numPlayers: 1,
+          isOnlineCampaign: true,
+          isLocalCoop: false,
+          activePlayerIds: [myPid],
+          localPlayerId: myPid,
+          playerColors: pCols,
+          playerClasses: pCls,
+          playerWeapons: pWpns,
+          playerNames: pNames,
+          playerCosmetics: pCos,
+          playerSkillEffects: pFx,
+          pvpSeed: msg.seed,
+          pvpDuration: msg.durationSeconds,
+          pvpParticipants: msg.participants,
+          cheats: DEFAULT_CHEATS,
+        });
+        rt.pingByPlayer = pingByPlayerRef.current;
+        runtimeRef.current = rt;
+        keysRef.current = {};
+        touchInputRef.current = { x: 0, y: 0, dash: false, ability: false, skill2: false, skill3: false, skill4: false };
+        setBoonDraftState(null);
+        setTransitionTarget(null);
+        setRunSummary(null);
+        setPausedBy(undefined);
+        setDisconnectModal(null);
+        setActiveChestId(null);
+        activeChestIdRef.current = null;
+        prevNearbyChestOpenedRef.current = {};
+        setExtractedLootSold(false);
+        setHud(extractHudSnapshot(rt));
+        setScreen('PLAYING');
+      } else if (msg.type === 'pvp_standings') {
+        const rt = runtimeRef.current;
+        if (rt && rt.mode === 'pvp') {
+          rt.pvpTimeRemaining = msg.timeRemaining;
+          const myStanding = buildLocalPvpStanding(rt);
+          const merged = msg.standings.map((s) =>
+            s.playerId === myStanding.playerId && !msg.ended ? { ...s, ...myStanding } : s
+          );
+          merged.sort((a, b) => b.points - a.points || b.kills - a.kills);
+          if (rt.pvpState) {
+            rt.pvpState = {
+              ...rt.pvpState,
+              timeRemaining: Math.ceil(msg.timeRemaining),
+              localPoints: myStanding.points,
+              standings: merged,
+            };
+          }
+          if (msg.ended && msg.summary && !pvpEndBroadcastedRef.current) {
+            pvpEndBroadcastedRef.current = true;
+            rt.pvpMatchEnded = true;
+            soundEngine.stopMusic();
+            const myPid = localPlayerIdRef.current;
+            const won = msg.summary.pvpWinnerId ? msg.summary.pvpWinnerId === myPid : false;
+            if (won) soundEngine.playVictory();
+            else soundEngine.playLose();
+            const localRecs = buildPlayerMatchRecords(rt);
+            const guestSummary: RunSummary = {
+              ...msg.summary,
+              victory: won,
+              score: myStanding.points,
+              kills: myStanding.kills,
+              playerRecords:
+                msg.summary.playerRecords && msg.summary.playerRecords.length > 0
+                  ? [...localRecs, ...msg.summary.playerRecords.filter((r) => r.playerId !== myPid)]
+                  : localRecs,
+            };
+            if (!runRewardedRef.current) {
+              runRewardedRef.current = true;
+              const earned = Math.max(
+                0,
+                Math.round(
+                  computeRunSoulsAward({
+                    difficulty: rt.difficulty,
+                    mode: 'pvp',
+                    bossesDefeated: rt.bossesDefeatedCount,
+                    score: myStanding.points,
+                    kills: rt.kills,
+                    grazes: rt.grazes,
+                    maxCombo: rt.maxCombo,
+                    roomDepth: rt.roomDepth,
+                    victory: won,
+                    cheated: false,
+                  }).totalSouls
+                )
+              );
+              guestSummary.soulsEarned = earned;
+              if (earned > 0) {
+                const cur = soulsProfileRef.current;
+                handleUpdateSoulsProfile({
+                  ...cur,
+                  souls: cur.souls + earned,
+                  totalRuns: cur.totalRuns + 1,
+                });
+              }
+            }
+            setExtractedLootSold(false);
+            setActiveChestId(null);
+            activeChestIdRef.current = null;
+            setRunSummary(guestSummary);
+            setScreen(won ? 'VICTORY' : 'GAME_OVER');
+          }
+        }
       } else if (msg.type === 'optimize_progress') {
         clearOptimizeTimers();
         if (msg.active) {
@@ -2199,7 +2509,13 @@ export default function App() {
     setLocalPlayerId(1);
     setLocalReady(false);
 
-    const maxP = modeRef.current === 'campaign' || modeRef.current === 'teamwork_practice' || modeRef.current === 'boss_rush' ? 5 : 2;
+    const maxP =
+      modeRef.current === 'campaign' ||
+      modeRef.current === 'teamwork_practice' ||
+      modeRef.current === 'boss_rush' ||
+      modeRef.current === 'pvp'
+        ? 5
+        : 2;
     const session = new OnlineSession(
       'host',
       code,
@@ -2249,6 +2565,20 @@ export default function App() {
             setDisconnectModal(null);
             setHud(extractHudSnapshot(rt));
             if (curSession) {
+              if (rt.mode === 'pvp') {
+                curSession.send(
+                  {
+                    type: 'pvp_start',
+                    seed: rt.pvpSeed || 123456,
+                    durationSeconds: Math.max(10, Math.ceil(rt.pvpTimeRemaining || 180)),
+                    difficulty: rt.difficulty,
+                    participants: rt.pvpState?.standings || Object.values(pvpStandingsRef.current),
+                  },
+                  playerId,
+                  true
+                );
+                return;
+              }
               curSession.send(
                 {
                   type: 'screen',
@@ -2543,7 +2873,8 @@ export default function App() {
       screen !== 'INTRO' &&
       screen !== 'TITLE_MENU';
     if (isHostActive) {
-      const maxPlayers = mode === 'campaign' || mode === 'teamwork_practice' || mode === 'boss_rush' ? 5 : 2;
+      const maxPlayers =
+        mode === 'campaign' || mode === 'teamwork_practice' || mode === 'boss_rush' || mode === 'pvp' ? 5 : 2;
       dir.publishRoom({
         code: roomCode,
         hostName: localPlayerName || 'Host',
@@ -2650,22 +2981,26 @@ export default function App() {
           return;
         }
         if (screenRef.current === 'PLAYING') {
-          if (activeOnlineRoleRef.current === 'guest') {
+          if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
             onlineSessionRef.current?.send({ type: 'cmd', action: 'pause' });
           } else {
-            setPausedBy(activeOnlineRoleRef.current === 'host' ? 1 : undefined);
+            setPausedBy(activeOnlineRoleRef.current === 'host' && runtimeRef.current?.mode !== 'pvp' ? 1 : undefined);
             setScreen('PAUSED');
-            broadcastScreenMessage({ type: 'screen', screen: 'PAUSED', pausedBy: 1 });
+            if (runtimeRef.current?.mode !== 'pvp') {
+              broadcastScreenMessage({ type: 'screen', screen: 'PAUSED', pausedBy: 1 });
+            }
           }
           return;
         }
         if (screenRef.current === 'PAUSED') {
-          if (activeOnlineRoleRef.current === 'guest') {
+          if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
             onlineSessionRef.current?.send({ type: 'cmd', action: 'resume' });
           } else {
             setPausedBy(undefined);
             setScreen('PLAYING');
-            broadcastScreenMessage({ type: 'screen', screen: 'PLAYING' });
+            if (runtimeRef.current?.mode !== 'pvp') {
+              broadcastScreenMessage({ type: 'screen', screen: 'PLAYING' });
+            }
           }
           return;
         }
@@ -2748,6 +3083,7 @@ export default function App() {
           e.preventDefault();
           soundEngine.playUiClick();
           setLocalModalPid(myPid);
+          localModalPidRef.current = myPid;
           const cid = me.nearbyChestId;
           if (activeChestIdRef.current === cid) {
             setActiveChestId(null);
@@ -2755,14 +3091,14 @@ export default function App() {
           } else {
             setActiveChestId(cid);
             activeChestIdRef.current = cid;
-            if (activeOnlineRoleRef.current === 'guest') {
+            if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
               onlineSessionRef.current?.send({ type: 'cmd', action: 'open_chest', chestId: cid });
             } else {
               const rt = runtimeRef.current;
-              const pTarget = rt?.players.find((pl) => pl.id === myPid) || rt?.players.find((pl) => pl.id === 1);
+              const pTarget = rt?.players.find((pl) => pl.id === myPid) || rt?.players.find((pl) => pl.state !== 'spectator') || rt?.players[0];
               if (rt && pTarget && openChestById(rt, pTarget, cid)) {
                 setHud(extractHudSnapshot(rt));
-                if (activeOnlineRoleRef.current === 'host' && onlineSessionRef.current?.isConnected()) {
+                if (activeOnlineRoleRef.current === 'host' && rt.mode !== 'pvp' && onlineSessionRef.current?.isConnected()) {
                   const sfx = pendingSfxRef.current.splice(0);
                   onlineSessionRef.current.send({
                     type: 'sync',
@@ -2888,7 +3224,7 @@ export default function App() {
       const ctx = canvas ? canvas.getContext('2d') : null;
       const role = activeOnlineRoleRef.current;
 
-      if (role === 'guest') {
+      if (role === 'guest' && runtimeRef.current?.mode !== 'pvp') {
         // Guest thin-client: stream inputs immediately & run 60/120fps client prediction + interpolation
         const uiModalOpen =
           showControlsModal ||
@@ -3036,12 +3372,13 @@ export default function App() {
               !hostModalOpen && mobileSkillAimRef.current && !mobileSkillAimRef.current.canceling
                 ? mobileSkillAimRef.current.angle
                 : undefined;
+            const simPid: PlayerId = role === 'guest' ? localPlayerIdRef.current : 1;
             const localAimAngle =
               !hostModalOpen
                 ? castPulse?.aimAngle ??
                   activeDragAim ??
                   (hudSettingsRef.current.mouseAiming
-                    ? computeMouseAimAngle(canvas, rt, 1 as PlayerId, mouseClientRef.current, hudSettingsRef.current)
+                    ? computeMouseAimAngle(canvas, rt, simPid, mouseClientRef.current, hudSettingsRef.current)
                     : undefined)
                 : undefined;
             stepGame(
@@ -3066,7 +3403,39 @@ export default function App() {
               skipBossIntro(rt);
             }
 
-            if (rt.isOnlineCampaign && role === 'host') {
+            if (rt.mode === 'pvp' && (role === 'host' || role === 'guest')) {
+              const myStanding = buildLocalPvpStanding(rt);
+              pvpStandingsRef.current[myStanding.playerId] = myStanding;
+              if (role === 'host' && rt.pvpState) {
+                const sorted = Object.values(pvpStandingsRef.current).sort(
+                  (a, b) => b.points - a.points || b.kills - a.kills
+                );
+                rt.pvpState = {
+                  ...rt.pvpState,
+                  timeRemaining: Math.ceil(rt.pvpTimeRemaining || 0),
+                  localPoints: myStanding.points,
+                  standings: sorted,
+                };
+              }
+              if (now - lastPvpSyncSentRef.current >= 320 && onlineSessionRef.current?.isConnected()) {
+                lastPvpSyncSentRef.current = now;
+                if (role === 'guest') {
+                  onlineSessionRef.current.send({ type: 'pvp_update', standing: myStanding });
+                } else if (role === 'host' && rt.pvpState) {
+                  onlineSessionRef.current.send({
+                    type: 'pvp_standings',
+                    timeRemaining: Math.max(0, rt.pvpTimeRemaining || 0),
+                    standings: rt.pvpState.standings,
+                  });
+                }
+              }
+              if (role === 'host' && (rt.pvpTimeRemaining ?? 180) <= 0 && !rt.pvpMatchEnded) {
+                rt.pvpMatchEnded = true;
+                rt.pendingEvent = { type: 'VICTORY' };
+              }
+            }
+
+            if (rt.isOnlineCampaign && rt.mode !== 'pvp' && role === 'host') {
               const sig = `${rt.floorNumber}_${rt.loopLevel}_${rt.bossesDefeatedCount}_${rt.roomDepth}`;
               if (sig !== lastSavedCheckpointSigRef.current) {
                 lastSavedCheckpointSigRef.current = sig;
@@ -3080,7 +3449,7 @@ export default function App() {
               rt.pendingEvent = null;
               setHud(extractHudSnapshot(rt));
 
-              if (role === 'host' && onlineSessionRef.current?.isConnected()) {
+              if (role === 'host' && rt.mode !== 'pvp' && onlineSessionRef.current?.isConnected()) {
                 const sfx = pendingSfxRef.current.splice(0);
                 onlineSessionRef.current.send({
                   type: 'sync',
@@ -3121,7 +3490,7 @@ export default function App() {
                 setHud(extractHudSnapshot(rt));
               }
 
-              if (role === 'host' && onlineSessionRef.current?.isConnected()) {
+              if (role === 'host' && rt.mode !== 'pvp' && onlineSessionRef.current?.isConnected()) {
                 if (rt.isOnlineCampaign && rt.floorMapRev !== hostSentFloorRevRef.current) {
                   const fm = buildFloorMapSnapshot(rt);
                   if (fm) {
@@ -3168,13 +3537,14 @@ export default function App() {
                 }
               }
             }
-          } else if (role === 'host' && pendingSfxRef.current.length > 0 && onlineSessionRef.current?.isConnected()) {
+          } else if (role === 'host' && rt.mode !== 'pvp' && pendingSfxRef.current.length > 0 && onlineSessionRef.current?.isConnected()) {
             const events = pendingSfxRef.current.splice(0);
             onlineSessionRef.current.send({ type: 'sfx', events });
           }
 
           if (ctx) {
-            const viewerId = coopModeRef.current === 'local' ? undefined : (1 as PlayerId);
+            const simPid: PlayerId = role === 'guest' ? localPlayerIdRef.current : 1;
+            const viewerId = coopModeRef.current === 'local' ? undefined : simPid;
             renderGame(ctx, rt, viewerId, hudSettingsRef.current, mobileSkillAimRef.current);
           }
         }
@@ -3303,29 +3673,45 @@ export default function App() {
   );
 
   const handleUsePotion = useCallback(() => {
-    if (activeOnlineRoleRef.current === 'guest') {
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
       onlineSessionRef.current?.send({ type: 'cmd', action: 'use_potion' });
       return;
     }
     const rt = runtimeRef.current;
     if (!rt) return;
     const targetPid: PlayerId =
-      coopModeRef.current === 'local' && showInventoryModalRef.current ? localModalPidRef.current : 1;
-    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
-    if (pTarget && usePlayerPotion(rt, pTarget)) {
+      activeOnlineRoleRef.current === 'guest'
+        ? localPlayerIdRef.current
+        : coopModeRef.current === 'local' && showInventoryModalRef.current
+        ? localModalPidRef.current
+        : 1;
+    const pTarget =
+      rt.players.find((pl) => pl.id === targetPid) ||
+      rt.players.find((pl) => pl.state !== 'spectator') ||
+      rt.players[0];
+    if (pTarget) {
+      usePlayerPotion(rt, pTarget);
       setHud(extractHudSnapshot(rt));
     }
   }, []);
 
   const handleDropWeapon = useCallback(() => {
-    if (activeOnlineRoleRef.current === 'guest') {
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
       onlineSessionRef.current?.send({ type: 'cmd', action: 'drop_weapon' });
       return;
     }
     const rt = runtimeRef.current;
     if (!rt) return;
-    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
-    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    const targetPid: PlayerId =
+      activeOnlineRoleRef.current === 'guest'
+        ? localPlayerIdRef.current
+        : coopModeRef.current === 'local'
+        ? localModalPidRef.current
+        : 1;
+    const pTarget =
+      rt.players.find((pl) => pl.id === targetPid) ||
+      rt.players.find((pl) => pl.state !== 'spectator') ||
+      rt.players[0];
     if (pTarget) {
       dropEquippedWeapon(rt, pTarget);
       setHud(extractHudSnapshot(rt));
@@ -3333,42 +3719,66 @@ export default function App() {
   }, []);
 
   const handleUseScroll = useCallback((scrollId: number) => {
-    if (activeOnlineRoleRef.current === 'guest') {
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
       onlineSessionRef.current?.send({ type: 'cmd', action: 'use_scroll', scrollId });
       return;
     }
     const rt = runtimeRef.current;
     if (!rt) return;
-    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
-    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    const targetPid: PlayerId =
+      activeOnlineRoleRef.current === 'guest'
+        ? localPlayerIdRef.current
+        : coopModeRef.current === 'local'
+        ? localModalPidRef.current
+        : 1;
+    const pTarget =
+      rt.players.find((pl) => pl.id === targetPid) ||
+      rt.players.find((pl) => pl.state !== 'spectator') ||
+      rt.players[0];
     if (pTarget && useBagScroll(rt, pTarget, scrollId)) {
       setHud(extractHudSnapshot(rt));
     }
   }, []);
 
   const handleDropScroll = useCallback((scrollId: number, dropAll = false) => {
-    if (activeOnlineRoleRef.current === 'guest') {
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
       onlineSessionRef.current?.send({ type: 'cmd', action: 'drop_scroll', scrollId, dropAll });
       return;
     }
     const rt = runtimeRef.current;
     if (!rt) return;
-    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
-    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    const targetPid: PlayerId =
+      activeOnlineRoleRef.current === 'guest'
+        ? localPlayerIdRef.current
+        : coopModeRef.current === 'local'
+        ? localModalPidRef.current
+        : 1;
+    const pTarget =
+      rt.players.find((pl) => pl.id === targetPid) ||
+      rt.players.find((pl) => pl.state !== 'spectator') ||
+      rt.players[0];
     if (pTarget && dropBagScroll(rt, pTarget, scrollId, dropAll)) {
       setHud(extractHudSnapshot(rt));
     }
   }, []);
 
   const handleBuyShopItem = useCallback((itemId: number) => {
-    if (activeOnlineRoleRef.current === 'guest') {
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
       onlineSessionRef.current?.send({ type: 'cmd', action: 'buy_shop_item', itemId });
       return;
     }
     const rt = runtimeRef.current;
     if (!rt) return;
-    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
-    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    const targetPid: PlayerId =
+      activeOnlineRoleRef.current === 'guest'
+        ? localPlayerIdRef.current
+        : coopModeRef.current === 'local'
+        ? localModalPidRef.current
+        : 1;
+    const pTarget =
+      rt.players.find((pl) => pl.id === targetPid) ||
+      rt.players.find((pl) => pl.state !== 'spectator') ||
+      rt.players[0];
     if (pTarget && purchaseShopItemById(rt, pTarget, itemId)) {
       setHud(extractHudSnapshot(rt));
     }
@@ -3376,7 +3786,9 @@ export default function App() {
 
   const handleOpenInventory = useCallback(() => {
     keysRef.current = {};
-    setLocalModalPid(1);
+    const targetPid: PlayerId = activeOnlineRoleRef.current === 'guest' ? localPlayerIdRef.current : 1;
+    setLocalModalPid(targetPid);
+    localModalPidRef.current = targetPid;
     setShowShopModal(false);
     setActiveChestId(null);
     activeChestIdRef.current = null;
@@ -3388,9 +3800,14 @@ export default function App() {
     const curHud = hudRef.current;
     if (coopModeRef.current === 'local' && curHud?.players) {
       const nearPl = curHud.players.find((pl) => pl.nearMerchant);
-      if (nearPl) setLocalModalPid(nearPl.id);
+      if (nearPl) {
+        setLocalModalPid(nearPl.id);
+        localModalPidRef.current = nearPl.id;
+      }
     } else {
-      setLocalModalPid(1);
+      const targetPid: PlayerId = activeOnlineRoleRef.current === 'guest' ? localPlayerIdRef.current : 1;
+      setLocalModalPid(targetPid);
+      localModalPidRef.current = targetPid;
     }
     setShowInventoryModal(false);
     setActiveChestId(null);
@@ -3404,17 +3821,25 @@ export default function App() {
     setShowShopModal(false);
     setActiveChestId(chestId);
     activeChestIdRef.current = chestId;
-    if (activeOnlineRoleRef.current === 'guest') {
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
       onlineSessionRef.current?.send({ type: 'cmd', action: 'open_chest', chestId });
       return;
     }
     const rt = runtimeRef.current;
     if (!rt) return;
-    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
-    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    const targetPid: PlayerId =
+      activeOnlineRoleRef.current === 'guest'
+        ? localPlayerIdRef.current
+        : coopModeRef.current === 'local'
+        ? localModalPidRef.current
+        : 1;
+    const pTarget =
+      rt.players.find((pl) => pl.id === targetPid) ||
+      rt.players.find((pl) => pl.state !== 'spectator') ||
+      rt.players[0];
     if (pTarget && openChestById(rt, pTarget, chestId)) {
       setHud(extractHudSnapshot(rt));
-      if (activeOnlineRoleRef.current === 'host' && onlineSessionRef.current?.isConnected()) {
+      if (activeOnlineRoleRef.current === 'host' && rt.mode !== 'pvp' && onlineSessionRef.current?.isConnected()) {
         const sfx = pendingSfxRef.current.splice(0);
         onlineSessionRef.current.send({
           type: 'sync',
@@ -3428,7 +3853,7 @@ export default function App() {
   const handleClaimChestEntry = useCallback((entryId: number, swapDropLootUid?: number) => {
     const cid = activeChestIdRef.current;
     if (cid === null) return;
-    if (activeOnlineRoleRef.current === 'guest') {
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
       onlineSessionRef.current?.send({
         type: 'cmd',
         action: 'claim_chest_entry',
@@ -3440,12 +3865,20 @@ export default function App() {
     }
     const rt = runtimeRef.current;
     if (!rt) return;
-    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
-    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    const targetPid: PlayerId =
+      activeOnlineRoleRef.current === 'guest'
+        ? localPlayerIdRef.current
+        : coopModeRef.current === 'local'
+        ? localModalPidRef.current
+        : 1;
+    const pTarget =
+      rt.players.find((pl) => pl.id === targetPid) ||
+      rt.players.find((pl) => pl.state !== 'spectator') ||
+      rt.players[0];
     if (pTarget) {
       claimChestEntry(rt, pTarget, cid, entryId, swapDropLootUid);
       setHud(extractHudSnapshot(rt));
-      if (activeOnlineRoleRef.current === 'host' && onlineSessionRef.current?.isConnected()) {
+      if (activeOnlineRoleRef.current === 'host' && rt.mode !== 'pvp' && onlineSessionRef.current?.isConnected()) {
         const sfx = pendingSfxRef.current.splice(0);
         onlineSessionRef.current.send({
           type: 'sync',
@@ -3457,28 +3890,44 @@ export default function App() {
   }, []);
 
   const handleDropLoot = useCallback((lootUid: number, dropAll = false) => {
-    if (activeOnlineRoleRef.current === 'guest') {
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
       onlineSessionRef.current?.send({ type: 'cmd', action: 'drop_loot', lootUid, dropAll });
       return;
     }
     const rt = runtimeRef.current;
     if (!rt) return;
-    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
-    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    const targetPid: PlayerId =
+      activeOnlineRoleRef.current === 'guest'
+        ? localPlayerIdRef.current
+        : coopModeRef.current === 'local'
+        ? localModalPidRef.current
+        : 1;
+    const pTarget =
+      rt.players.find((pl) => pl.id === targetPid) ||
+      rt.players.find((pl) => pl.state !== 'spectator') ||
+      rt.players[0];
     if (pTarget && dropBagLoot(rt, pTarget, lootUid, dropAll)) {
       setHud(extractHudSnapshot(rt));
     }
   }, []);
 
   const handleDropRecallRelic = useCallback(() => {
-    if (activeOnlineRoleRef.current === 'guest') {
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
       onlineSessionRef.current?.send({ type: 'cmd', action: 'drop_recall_relic' });
       return;
     }
     const rt = runtimeRef.current;
     if (!rt) return;
-    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
-    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    const targetPid: PlayerId =
+      activeOnlineRoleRef.current === 'guest'
+        ? localPlayerIdRef.current
+        : coopModeRef.current === 'local'
+        ? localModalPidRef.current
+        : 1;
+    const pTarget =
+      rt.players.find((pl) => pl.id === targetPid) ||
+      rt.players.find((pl) => pl.state !== 'spectator') ||
+      rt.players[0];
     if (pTarget && dropRecallRelic(rt, pTarget)) {
       setHud(extractHudSnapshot(rt));
     }
@@ -3486,17 +3935,25 @@ export default function App() {
 
   const handleStartRecallVote = useCallback(() => {
     setShowInventoryModal(false);
-    if (activeOnlineRoleRef.current === 'guest') {
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
       onlineSessionRef.current?.send({ type: 'cmd', action: 'start_recall_vote' });
       return;
     }
     const rt = runtimeRef.current;
     if (!rt) return;
-    const targetPid: PlayerId = coopModeRef.current === 'local' ? localModalPidRef.current : 1;
-    const pTarget = rt.players.find((pl) => pl.id === targetPid) || rt.players.find((pl) => pl.id === 1);
+    const targetPid: PlayerId =
+      activeOnlineRoleRef.current === 'guest'
+        ? localPlayerIdRef.current
+        : coopModeRef.current === 'local'
+        ? localModalPidRef.current
+        : 1;
+    const pTarget =
+      rt.players.find((pl) => pl.id === targetPid) ||
+      rt.players.find((pl) => pl.state !== 'spectator') ||
+      rt.players[0];
     if (pTarget && initiateRecallVote(rt, pTarget)) {
       setHud(extractHudSnapshot(rt));
-      if (activeOnlineRoleRef.current === 'host' && onlineSessionRef.current?.isConnected()) {
+      if (activeOnlineRoleRef.current === 'host' && rt.mode !== 'pvp' && onlineSessionRef.current?.isConnected()) {
         const sfx = pendingSfxRef.current.splice(0);
         onlineSessionRef.current.send({
           type: 'sync',
@@ -3848,6 +4305,18 @@ export default function App() {
           : guestLobbyRoster
         : [];
 
+    const heroSetupCosmetics: Record<number, CosmeticId | null> = {};
+    const heroSetupEffects: Record<number, SkillEffectId | null> = {};
+    const mySetupPid: PlayerId = coopMode === 'online' && onlineLobbyRole === 'guest' ? localPlayerId : 1;
+    heroSetupCosmetics[mySetupPid] = soulsProfile.equippedCosmetic;
+    heroSetupEffects[mySetupPid] = soulsProfile.equippedSkillEffect;
+    hostRoster.forEach((r) => {
+      if (r.id !== mySetupPid) {
+        if (r.cosmeticId !== undefined) heroSetupCosmetics[r.id] = r.cosmeticId;
+        if (r.skillEffectId !== undefined) heroSetupEffects[r.id] = r.skillEffectId;
+      }
+    });
+
     return (
       <>
         <HeroSetup
@@ -3886,6 +4355,8 @@ export default function App() {
           onSelectClass={(pid, cls) => setPlayerClasses((prev) => ({ ...prev, [pid]: cls }))}
           playerWeapons={playerWeapons}
           onSelectWeapon={(pid, wpn) => setPlayerWeapons((prev) => ({ ...prev, [pid]: wpn }))}
+          playerCosmetics={heroSetupCosmetics}
+          playerSkillEffects={heroSetupEffects}
           localPlayerName={localPlayerName}
           onChangeLocalPlayerName={handleSavePlayerName}
           p2LocalName={p2LocalName}
@@ -3956,6 +4427,8 @@ export default function App() {
           isMuted={isMuted}
           isFullscreen={isFullscreen}
           showTouchControls={showTouchControls}
+          mobileCustomizerOpen={mobileCustomizerOpen}
+          onSetMobileCustomizerOpen={setMobileCustomizerOpen}
           hudSettings={hudSettings}
           onChangeHudSettings={handleChangeHudSettings}
           resetPartyPosSignal={partyResetSignal}
@@ -3964,21 +4437,26 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onPause={() => {
             touchInputRef.current = { x: 0, y: 0, dash: false, ability: false, skill2: false, skill3: false, skill4: false };
-            if (activeOnlineRole === 'guest') {
+            if (activeOnlineRole === 'guest' && runtimeRef.current?.mode !== 'pvp') {
               onlineSessionRef.current?.send({
                 type: 'cmd',
                 action: screen === 'PAUSED' ? 'resume' : 'pause',
               });
             } else {
               const nextScreen: AppScreen = screen === 'PAUSED' ? 'PLAYING' : 'PAUSED';
-              const nextPausedBy = nextScreen === 'PAUSED' && activeOnlineRole === 'host' ? 1 : undefined;
+              const nextPausedBy =
+                nextScreen === 'PAUSED' && activeOnlineRole === 'host' && runtimeRef.current?.mode !== 'pvp'
+                  ? 1
+                  : undefined;
               setPausedBy(nextPausedBy);
               setScreen(nextScreen);
-              broadcastScreenMessage({
-                type: 'screen',
-                screen: nextScreen,
-                pausedBy: nextPausedBy,
-              });
+              if (runtimeRef.current?.mode !== 'pvp') {
+                broadcastScreenMessage({
+                  type: 'screen',
+                  screen: nextScreen,
+                  pausedBy: nextPausedBy,
+                });
+              }
             }
           }}
           onOpenControls={() => setShowControlsModal(true)}
@@ -4095,12 +4573,14 @@ export default function App() {
           onToggleFullscreen={handleToggleFullscreen}
           onToggleTouchControls={handleToggleTouchControls}
           onResume={() => {
-            if (activeOnlineRole === 'guest') {
+            if (activeOnlineRole === 'guest' && runtimeRef.current?.mode !== 'pvp') {
               onlineSessionRef.current?.send({ type: 'cmd', action: 'resume' });
             } else {
               setPausedBy(undefined);
               setScreen('PLAYING');
-              broadcastScreenMessage({ type: 'screen', screen: 'PLAYING' });
+              if (runtimeRef.current?.mode !== 'pvp') {
+                broadcastScreenMessage({ type: 'screen', screen: 'PLAYING' });
+              }
             }
           }}
           onControls={() => setShowControlsModal(true)}
@@ -4122,6 +4602,12 @@ export default function App() {
           onResetPartyPos={handleResetPartyPos}
           showTouchControls={showTouchControls}
           onToggleTouchControls={handleToggleTouchControls}
+          onOpenMobileCustomizer={() => {
+            setShowControlsModal(false);
+            if (!showTouchControls) handleToggleTouchControls();
+            setScreen('PLAYING');
+            setMobileCustomizerOpen(true);
+          }}
           optimizeConnection={optimizeConnection}
           onOptimizeConnection={handleOptimizeConnection}
           onOptimizeAllConnections={handleOptimizeAllConnections}

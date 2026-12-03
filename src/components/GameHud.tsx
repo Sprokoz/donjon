@@ -35,6 +35,8 @@ import {
   Sparkles,
   Target,
   PackageOpen,
+  SlidersHorizontal,
+  Trophy,
 } from 'lucide-react';
 import {
   BOONS_CATALOG,
@@ -56,6 +58,7 @@ import {
   HudSettings,
   HudSnapshot,
   MAX_INVENTORY_SLOTS,
+  MobileLayoutSettings,
   MobileSkillAimState,
   PlayerHudState,
   PlayerId,
@@ -91,6 +94,8 @@ interface GameHudProps {
   isMuted: boolean;
   isFullscreen: boolean;
   showTouchControls: boolean;
+  mobileCustomizerOpen?: boolean;
+  onSetMobileCustomizerOpen?: (open: boolean) => void;
   hudSettings?: HudSettings;
   onChangeHudSettings?: (next: HudSettings) => void;
   resetPartyPosSignal?: number;
@@ -599,6 +604,8 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
   isMuted,
   isFullscreen,
   showTouchControls,
+  mobileCustomizerOpen: externalMobileCustomizerOpen,
+  onSetMobileCustomizerOpen,
   hudSettings: externalHudSettings,
   onChangeHudSettings,
   resetPartyPosSignal,
@@ -629,6 +636,16 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
   children,
 }) => {
   const [isLandscapeMobile, setIsLandscapeMobile] = useState(false);
+  const [internalCustomizerOpen, setInternalCustomizerOpen] = useState(false);
+  const mobileCustomizerOpen =
+    externalMobileCustomizerOpen !== undefined ? externalMobileCustomizerOpen : internalCustomizerOpen;
+  const setMobileCustomizerOpen = useCallback(
+    (open: boolean) => {
+      if (onSetMobileCustomizerOpen) onSetMobileCustomizerOpen(open);
+      else setInternalCustomizerOpen(open);
+    },
+    [onSetMobileCustomizerOpen]
+  );
   const [fallbackHudSettings, setFallbackHudSettings] = useState<HudSettings>(DEFAULT_HUD_SETTINGS);
   const hudSettings = externalHudSettings || fallbackHudSettings;
   const hudSettingsRef = useRef(hudSettings);
@@ -1118,6 +1135,27 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
               <span className="hidden md:inline">HUD / Keys</span>
             </button>
 
+            {showTouchControls && (
+              <button
+                type="button"
+                onClick={() => setMobileCustomizerOpen(!mobileCustomizerOpen)}
+                className={`rounded border cursor-pointer flex items-center gap-1 justify-center ${
+                  isMobileHud ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1 text-[11px]'
+                } ${
+                  mobileCustomizerOpen
+                    ? 'bg-cyan-600/85 border-cyan-300 text-white'
+                    : isMobileHud
+                    ? 'bg-black/25 border-white/15 text-cyan-200'
+                    : 'bg-stone-900 border-stone-700 text-cyan-300 hover:border-cyan-500/60'
+                }`}
+                title="Customize / Remap Touch Buttons"
+                aria-label="Customize Touch Controls Layout"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Layout</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onToggleTouchControls}
@@ -1312,6 +1350,58 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
                 ? 'Hallways Open'
                 : `${hud.waveText} · ${hud.enemiesRemaining} Left`}
             </span>
+          </div>
+        )}
+
+        {/* PvP Live Race Standings & Countdown Timer */}
+        {hud.mode === 'pvp' && hud.pvpState && (
+          <div
+            className={`w-full max-w-[740px] rounded-md border border-amber-500/45 bg-black/60 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 [text-shadow:0_1px_3px_rgba(0,0,0,0.95)] ${
+              isMobileHud ? 'max-w-[380px] text-[9px] py-1' : 'text-[11px]'
+            }`}
+          >
+            <div className="flex items-center gap-2 shrink-0">
+              <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="font-souls font-bold text-amber-200 tracking-wider">PVP RACE</span>
+              <span
+                className={`px-2 py-0.5 rounded font-mono-num font-extrabold tabular-nums border ${
+                  hud.pvpState.timeRemaining <= 20
+                    ? 'bg-red-950/80 border-red-400 text-red-200 animate-pulse'
+                    : 'bg-black/60 border-white/15 text-white'
+                }`}
+              >
+                {formatDuration(hud.pvpState.timeRemaining)}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0 justify-end">
+              {hud.pvpState.standings.slice(0, 5).map((st, idx) => {
+                const isMe = st.playerId === localPlayer.id;
+                return (
+                  <div
+                    key={st.playerId}
+                    className={`px-2 py-0.5 rounded border font-mono-num flex items-center gap-1.5 tabular-nums ${
+                      isMe
+                        ? 'bg-amber-950/60 border-amber-400/80 text-amber-100'
+                        : 'bg-black/55 border-white/15 text-stone-200'
+                    }`}
+                  >
+                    <span className={`font-extrabold ${idx === 0 ? 'text-amber-300' : 'text-stone-400'}`}>
+                      #{idx + 1}
+                    </span>
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: st.color }}
+                    />
+                    <span className="truncate max-w-[68px] font-bold">
+                      {isMe ? 'YOU' : st.isBot ? `AI ${st.name}` : st.name}
+                    </span>
+                    <span className="text-cyan-300 text-[9px]">F{st.floorNumber}</span>
+                    <span className="text-amber-300 font-extrabold">{st.points.toLocaleString()}</span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -1647,7 +1737,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
       )}
 
       {/* ── BOXLESS TRANSPARENT DRAGGABLE & COLLAPSIBLE PARTY HEALTH OVERLAY ────────── */}
-      {hudSettings.showPartyHealth && (
+      {hudSettings.showPartyHealth && hud.mode !== 'pvp' && (
         <div
           ref={partyCardRef}
           className={`fixed z-35 bg-transparent border-0 shadow-none ${
@@ -1762,6 +1852,10 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
           isOnlineCampaign={usesWeapons}
           compact={isLandscapeMobile}
           showSkipIntro={hud.isBossLevel && hud.bossState === 'comic_intro'}
+          mobileLayout={hudSettings.mobileLayout}
+          onChangeMobileLayout={(next: MobileLayoutSettings) => updateHudSettings({ mobileLayout: next })}
+          customizing={mobileCustomizerOpen}
+          onSetCustomizing={setMobileCustomizerOpen}
           onMoveChange={onTouchMove}
           onDashChange={onTouchDash}
           onAbilityChange={onTouchAbility}

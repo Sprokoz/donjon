@@ -47,7 +47,10 @@ import {
   Particle,
   Player,
   PlayerId,
+  PlayerMatchStats,
   PlayerProjectile,
+  PvpHudState,
+  PvpPlayerStanding,
   RelicDrop,
   RoomKind,
   RunSummary,
@@ -210,6 +213,7 @@ export interface SyncedPlayer {
   assassinUltCharges: number;
   assassinUltTimer: number;
   nearbyChestId: number | null;
+  stats?: PlayerMatchStats;
 }
 
 export interface SyncedRuntimeSnapshot {
@@ -314,6 +318,7 @@ export interface SyncedRuntimeSnapshot {
   p1SafeZone: GameRuntime['p1SafeZone'];
   p2SafeZone: GameRuntime['p2SafeZone'];
   cheatsUsed: boolean;
+  pvpState?: PvpHudState | null;
 }
 
 export type OnlineMessage =
@@ -362,7 +367,10 @@ export type OnlineMessage =
   | { type: 'cmd'; action: 'trigger_practice_attack'; kind?: BossChannelKind }
   | { type: 'cmd'; action: 'switch_practice_boss'; stage: 'mechaBoss' | 'voidBoss' | 'oniBoss' | 'eclipseBoss'; variantId?: BossVariantId }
   | { type: 'optimize_progress'; active: boolean; step: string; progress: number; initiatorId?: PlayerId }
-  | { type: 'cast_vote'; choice: 'end' | 'deeper' };
+  | { type: 'cast_vote'; choice: 'end' | 'deeper' }
+  | { type: 'pvp_start'; seed: number; durationSeconds: number; difficulty: DifficultyKey; participants: PvpPlayerStanding[] }
+  | { type: 'pvp_update'; standing: PvpPlayerStanding }
+  | { type: 'pvp_standings'; timeRemaining: number; standings: PvpPlayerStanding[]; ended?: boolean; summary?: RunSummary };
 
 export function buildFloorMapSnapshot(rt: GameRuntime): FloorMapHudSnapshot | null {
   if (!rt.isOnlineCampaign) return null;
@@ -466,7 +474,7 @@ export function serializeRuntimeForSync(
       lockTimer: r2(ld.lockTimer),
       lootItem: ld.lootItem ? { ...ld.lootItem } : undefined,
     })),
-    coinBursts: rt.coinBursts.map((cb) => ({
+    coinBursts: rt.coinBursts.slice(-6).map((cb) => ({
       id: cb.id,
       x: r0(cb.x),
       y: r0(cb.y),
@@ -624,8 +632,9 @@ export function serializeRuntimeForSync(
       assassinUltCharges: p.assassinUltCharges || 0,
       assassinUltTimer: r2(p.assassinUltTimer || 0),
       nearbyChestId: p.nearbyChestId ?? null,
+      stats: p.stats ? { ...p.stats } : undefined,
     })),
-    playerProjectiles: (heavyBossLoad ? rt.playerProjectiles.slice(-18) : rt.playerProjectiles).map((pp) => ({
+    playerProjectiles: rt.playerProjectiles.slice(heavyBossLoad ? -16 : -28).map((pp) => ({
       ...pp,
       x: r1(pp.x),
       y: r1(pp.y),
@@ -687,7 +696,7 @@ export function serializeRuntimeForSync(
       channelTetherPair: b.channelTetherPair ? ([...b.channelTetherPair] as [PlayerId, PlayerId]) : undefined,
       channelNodes: b.channelNodes ? b.channelNodes.map((n) => ({ ...n, x: r0(n.x), y: r0(n.y) })) : undefined,
     },
-    bossProjectiles: rt.bossProjectiles.map((bp) => ({
+    bossProjectiles: rt.bossProjectiles.slice(heavyBossLoad ? -56 : -86).map((bp) => ({
       ...bp,
       x: r0(bp.x),
       y: r0(bp.y),
@@ -834,6 +843,7 @@ export function serializeRuntimeForSync(
     p1SafeZone: { ...rt.p1SafeZone },
     p2SafeZone: { ...rt.p2SafeZone },
     cheatsUsed: rt.cheatsUsed || Object.values(rt.cheats).some(Boolean),
+    pvpState: rt.pvpState ? { ...rt.pvpState, standings: rt.pvpState.standings.map((s) => ({ ...s })) } : undefined,
   };
 }
 
@@ -966,6 +976,7 @@ function hydratePlayer(sp: SyncedPlayer, prev?: Player): Player {
     learnedSkills: learnedCopy,
     skillLevels: skillLevelsCopy,
     nearbyChestId: sp.nearbyChestId ?? null,
+    stats: sp.stats ? { ...sp.stats } : prev?.stats ? { ...prev.stats } : undefined,
     grazedIds: prev ? prev.grazedIds : new Set<number>(),
     _lastDashPressed: false,
     _lastAbilityPressed: false,
@@ -1601,7 +1612,17 @@ export function applySyncedSnapshotToGuest(
   displayRt.arenaHeight = snap.arenaHeight;
 
   const netState = getOrCreateGuestNetState(displayRt);
-  const snapElapsed = Math.max(0.016, Math.min(0.25, (now - netState.lastSnapAt) / 1000));
+  const rawGapMs = now - netState.lastSnapAt;
+  const wasStaleGap = rawGapMs > 1100;
+  if (wasStaleGap) {
+    netState.playerTargets.clear();
+    netState.enemyTargets.clear();
+    netState.bossProjTargets.clear();
+    netState.playerProjTargets.clear();
+    netState.localErrX = 0;
+    netState.localErrY = 0;
+  }
+  const snapElapsed = Math.max(0.016, Math.min(0.25, rawGapMs / 1000));
   netState.lastSnapAt = now;
   netState.targetCam = { ...snap.camera };
 
@@ -1619,7 +1640,7 @@ export function applySyncedSnapshotToGuest(
     const next = hydratePlayer(sp, prev);
     activePlayerIds.add(sp.id);
     const isLocalGuest = localPlayerId !== undefined && sp.id === localPlayerId;
-    if (prev && prev.state === next.state) {
+    if (prev && prev.state === next.state && !wasStaleGap) {
       next._lastDashPressed = prev._lastDashPressed;
       if (isLocalGuest && next.state === 'alive' && !next.sealed && !snap.introPlaying) {
         // Preserve active local predicted dash & trail seamlessly
@@ -1928,6 +1949,10 @@ interface GuestSlot {
   playerName?: string;
   pingMs: number | null;
   lastHeardAt: number;
+  lastPingSentAt: number;
+  lastCtrlSyncFallbackAt: number;
+  graceTimer: number | null;
+  explicitLeft: boolean;
 }
 
 function getBufferedAmount(conn: DataConnection | null | undefined): number {
@@ -1994,7 +2019,10 @@ export class OnlineSession {
   private syncSeq = 0;
   private lastReceivedSyncSeq = 0;
   private lastStreamHealAt = 0;
-  private lastCtrlSyncFallbackAt = 0;
+  private lastPingKeepaliveAt = 0;
+  private reconnecting = false;
+  private reconnectDeadlineAt = 0;
+  private guestRecoveryTimer: number | null = null;
 
   constructor(
     role: 'host' | 'guest',
@@ -2109,6 +2137,11 @@ export class OnlineSession {
     return true;
   }
 
+  resetSyncSeq() {
+    this.syncSeq = 0;
+    this.lastReceivedSyncSeq = 0;
+  }
+
   burstPing() {
     if (this.destroyed || this.role !== 'host') return;
     const now = performance.now();
@@ -2169,11 +2202,11 @@ export class OnlineSession {
         if (!slot.conn.open) return false;
         const hasOpenStream = Boolean(slot.streamConn?.open);
         if (msg.type === 'sync' && !hasOpenStream) {
-          // Never choke reliable ctrlConn when streamConn is closed/rebuilding; throttle tiny fallback only
-          if (getBufferedAmount(slot.conn) > 1024 || now - this.lastCtrlSyncFallbackAt < 180) {
+          // Never choke reliable ctrlConn when streamConn is rebuilding; throttle fallback per slot
+          if (getBufferedAmount(slot.conn) > 768 || now - slot.lastCtrlSyncFallbackAt < 340) {
             return false;
           }
-          this.lastCtrlSyncFallbackAt = now;
+          slot.lastCtrlSyncFallbackAt = now;
         }
         const targetConn = isStreamMsg && hasOpenStream ? slot.streamConn! : slot.conn;
         if (msg.type === 'sync' && getBufferedAmount(targetConn) > syncLimit) {
@@ -2201,7 +2234,7 @@ export class OnlineSession {
     const hasOpenStream = Boolean(this.hostStreamConn?.open);
     const targetConn = isStreamMsg && hasOpenStream ? this.hostStreamConn! : this.hostConn;
     if (!targetConn || !targetConn.open) return false;
-    const cap = hasOpenStream ? inputLimit : 1024;
+    const cap = hasOpenStream ? inputLimit : 768;
     if (!reliable && msg.type === 'input' && getBufferedAmount(targetConn) > cap) return false;
     try {
       targetConn.send(msg);
@@ -2220,6 +2253,10 @@ export class OnlineSession {
       window.clearTimeout(this.guestRetryTimer);
       this.guestRetryTimer = null;
     }
+    if (this.guestRecoveryTimer !== null) {
+      window.clearTimeout(this.guestRecoveryTimer);
+      this.guestRecoveryTimer = null;
+    }
     if (this.pingTimer !== null) {
       window.clearInterval(this.pingTimer);
       this.pingTimer = null;
@@ -2228,6 +2265,10 @@ export class OnlineSession {
 
   private evictTimedOutGuest(slotId: PlayerId, slot: GuestSlot) {
     if (this.guests.get(slotId) !== slot) return;
+    if (slot.graceTimer !== null) {
+      window.clearTimeout(slot.graceTimer);
+      slot.graceTimer = null;
+    }
     this.guests.delete(slotId);
     try {
       slot.streamConn?.close();
@@ -2268,6 +2309,50 @@ export class OnlineSession {
     this.attachGuestToHostConnection(streamConn, true);
   }
 
+  private startGuestReconnectRecovery() {
+    if (this.destroyed || this.role !== 'guest' || !this.hostWasConnected) return;
+    const now = performance.now();
+    if (!this.reconnecting) {
+      this.reconnecting = true;
+      this.reconnectDeadlineAt = now + 7500;
+    }
+    if (now >= this.reconnectDeadlineAt) {
+      this.reconnecting = false;
+      this.clearTimers();
+      this.hostWasConnected = false;
+      try {
+        this.hostStreamConn?.close();
+        this.hostConn?.close();
+      } catch {
+        // ignore
+      }
+      this.hostConn = null;
+      this.hostStreamConn = null;
+      this.callbacks.onPartnerDisconnect(1);
+      return;
+    }
+    if (this.guestRecoveryTimer !== null) return;
+    if (this.peer && !this.peer.destroyed && this.peer.disconnected) {
+      try {
+        this.peer.reconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.guestRecoveryTimer = window.setTimeout(() => {
+      this.guestRecoveryTimer = null;
+      if (this.destroyed || !this.reconnecting) return;
+      if (this.hostConn?.open) {
+        this.reconnecting = false;
+        return;
+      }
+      this.dialGuestControl();
+      if (!this.hostConn?.open) {
+        this.startGuestReconnectRecovery();
+      }
+    }, 900);
+  }
+
   private ensurePingLoop() {
     if (this.pingTimer !== null) return;
     if (this.role === 'host') {
@@ -2282,15 +2367,17 @@ export class OnlineSession {
         }
         const now = performance.now();
         for (const [slotId, slot] of Array.from(this.guests.entries())) {
-          if (now - slot.lastHeardAt > 12500) {
+          if (slot.graceTimer !== null) continue;
+          if (now - slot.lastHeardAt > 16500) {
             this.evictTimedOutGuest(slotId, slot);
             continue;
           }
-          if (slot.conn.open) {
+          if (slot.conn.open && now - slot.lastPingSentAt >= 1500) {
+            slot.lastPingSentAt = now;
             try {
               slot.conn.send({ type: 'ping', ts: now } as OnlineMessage);
             } catch {
-              this.evictTimedOutGuest(slotId, slot);
+              // Wait for graceful drop/retry instead of killing immediately
             }
           }
         }
@@ -2299,32 +2386,29 @@ export class OnlineSession {
       this.pingTimer = window.setInterval(() => {
         if (this.destroyed || !this.hostWasConnected) return;
         const now = performance.now();
-        // Auto-recover dropped unreliable stream channel mid-boss fight without breaking session
-        if (this.hostConn?.open && (!this.hostStreamConn || !this.hostStreamConn.open) && now - this.lastStreamHealAt > 2600) {
+        if (this.reconnecting) {
+          if (now >= this.reconnectDeadlineAt) {
+            this.startGuestReconnectRecovery();
+          }
+          return;
+        }
+        // Auto-recover dropped unreliable stream channel without interrupting gameplay
+        if (this.hostConn?.open && (!this.hostStreamConn || !this.hostStreamConn.open) && now - this.lastStreamHealAt > 1800) {
           this.dialGuestStream();
         }
-        // Proactive guest keepalive ping when silent > 2.2s so Host knows guest is alive during bursts
-        if (this.hostConn?.open && now - this.hostLastHeardAt > 2200) {
+        // Steady bidirectional keepalive ping every 1.8s keeps NAT & WebRTC sessions warm
+        if (this.hostConn?.open && now - this.lastPingKeepaliveAt >= 1800) {
+          this.lastPingKeepaliveAt = now;
           try {
             this.hostConn.send({ type: 'ping', ts: now } as OnlineMessage);
           } catch {
             // ignore
           }
         }
-        if (now - this.hostLastHeardAt > 14000) {
-          this.clearTimers();
-          this.hostWasConnected = false;
-          try {
-            this.hostStreamConn?.close();
-            this.hostConn?.close();
-          } catch {
-            // ignore
-          }
-          this.hostConn = null;
-          this.hostStreamConn = null;
-          this.callbacks.onPartnerDisconnect(1);
+        if (now - this.hostLastHeardAt > 16500) {
+          this.startGuestReconnectRecovery();
         }
-      }, 1000);
+      }, 950);
     }
   }
 
@@ -2361,12 +2445,12 @@ export class OnlineSession {
 
   private scheduleGuestRetry(): boolean {
     if (this.destroyed || this.role !== 'guest' || this.hostWasConnected || this.hostConn?.open) return false;
-    if (this.guestRetryCount >= 3) return false;
+    if (this.guestRetryCount >= 4) return false;
     this.guestRetryCount++;
     if (this.guestRetryTimer !== null) {
       window.clearTimeout(this.guestRetryTimer);
     }
-    const delayMs = 1100 + this.guestRetryCount * 500;
+    const delayMs = 950 + this.guestRetryCount * 450;
     this.guestRetryTimer = window.setTimeout(() => {
       this.guestRetryTimer = null;
       if (!this.destroyed && !this.hostWasConnected && !this.hostConn?.open) {
@@ -2467,6 +2551,10 @@ export class OnlineSession {
         if (assignedSlot !== null) {
           const existing = this.guests.get(assignedSlot);
           if (existing) {
+            if (existing.graceTimer !== null) {
+              window.clearTimeout(existing.graceTimer);
+              existing.graceTimer = null;
+            }
             this.guests.delete(assignedSlot);
             try {
               existing.streamConn?.close();
@@ -2602,6 +2690,10 @@ export class OnlineSession {
       playerName: playerName?.trim().slice(0, 14),
       pingMs: null,
       lastHeardAt: performance.now(),
+      lastPingSentAt: 0,
+      lastCtrlSyncFallbackAt: 0,
+      graceTimer: null,
+      explicitLeft: false,
     };
     this.guests.set(slotId, slot);
 
@@ -2648,6 +2740,9 @@ export class OnlineSession {
         this.callbacks.onPingUpdate?.(this.getPingByPlayer());
         return;
       }
+      if (msg.type === 'cmd' && msg.action === 'leave') {
+        slot.explicitLeft = true;
+      }
       if (msg.type === 'guest_config' && msg.playerName?.trim()) {
         this.slotNameBySlotId.set(slotId, msg.playerName.trim().slice(0, 14));
       }
@@ -2658,9 +2753,13 @@ export class OnlineSession {
 
     let connOpened = false;
 
-    const handleDrop = () => {
+    const finalizeGuestDrop = () => {
       if (this.destroyed) return;
-      if (this.guests.get(slotId)?.conn === conn) {
+      if (this.guests.get(slotId) === slot) {
+        if (slot.graceTimer !== null) {
+          window.clearTimeout(slot.graceTimer);
+          slot.graceTimer = null;
+        }
         try {
           slot.streamConn?.close();
         } catch {
@@ -2674,6 +2773,23 @@ export class OnlineSession {
           this.callbacks.onPingUpdate?.(this.getPingByPlayer());
           this.callbacks.onPartnerDisconnect(slotId);
         }
+      }
+    };
+
+    const handleDrop = () => {
+      if (this.destroyed || this.guests.get(slotId)?.conn !== conn) return;
+      if (!connOpened || slot.explicitLeft) {
+        finalizeGuestDrop();
+        return;
+      }
+      // Give mobile / Wi-Fi hiccups a silent 4.5s window to redial before triggering disconnect UI
+      if (slot.graceTimer === null) {
+        slot.graceTimer = window.setTimeout(() => {
+          slot.graceTimer = null;
+          if (!this.destroyed && this.guests.get(slotId)?.conn === conn && !conn.open) {
+            finalizeGuestDrop();
+          }
+        }, 4500);
       }
     };
 
@@ -2701,7 +2817,7 @@ export class OnlineSession {
         this.hostLastHeardAt = performance.now();
         const msg = raw as OnlineMessage;
         if (msg.type === 'sync' && typeof msg.seq === 'number') {
-          if (msg.seq < this.lastReceivedSyncSeq) return;
+          if (msg.seq <= this.lastReceivedSyncSeq && this.lastReceivedSyncSeq - msg.seq < 25) return;
           this.lastReceivedSyncSeq = msg.seq;
         }
         if ('type' in msg) {
@@ -2722,6 +2838,13 @@ export class OnlineSession {
 
     conn.on('open', () => {
       if (this.destroyed || this.hostConn !== conn) return;
+      const wasRecovering = this.reconnecting;
+      this.reconnecting = false;
+      this.reconnectDeadlineAt = 0;
+      if (this.guestRecoveryTimer !== null) {
+        window.clearTimeout(this.guestRecoveryTimer);
+        this.guestRecoveryTimer = null;
+      }
       if (this.connectTimer !== null) {
         window.clearTimeout(this.connectTimer);
         this.connectTimer = null;
@@ -2732,13 +2855,21 @@ export class OnlineSession {
       }
       this.hostLastHeardAt = performance.now();
       this.hostWasConnected = true;
+      this.lastReceivedSyncSeq = 0;
       this.ensurePingLoop();
       this.callbacks.onStatusChange('connected');
+      if (wasRecovering) {
+        try {
+          conn.send({ type: 'cmd', action: 'resync_me' } as OnlineMessage);
+        } catch {
+          // ignore
+        }
+      }
       window.setTimeout(() => {
         if (!this.destroyed && this.hostConn === conn && conn.open) {
           this.dialGuestStream();
         }
-      }, 60);
+      }, 45);
     });
 
     if (conn.peerConnection) {
@@ -2781,7 +2912,7 @@ export class OnlineSession {
         return;
       }
       if (msg.type === 'sync' && typeof msg.seq === 'number') {
-        if (msg.seq < this.lastReceivedSyncSeq) return;
+        if (msg.seq <= this.lastReceivedSyncSeq && this.lastReceivedSyncSeq - msg.seq < 25) return;
         this.lastReceivedSyncSeq = msg.seq;
       }
       if ('type' in msg) {
@@ -2789,14 +2920,12 @@ export class OnlineSession {
       }
     });
 
-    conn.on('close', () => {
+    const handleGuestDrop = (isError: boolean) => {
       if (this.destroyed || this.hostConn !== conn) return;
       const wasConnected = this.hostWasConnected;
       if (!wasConnected && this.scheduleGuestRetry()) {
         return;
       }
-      this.clearTimers();
-      this.hostWasConnected = false;
       this.hostConn = null;
       try {
         this.hostStreamConn?.close();
@@ -2805,30 +2934,24 @@ export class OnlineSession {
       }
       this.hostStreamConn = null;
       if (wasConnected) {
-        this.callbacks.onPartnerDisconnect(1);
+        this.startGuestReconnectRecovery();
       } else {
-        this.callbacks.onStatusChange('error', 'Could not reach host (NAT/connection closed).');
+        this.clearTimers();
+        this.callbacks.onStatusChange(
+          'error',
+          isError ? 'Failed to establish peer channel.' : 'Could not reach host (NAT/connection closed).'
+        );
       }
-    });
+    };
 
-    conn.on('error', () => {
-      if (this.destroyed || this.hostConn !== conn) return;
-      if (!this.hostWasConnected && this.scheduleGuestRetry()) {
-        return;
-      }
-      this.clearTimers();
-      if (this.hostWasConnected) {
-        this.hostWasConnected = false;
-        this.callbacks.onPartnerDisconnect(1);
-      } else {
-        this.callbacks.onStatusChange('error', 'Failed to establish peer channel.');
-      }
-    });
+    conn.on('close', () => handleGuestDrop(false));
+    conn.on('error', () => handleGuestDrop(true));
   }
 
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.reconnecting = false;
     this.clearTimers();
     try {
       this.hostConn?.close();
@@ -2839,6 +2962,10 @@ export class OnlineSession {
     this.hostConn = null;
     this.hostStreamConn = null;
     for (const slot of this.guests.values()) {
+      if (slot.graceTimer !== null) {
+        window.clearTimeout(slot.graceTimer);
+        slot.graceTimer = null;
+      }
       try {
         slot.conn.close();
         slot.streamConn?.close();

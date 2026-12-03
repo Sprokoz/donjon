@@ -1,6 +1,6 @@
 import { GameRuntime, getBossVariantDef, getTentacleSegments } from './engine';
 import { getSkillEffectPalette } from './cosmetics';
-import { CANVAS_HEIGHT, CANVAS_WIDTH, ChestRarity, CosmeticId, DungeonGate, Enemy, getGateHallwayBounds, HudSettings, LOOT_RARITY_META, MobileSkillAimState, Player, PlayerId, SkillEffectId, WEAPONS_CATALOG } from './types';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, ChestRarity, CosmeticId, DungeonGate, Enemy, getGateHallwayBounds, HeroClassId, HudSettings, LOOT_RARITY_META, MobileSkillAimState, Player, PlayerId, SkillEffectId, WEAPONS_CATALOG, WeaponId } from './types';
 
 // Offscreen caches to eliminate per-frame shadowBlur and radial gradient allocations
 const bgCache = new Map<string, HTMLCanvasElement>();
@@ -1416,6 +1416,247 @@ export function drawCosmeticAccent(
     });
   }
   ctx.restore();
+}
+
+export function renderLobbyHeroPreview(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  opts: {
+    heroClass: HeroClassId;
+    weaponId: WeaponId;
+    colorHex: string;
+    cosmeticId: CosmeticId | null;
+    skillEffectId: SkillEffectId | null;
+    ready?: boolean;
+    now: number;
+  }
+): void {
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#070a12';
+  ctx.fillRect(0, 0, width, height);
+
+  const now = opts.now;
+  const fxPal = getSkillEffectPalette(opts.skillEffectId, now);
+  const vfxPrimary = fxPal ? fxPal.primary : opts.colorHex || '#38bdf8';
+  const vfxSecondary = fxPal ? fxPal.secondary : '#bae6fd';
+  const vfxCore = fxPal ? fxPal.core : '#ffffff';
+  const hasVfx = Boolean(opts.skillEffectId);
+  const isSecret = isSecretEffect(opts.skillEffectId);
+
+  const cx = width * 0.5;
+  const cy = height * 0.55;
+  const plinthRx = Math.min(width * 0.36, 54);
+  const plinthRy = Math.max(9, plinthRx * 0.32);
+
+  // Obsidian studio backdrop radial sheen
+  ctx.save();
+  ctx.fillStyle = opts.ready ? 'rgba(16, 185, 129, 0.08)' : 'rgba(56, 189, 248, 0.06)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 4, width * 0.44, height * 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cel-shaded rune pedestal
+  ctx.fillStyle = '#0f172a';
+  ctx.strokeStyle = '#020617';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 16, plinthRx, plinthRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = hasVfx ? vfxPrimary : opts.ready ? '#34d399' : `${opts.colorHex}88`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 15, plinthRx * 0.72, plinthRy * 0.68, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  if (hasVfx) {
+    if (isSecret) {
+      ctx.save();
+      ctx.translate(cx, cy + 14);
+      ctx.scale(1, 0.44);
+      if (isGalaxyEffect(opts.skillEffectId)) {
+        drawGalaxySpiral(ctx, 0, 0, plinthRx * 1.15, now / 700, vfxPrimary, vfxSecondary, vfxCore);
+      } else {
+        drawZodiacWheelRing(ctx, 0, 0, plinthRx * 1.15, now / 950, vfxPrimary, vfxSecondary, vfxCore);
+      }
+      ctx.restore();
+    }
+
+    const waveP = (now % 1750) / 1750;
+    const waveR = 16 + waveP * (plinthRx * 0.92);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 0.7 * (1 - waveP));
+    ctx.strokeStyle = vfxPrimary;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 12, waveR, waveR * 0.44, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const r = Math.min(20, Math.max(15, width * 0.13));
+  const bobY = Math.sin(now / 360) * 2.2;
+  const aimAngle = 0.22 + Math.sin(now / 1100) * 0.14;
+  const hx = cx;
+  const hy = cy + bobY;
+
+  if (hasVfx) {
+    const slashPhase = (now % 1500) / 1500;
+    if (slashPhase < 0.72) {
+      const alpha = Math.sin((slashPhase / 0.72) * Math.PI);
+      const rot = -0.8 + slashPhase * 1.85;
+      ctx.save();
+      ctx.translate(hx + 3, hy);
+      ctx.globalAlpha = Math.max(0, alpha * 0.88);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 8.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.75, rot - 0.65, rot + 0.35);
+      ctx.stroke();
+      ctx.strokeStyle = vfxPrimary;
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.strokeStyle = vfxCore;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  ctx.save();
+  ctx.translate(hx, hy);
+  drawAnimeHeroBody(
+    ctx,
+    opts.heroClass,
+    opts.colorHex,
+    r,
+    aimAngle,
+    now / 1000,
+    false,
+    false,
+    0,
+    0,
+    opts.weaponId !== 'none',
+    0,
+    0
+  );
+  if (opts.cosmeticId) {
+    drawCosmeticAccent(ctx, opts.cosmeticId, r, now);
+  }
+
+  // Render equipped held weapon cleanly beside lobby character
+  if (opts.weaponId !== 'none') {
+    const ink = '#020617';
+    const wDef = WEAPONS_CATALOG.find((w) => w.id === opts.weaponId);
+    const wCol = wDef?.accent || '#fbbf24';
+    ctx.save();
+    ctx.rotate(aimAngle + Math.sin(now / 520) * 0.08);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (opts.weaponId === 'holy_staff') {
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(r - 4, 7);
+      ctx.lineTo(r + 14, 7);
+      ctx.stroke();
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(r + 16, 7, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (opts.weaponId === 'tank_shield') {
+      ctx.fillStyle = '#0c4a6e';
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(r - 2, -10);
+      ctx.lineTo(r + 5, -8);
+      ctx.lineTo(r + 8, 0);
+      ctx.lineTo(r + 5, 8);
+      ctx.lineTo(r - 2, 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else if (opts.weaponId === 'assassin_blades') {
+      [-1, 1].forEach((side) => {
+        ctx.fillStyle = '#c026d3';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(r - 1, side * 6);
+        ctx.lineTo(r + 15, side * 11);
+        ctx.lineTo(r + 9, side * 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      });
+    } else if (opts.weaponId === 'warrior_greatsword') {
+      ctx.fillStyle = '#fbbf24';
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.8;
+      ctx.fillRect(r - 2, -12, 3.5, 11);
+      ctx.strokeRect(r - 2, -12, 3.5, 11);
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.moveTo(r + 1.5, -10);
+      ctx.lineTo(r + 21, -8.5);
+      ctx.lineTo(r + 25, -6.5);
+      ctx.lineTo(r + 19, -3);
+      ctx.lineTo(r + 1.5, -3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (opts.weaponId === 'ranger_bow') {
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.arc(r - 2, 0, 11, -Math.PI * 0.44, Math.PI * 0.44);
+      ctx.stroke();
+      ctx.strokeStyle = wCol;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(r - 3, 0);
+      ctx.lineTo(r + 13, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+
+  if (hasVfx) {
+    const orbAng = now / 560;
+    const ox = hx + Math.cos(orbAng) * (plinthRx * 0.85);
+    const oy = hy + Math.sin(orbAng) * 14;
+    ctx.save();
+    if (isSecret) {
+      drawSecretEffectMotif(ctx, opts.skillEffectId, ox, oy, 8.5, now / 360, now, vfxPrimary, vfxSecondary, vfxCore);
+    } else {
+      ctx.fillStyle = vfxSecondary;
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(ox, oy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 }
 
 function drawAnimeHeroBody(
@@ -7555,7 +7796,7 @@ export function renderGame(
       ctx.strokeStyle = '#020617';
       ctx.lineWidth = 3.5;
       if (!ch.opened) {
-        const tag = `${style.label} · WALK / [E]`;
+        const tag = `${style.label} · [E] OPEN`;
         ctx.strokeText(tag, cx, cy - s / 2 - 12);
         ctx.fillStyle = style.text;
         ctx.fillText(tag, cx, cy - s / 2 - 12);

@@ -28,6 +28,7 @@ interface ControlsModalProps {
   onResetPartyPos?: () => void;
   showTouchControls?: boolean;
   onToggleTouchControls?: () => void;
+  onOpenMobileCustomizer?: () => void;
   optimizeConnection?: boolean;
   onOptimizeConnection?: () => void;
   onOptimizeAllConnections?: () => void;
@@ -52,6 +53,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   onResetPartyPos,
   showTouchControls = false,
   onToggleTouchControls,
+  onOpenMobileCustomizer,
   optimizeConnection = false,
   onOptimizeConnection,
   onOptimizeAllConnections,
@@ -340,6 +342,29 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   <span className={`font-mono-num text-xs font-semibold ${showTouchControls ? 'text-emerald-300' : 'text-stone-500'}`}>
                     {showTouchControls ? 'ON' : 'OFF'}
                   </span>
+                </button>
+              )}
+
+              {onOpenMobileCustomizer && showTouchControls && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onClose();
+                    onOpenMobileCustomizer();
+                  }}
+                  className="w-full px-4 py-3 rounded-lg border border-cyan-500/45 bg-cyan-950/35 hover:bg-cyan-900/45 flex items-center justify-between gap-3 cursor-pointer transition-colors text-left"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-cyan-200 flex items-center gap-2">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-300" />
+                      <span>Customize / Remap Touch Buttons</span>
+                    </div>
+                    <p className="text-[11px] text-cyan-300/75 mt-0.5">
+                      Drag buttons on screen, swap skill slots, scale sizes, flip left-handed.
+                    </p>
+                  </div>
+                  <span className="font-mono-num text-xs font-bold text-cyan-200">OPEN →</span>
                 </button>
               )}
 
@@ -1822,26 +1847,35 @@ export const EndScreenModal: React.FC<EndScreenModalProps> = ({
   const lostLoot = myLostLoot.length > 0 ? myLostLoot : allLostLoot;
   const lostCount = lostLoot.reduce((acc, it) => acc + (it.quantity || 1), 0);
 
+  const isPvp = summary.mode === 'pvp';
+  const pvpSorted = isPvp && summary.pvpStandings ? [...summary.pvpStandings].sort((a, b) => b.points - a.points) : [];
+  const pvpWinnerName = summary.pvpWinnerName || pvpSorted[0]?.name || 'Champion';
+  const pvpWon = isPvp ? (summary.pvpWinnerId ? summary.pvpWinnerId === localPlayerId : summary.victory) : isVictory;
+
   return (
-    <div className="fixed inset-0 z-40 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto bg-[#0b0a0e] border border-stone-700 rounded p-5 sm:p-6 space-y-4 text-center">
+    <div className="fixed inset-0 z-40 bg-black/90 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+      <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto bg-[#0b0a0e] border border-stone-700 rounded-lg p-4 sm:p-6 space-y-4 text-center">
         <div className="space-y-2">
           <div className="flex items-center justify-center gap-2">
-            <Trophy className={`w-6 h-6 ${isVictory ? 'text-amber-400' : 'text-red-600'}`} />
+            <Trophy className={`w-6 h-6 ${pvpWon ? 'text-amber-400' : 'text-red-500'}`} />
           </div>
           <div
             className={`py-2 border-y bg-gradient-to-r from-transparent to-transparent ${
-              isVictory
+              pvpWon
                 ? 'via-amber-950/50 border-amber-600/60'
                 : 'via-red-950/70 border-red-800/70'
             }`}
           >
             <h2
-              className={`font-souls text-3xl font-extrabold tracking-widest ${
-                isVictory ? 'text-amber-300' : 'text-red-500'
+              className={`font-souls text-2xl sm:text-3xl font-extrabold tracking-widest ${
+                pvpWon ? 'text-amber-300' : 'text-red-500'
               }`}
             >
-              {summary.extracted
+              {isPvp
+                ? pvpWon
+                  ? 'PVP CHAMPION!'
+                  : 'PVP MATCH COMPLETE'
+                : summary.extracted
                 ? 'RECALLED SAFELY'
                 : summary.victory
                 ? 'VICTORY ACHIEVED'
@@ -1849,7 +1883,9 @@ export const EndScreenModal: React.FC<EndScreenModalProps> = ({
             </h2>
           </div>
           <p className="text-xs text-stone-400">
-            {summary.extracted
+            {isPvp
+              ? `${pvpWinnerName} claimed 1st Place in the Separate-Dungeon Point Race!`
+              : summary.extracted
               ? 'Your party channeled the Recall Relic and extracted with carried dungeon loot.'
               : summary.victory
               ? 'All four lords of ash—including the Twin Sovereigns—have fallen before your blade.'
@@ -2015,6 +2051,165 @@ export const EndScreenModal: React.FC<EndScreenModalProps> = ({
                     {item.icon} {item.name}
                     {qty > 1 ? ` x${qty}` : ''}
                   </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* PvP Separate-Dungeon Point Standings Podium */}
+        {isPvp && pvpSorted.length > 0 && (
+          <div className="bg-amber-950/20 border border-amber-500/45 rounded p-3 text-left space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-200 uppercase tracking-wide">
+                <Trophy className="w-4 h-4 text-amber-400" />
+                <span>PvP Dungeon Standings</span>
+              </span>
+              <span className="font-mono-num text-[10px] text-stone-400">
+                {pvpSorted.length} Contenders
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {pvpSorted.map((st, idx) => {
+                const isMe = st.playerId === localPlayerId;
+                return (
+                  <div
+                    key={st.playerId}
+                    className={`rounded border px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 font-mono-num text-xs ${
+                      idx === 0
+                        ? 'bg-amber-950/45 border-amber-400/75'
+                        : isMe
+                        ? 'bg-cyan-950/35 border-cyan-500/60'
+                        : 'bg-black/65 border-stone-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`font-arcade text-xs w-6 shrink-0 ${
+                          idx === 0 ? 'text-amber-300' : idx === 1 ? 'text-stone-200' : 'text-stone-400'
+                        }`}
+                      >
+                        #{idx + 1}
+                      </span>
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/70"
+                        style={{ backgroundColor: st.color }}
+                      />
+                      <span className="font-bold text-white truncate">
+                        {st.name}
+                        {isMe ? ' (YOU)' : ''}
+                        {st.isBot ? ' [AI]' : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-[10px] text-stone-300 tabular-nums shrink-0">
+                      <span className="text-cyan-300">Floor {st.floorNumber}</span>
+                      <span>{st.kills} Kills</span>
+                      {st.bossesSlain > 0 && <span className="text-rose-300">{st.bossesSlain} Boss</span>}
+                      <span>{st.chestsOpened} Chests</span>
+                      <span className="text-sm font-extrabold text-amber-300">
+                        {st.points.toLocaleString()} pts
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Match Combat Record & Bragging Rights */}
+        {summary.playerRecords && summary.playerRecords.length > 0 && (
+          <div className="bg-black/75 border border-stone-800 rounded p-3 text-left space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-200 uppercase tracking-wide">
+                <Swords className="w-4 h-4 text-cyan-400" />
+                <span>Ending Match Record</span>
+              </span>
+              <span className="font-mono-num text-[10px] text-stone-400">
+                Combat Breakdown
+              </span>
+            </div>
+            <div className="space-y-2">
+              {summary.playerRecords.map((rec) => {
+                const isMe = rec.playerId === localPlayerId;
+                const wDef = rec.weapon && rec.weapon !== 'none' ? WEAPONS_CATALOG.find((w) => w.id === rec.weapon) : null;
+                const hDef = HERO_CLASSES.find((c) => c.id === rec.heroClass);
+                return (
+                  <div
+                    key={rec.playerId}
+                    className={`rounded border p-2.5 space-y-2 ${
+                      isMe ? 'bg-stone-950/90 border-cyan-500/45' : 'bg-black/65 border-stone-800'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/70"
+                          style={{ backgroundColor: rec.color }}
+                        />
+                        <span className="font-mono-num text-xs font-extrabold text-white truncate">
+                          {rec.name}
+                          {isMe ? ' (YOU)' : ''}
+                        </span>
+                        <span
+                          className="font-mono-num text-[10px] font-semibold"
+                          style={{ color: wDef?.accent || hDef?.accent || '#cbd5e1' }}
+                        >
+                          · {wDef?.shortTag || hDef?.name || 'HERO'}
+                        </span>
+                      </div>
+                      {rec.awards && rec.awards.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {rec.awards.map((aw) => (
+                            <span
+                              key={aw}
+                              className="px-1.5 py-0.5 rounded bg-amber-950/65 border border-amber-400/60 font-mono-num text-[9px] font-bold text-amber-200"
+                            >
+                              {aw}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono-num text-[10px] tabular-nums">
+                      <div className="bg-black/60 rounded px-2 py-1 flex justify-between">
+                        <span className="text-stone-400">Damage</span>
+                        <span className="text-rose-300 font-bold">{rec.damageDealt.toLocaleString()}</span>
+                      </div>
+                      <div className="bg-black/60 rounded px-2 py-1 flex justify-between">
+                        <span className="text-stone-400">Boss DMG</span>
+                        <span className="text-amber-300 font-bold">{rec.bossDamageDealt.toLocaleString()}</span>
+                      </div>
+                      <div className="bg-black/60 rounded px-2 py-1 flex justify-between">
+                        <span className="text-stone-400">Healing</span>
+                        <span className="text-emerald-300 font-bold">{rec.healingDone.toLocaleString()}</span>
+                      </div>
+                      <div className="bg-black/60 rounded px-2 py-1 flex justify-between">
+                        <span className="text-stone-400">Kills</span>
+                        <span className="text-white font-bold">
+                          {rec.kills}{rec.bossesSlain > 0 ? ` (${rec.bossesSlain}B)` : ''}
+                        </span>
+                      </div>
+                      <div className="bg-black/60 rounded px-2 py-1 flex justify-between">
+                        <span className="text-stone-400">Chests</span>
+                        <span className="text-yellow-300 font-bold">{rec.chestsOpened}</span>
+                      </div>
+                      <div className="bg-black/60 rounded px-2 py-1 flex justify-between">
+                        <span className="text-stone-400">Grazes</span>
+                        <span className="text-cyan-300 font-bold">{rec.grazes}</span>
+                      </div>
+                      <div className="bg-black/60 rounded px-2 py-1 flex justify-between">
+                        <span className="text-stone-400">Taken</span>
+                        <span className="text-stone-200 font-bold">{rec.damageTaken}</span>
+                      </div>
+                      <div className="bg-black/60 rounded px-2 py-1 flex justify-between">
+                        <span className="text-stone-400">Deaths</span>
+                        <span className={rec.deaths > 0 ? 'text-red-400 font-bold' : 'text-emerald-300 font-bold'}>
+                          {rec.deaths}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -3316,7 +3511,7 @@ export const ChestLootModal: React.FC<ChestLootModalProps> = ({
                 <span className="uppercase tracking-wider">
                   Your Share ({myEntries.filter((e) => !e.claimed).length} Left)
                 </span>
-                {myEntries.some((e) => !e.claimed) && (
+                {myEntries.some((e) => !e.claimed && e.kind !== 'weapon') && (
                   <button
                     type="button"
                     onClick={() => {
@@ -3329,7 +3524,7 @@ export const ChestLootModal: React.FC<ChestLootModalProps> = ({
                         scrollBag.map((s) => `${s.targetWeapon}:${s.skillSlot}`)
                       );
                       for (const e of myEntries) {
-                        if (e.claimed) continue;
+                        if (e.claimed || e.kind === 'weapon') continue;
                         if (e.kind === 'loot' && e.lootItem) {
                           const lKey = `${e.lootItem.templateId}:${e.lootItem.soulValue}`;
                           if (!seenLootKeys.has(lKey)) {
@@ -3348,8 +3543,9 @@ export const ChestLootModal: React.FC<ChestLootModalProps> = ({
                       }
                     }}
                     className="px-2.5 py-1 rounded border bg-emerald-800 hover:bg-emerald-700 border-emerald-500 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                    title="Collect Coins, Potions, Scrolls & Loot without swapping your equipped Weapon"
                   >
-                    TAKE ALL
+                    TAKE ALL (NO WPN SWAP)
                   </button>
                 )}
               </div>
@@ -3403,6 +3599,11 @@ export const ChestLootModal: React.FC<ChestLootModalProps> = ({
                           <span className="text-xl leading-none select-none" style={{ color: info.accentColor }}>
                             {info.iconText}
                           </span>
+                          {entry.kind === 'weapon' && !entry.claimed && (
+                            <span className="absolute bottom-0.5 left-0.5 px-1 rounded-[2px] bg-amber-950/90 border border-amber-400/70 font-mono-num text-[7px] font-extrabold text-amber-200 leading-tight">
+                              SWAP
+                            </span>
+                          )}
                           {info.bottomTag && !entry.claimed && (
                             <span className="absolute bottom-0.5 right-0.5 px-1 h-[15px] rounded-full bg-[#120c08] border border-[#725437] font-mono-num text-[8px] font-extrabold text-[#f7e7cb] tabular-nums flex items-center justify-center leading-none">
                               {info.bottomTag}

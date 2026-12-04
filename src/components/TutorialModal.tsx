@@ -1,14 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
   Briefcase,
-  Flame,
-  FlaskConical,
-  Heart,
+  Coins,
+  Compass,
   Play,
-  Shield,
+  Sparkles,
   Swords,
+  Wind,
   X,
   Zap,
 } from 'lucide-react';
@@ -31,221 +31,269 @@ const PASSIVE_BREAKDOWN: Record<string, string> = {
     '+18% faster base movement. Whenever you earn a Clean Dodge, an automatic homing Arc Bolt fires at the boss or nearest foe.',
 };
 
+const BEGINNER_PILLARS = [
+  {
+    step: '01',
+    title: 'Move & Dash Safely',
+    controls: 'WASD / Arrows · SPACE Dash',
+    accent: 'text-emerald-300 border-emerald-500/35 bg-emerald-950/15',
+    icon: Wind,
+    body: 'Steer with WASD / Mobile Stick. Press Dash (SPACE) to pass straight through bullets with brief invulnerability and earn Clean Dodges.',
+  },
+  {
+    step: '02',
+    title: 'Grab Your Blade Orb to Attack!',
+    controls: 'Walk into Glowing Blade Orb → Hit Enemy',
+    accent: 'text-amber-300 border-amber-500/35 bg-amber-950/15',
+    icon: Swords,
+    body: 'You cannot melee bare-handed! Walk over your glowing Blade Orb on the floor to arm up, then slice through enemies or bosses.',
+  },
+  {
+    step: '03',
+    title: 'Use Active Weapon & Class Skills',
+    controls: '[E] [Q] [R] [F] Skill Slots',
+    accent: 'text-purple-300 border-purple-500/35 bg-purple-950/15',
+    icon: Zap,
+    body: 'Each Hero Class & Campaign Weapon has up to 4 active skills (heals, shields, ranged shots, finishers). Find Skill Scrolls in dungeons to unlock [Q/R/F]!',
+  },
+  {
+    step: '04',
+    title: 'Open Chests [E] & Manage Bag [I]',
+    controls: '[E] Open Chest · [I] Bag · [C] Flask',
+    accent: 'text-sky-300 border-sky-500/35 bg-sky-950/15',
+    icon: Briefcase,
+    body: 'Chests never open just by walking over them—stand close and press [E] (or tap the Chest button) to get Coins, Loot, and Skill Scrolls.',
+  },
+  {
+    step: '05',
+    title: 'Spend Coins & Earn Souls from Loot',
+    controls: 'Dungeon Coins → Shop · Loot → Souls',
+    accent: 'text-cyan-300 border-cyan-500/35 bg-cyan-950/15',
+    icon: Coins,
+    body: 'Spend Coins at Merchant Vex inside dungeons. Keep Loot in your Bag [I] and Extract or Win to convert it into Souls for Cosmetics & Skill VFX!',
+  },
+  {
+    step: '06',
+    title: 'Attack Bosses When WEAKENED (2X DMG!)',
+    controls: 'Dodge Guarded Phase → Punish Weakened',
+    accent: 'text-rose-300 border-rose-500/35 bg-rose-950/15',
+    icon: Sparkles,
+    body: 'Focus on dodging during boss barrages. When the boss turns bright cyan WEAKENED, rush in with your Blade Orb + Skills for 2X Critical Damage!',
+  },
+];
+
 export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose, onLaunchArena }) => {
+  const [tab, setTab] = useState<'basics' | 'reference'>('basics');
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/88 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl max-h-[90vh] bg-[#09090e] border border-amber-700/50 rounded-lg flex flex-col overflow-hidden shadow-[0_0_45px_rgba(217,119,6,0.18)]">
-        {/* Header */}
-        <div className="px-6 py-4 bg-black/80 border-b border-stone-800 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3">
-            <BookOpen className="w-5 h-5 text-amber-400" />
-            <div>
-              <h2 className="font-souls text-lg sm:text-xl font-bold text-stone-100 tracking-wider">
-                COMBAT, INVENTORY &amp; BOSS CODEX
+    <div className="fixed inset-0 z-50 bg-black/88 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+      <div className="w-full max-w-4xl max-h-[90vh] bg-[#0b0d14] border border-white/15 rounded-xl flex flex-col overflow-hidden shadow-2xl">
+        {/* Clean Header */}
+        <div className="px-5 py-4 bg-black/75 border-b border-white/10 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 rounded-lg bg-amber-500/15 text-amber-300 shrink-0">
+              <BookOpen className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-souls text-base sm:text-xl font-bold text-stone-100 tracking-wider">
+                HOW TO PLAY · BEGINNER&apos;S GUIDE
               </h2>
-              <p className="text-[11px] font-mono-num text-stone-400">
-                5 Interactive Arena Drills · Strict Role Weapons · Inventory Bag &amp; Boss Counters
+              <p className="text-xs text-slate-400">
+                Learn the essentials in 2 minutes, then try our 7-step interactive Training Arena.
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playUiClick();
-              onClose();
-            }}
-            className="p-1.5 rounded bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-300 cursor-pointer"
-            aria-label="Close Tutorial"
-          >
-            <X className="w-4 h-4" />
-          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex p-0.5 rounded-lg bg-black/60 border border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setTab('basics');
+                }}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                  tab === 'basics'
+                    ? 'bg-amber-500 text-stone-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Core Basics
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setTab('reference');
+                }}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                  tab === 'reference'
+                    ? 'bg-amber-500 text-stone-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Weapons &amp; Classes
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                onClose();
+              }}
+              className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-slate-300 hover:text-white cursor-pointer"
+              aria-label="Close Tutorial"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Scrollable Body */}
-        <div className="p-6 overflow-y-auto space-y-6">
-          {/* Core Loop & 100-HP Damage Tiers */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-black/70 border border-stone-800 rounded-md p-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-souls font-bold text-amber-300 tracking-wider">
-                <Swords className="w-4 h-4 text-red-400" />
-                <span>CORE COMBAT &amp; CLEAN DODGE</span>
-              </div>
-              <ul className="space-y-1.5 text-xs text-stone-300 leading-relaxed">
-                <li>
-                  <span className="text-white font-semibold">1. Arm &amp; Attack Anytime:</span> Grab your glowing Blade Orb to slice enemies or strike bosses during any active phase.
-                </li>
-                <li>
-                  <span className="text-white font-semibold">2. Pure Clean Dodge:</span> Avoid attacks without taking damage. Surviving an attack pattern unhit shaves 1.5s off Dash CD and charges an <span className="text-amber-300 font-semibold">Empowered Blade</span> (+1 DMG).
-                </li>
-                <li>
-                  <span className="text-white font-semibold">3. Punish Weakened Bosses (2X DMG):</span> Interrupting Boss Rituals or surviving heavy waves staggers bosses into <span className="text-cyan-300 font-semibold">WEAKENED</span> for <span className="text-cyan-300 font-semibold">2X CRITICAL DAMAGE</span>!
-                </li>
-              </ul>
-            </div>
-
-            <div className="bg-black/70 border border-stone-800 rounded-md p-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-souls font-bold text-rose-400 tracking-wider">
-                <Heart className="w-4 h-4 text-rose-400" />
-                <span>INVENTORY BAG, FLASKS &amp; LOOP 2+</span>
-              </div>
-              <ul className="space-y-1.5 text-xs text-stone-300 leading-relaxed">
-                <li className="flex items-start gap-1.5">
-                  <Briefcase className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-white">Minecraft Inventory [I]:</strong> Equip <strong className="text-amber-300">1 Weapon</strong> at a time. Drop your weapon or learn/drop specific <strong className="text-purple-300">[Q/R/F] Skill Scrolls</strong> in your 8-slot Bag!
-                  </span>
-                </li>
-                <li className="flex items-start gap-1.5">
-                  <FlaskConical className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-rose-300">Crimson Flasks [C] (Max 2 · 90s CD) &amp; Vex:</strong> Talk to <strong className="text-amber-300">Broker Vex [E]</strong> in Shops for instant healing, HP upgrades &amp; rare Skill Scrolls.
-                  </span>
-                </li>
-                <li className="flex items-start gap-1.5">
-                  <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-amber-300">Stairs Down &amp; Loop 2+:</strong> Not ready for the Boss? Take <strong className="text-purple-300">STAIRS DOWN</strong> doors to delve into deeper sub-floors for extra loot &amp; rare Scrolls!
-                  </span>
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          {/* Boss Teamwork Counters (Nightmare / Loop 2+ across all 4 Bosses) */}
-          <div className="bg-gradient-to-r from-sky-950/35 via-black/80 to-purple-950/35 border border-cyan-700/50 rounded-md p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 text-xs font-souls font-bold text-cyan-300 tracking-wider">
-                <AlertTriangle className="w-4 h-4 text-cyan-400" />
-                <span>ALL-BOSS TEAMWORK MECHANICS (NIGHTMARE OR LOOP 2+)</span>
-              </div>
-              <span className="text-[10px] font-mono-num text-amber-300">
-                Active on Iron Destroyer · Void Phantom · Yamata-Oni · Solaris &amp; Lunaris
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-stone-300">
-              <div className="p-2.5 rounded bg-black/70 border border-amber-700/50 space-y-1">
-                <div className="font-mono-num text-[11px] font-bold text-amber-300">
-                  1. ABYSSAL MELTDOWN → TINY SAFE ISLAND
+        {/* Body */}
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
+          {tab === 'basics' ? (
+            <>
+              <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <Compass className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+                  <div className="text-xs text-slate-200 leading-relaxed">
+                    <strong className="text-amber-200">First time playing?</strong> Launch the{' '}
+                    <strong className="text-white">7-Step Interactive Arena</strong> below to practice Movement, Dash Dodge, Picking up your Blade Orb, Opening Chests, Bag &amp; Souls, and hitting a Weakened Boss live!
+                  </div>
                 </div>
-                <p className="leading-snug text-stone-400">
-                  The entire floor ignites with lethal magma except <strong className="text-emerald-300">one cramped Safe Island</strong> while the Boss fires rapid barrages at it. <strong className="text-sky-200">Tank raises [E] 4s Front Shield</strong> to purify every shot for allies!
-                </p>
-              </div>
-              <div className="p-2.5 rounded bg-black/70 border border-sky-700/50 space-y-1">
-                <div className="font-mono-num text-[11px] font-bold text-sky-300">
-                  2. APOCALYPSE CONE &amp; TANK 4s FRONT SHIELD [E]
-                </div>
-                <p className="leading-snug text-stone-400">
-                  Tank&apos;s <strong className="text-sky-200">4s Directional Greatshield [E]</strong> deletes projectiles/beams on contact &amp; projects a <strong className="text-white">Safe Shadow behind Tank</strong> for teammates. No Tank? Weave the cone lance lanes!
-                </p>
-              </div>
-              <div className="p-2.5 rounded bg-black/70 border border-rose-700/50 space-y-1">
-                <div className="font-mono-num text-[11px] font-bold text-rose-300">
-                  3. CRIMSON HUNTER MARK → INTERCEPT OR STAGGER
-                </div>
-                <p className="leading-snug text-stone-400">
-                  Boss locks a lethal sniper beam onto one player! <strong className="text-sky-200">Tank steps in front with [E] Shield</strong> to block the execution beam—or teammates hit the Boss with skills to stagger!
-                </p>
-              </div>
-              <div className="p-2.5 rounded bg-black/70 border border-purple-700/50 space-y-1">
-                <div className="font-mono-num text-[11px] font-bold text-purple-300">
-                  4. GRAVITY VORTEX &amp; OBLIVION RITUAL
-                </div>
-                <p className="leading-snug text-stone-400">
-                  Escape the pulling <strong className="text-purple-200">Gravity Vortex</strong> before core implosion, and hit channeling bosses with <strong className="text-purple-200">Weapon Skills</strong> or <strong className="text-amber-300">Empowered Blades</strong> to stagger!
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Strict Campaign Weapons */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-souls text-sm font-bold text-stone-100 tracking-wider">
-                CAMPAIGN WEAPONS · STRICT PARTY ROLES
-              </h3>
-              <span className="text-[11px] font-mono-num text-cyan-300">
-                Test all 5 Campaign Weapons inside Training Drill 4 &amp; 5
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-              {WEAPONS_CATALOG.map((w) => (
-                <div
-                  key={w.id}
-                  className="bg-black/75 border rounded-md p-3 space-y-1.5"
-                  style={{ borderColor: `${w.accent}66` }}
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playBoonSelect();
+                    onLaunchArena();
+                  }}
+                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-arcade text-[10px] tracking-wider flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                 >
-                  <div className="font-arcade text-[10px] truncate" style={{ color: w.accent }}>
-                    {w.shortTag}
-                  </div>
-                  <div className="font-mono-num text-[10px] text-white font-semibold truncate">
-                    {w.roleLabel}
-                  </div>
-                  <p className="text-[11px] text-stone-400 leading-snug">
-                    {w.skillDesc}
-                  </p>
+                  <Play className="w-3.5 h-3.5" />
+                  <span>PLAY TUTORIAL</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {BEGINNER_PILLARS.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div
+                      key={item.step}
+                      className={`rounded-xl border p-4 space-y-2 ${item.accent}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <h3 className="text-sm font-bold text-white truncate">
+                            {item.step}. {item.title}
+                          </h3>
+                        </div>
+                      </div>
+                      <div className="font-mono-num text-[11px] font-semibold text-amber-200/90">
+                        {item.controls}
+                      </div>
+                      <p className="text-xs text-slate-300 leading-relaxed">{item.body}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Campaign Weapons */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-souls text-sm font-bold text-stone-100 tracking-wider">
+                    CAMPAIGN WEAPONS (EQUIP 1 MAX IN BAG [I])
+                  </h3>
+                  <span className="text-xs text-cyan-300">
+                    Found in Dungeon Chests &amp; Boss Drops
+                  </span>
                 </div>
-              ))}
-            </div>
-          </div>
-
-          {/* 4 Hero Classes & Passives Guide */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-souls text-sm font-bold text-stone-100 tracking-wider">
-                BOSS RUSH FRAMES · PASSIVES &amp; [E/Q/R/F] SKILLS
-              </h3>
-              <span className="text-[11px] font-mono-num text-stone-400">
-                Switch Classes live anytime inside the Training Arena
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {HERO_CLASSES.map((cls) => (
-                <div
-                  key={cls.id}
-                  className="bg-black/75 border rounded-md p-4 space-y-2.5"
-                  style={{ borderColor: `${cls.accent}55` }}
-                >
-                  <div className="flex items-center justify-between border-b border-stone-800 pb-2">
-                    <div>
-                      <span className="font-arcade text-xs" style={{ color: cls.accent }}>
-                        {cls.name}
-                      </span>
-                      <span className="text-[11px] text-stone-400 ml-2">· {cls.role}</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                  {WEAPONS_CATALOG.map((w) => (
+                    <div
+                      key={w.id}
+                      className="bg-black/60 border rounded-lg p-3 space-y-1.5"
+                      style={{ borderColor: `${w.accent}55` }}
+                    >
+                      <div className="font-arcade text-[10px] truncate" style={{ color: w.accent }}>
+                        {w.shortTag}
+                      </div>
+                      <div className="font-mono-num text-[10px] text-white font-semibold truncate">
+                        {w.roleLabel}
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-snug">{w.skillDesc}</p>
                     </div>
-                    <span className="font-mono-num text-[11px] text-stone-300">
-                      {100 + cls.bonusHp} HP · {cls.dashCooldown}s Dash
-                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Hero Classes */}
+              <div className="space-y-3">
+                <h3 className="font-souls text-sm font-bold text-stone-100 tracking-wider">
+                  HERO CLASSES &amp; PASSIVES (BOSS RUSH &amp; STARTER FRAMES)
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {HERO_CLASSES.map((cls) => (
+                    <div
+                      key={cls.id}
+                      className="bg-black/60 border rounded-lg p-4 space-y-2"
+                      style={{ borderColor: `${cls.accent}55` }}
+                    >
+                      <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                        <div>
+                          <span className="font-arcade text-xs" style={{ color: cls.accent }}>
+                            {cls.name}
+                          </span>
+                          <span className="text-xs text-slate-400 ml-2">· {cls.role}</span>
+                        </div>
+                        <span className="font-mono-num text-[11px] text-slate-300 tabular-nums">
+                          {100 + cls.bonusHp} HP · {cls.dashCooldown}s Dash
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-300 leading-relaxed">
+                        <span className="text-amber-300 font-semibold">Passive ({cls.passiveName}): </span>
+                        {PASSIVE_BREAKDOWN[cls.id]}
+                      </div>
+                      <div className="text-xs text-slate-300 leading-relaxed">
+                        <span className="font-semibold" style={{ color: cls.accent }}>
+                          Skill [E] {cls.skillName}:{' '}
+                        </span>
+                        {cls.skillDesc}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Advanced Boss Teamwork Counters */}
+              <div className="bg-black/60 border border-cyan-500/35 rounded-xl p-4 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-souls font-bold text-cyan-300 tracking-wider">
+                  <AlertTriangle className="w-4 h-4 text-cyan-400" />
+                  <span>HIGH DIFFICULTY &amp; CO-OP BOSS COUNTERS (NIGHTMARE / LOOP 2+)</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-300">
+                  <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/10">
+                    <strong className="text-amber-300 block mb-0.5">Safe Island Meltdown</strong>
+                    Stand inside the glowing Safe Circle during floor magma; Tank shields `[E]` block incoming shots for teammates.
                   </div>
-
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-1.5 text-[11px] font-mono-num text-amber-300 uppercase">
-                      <Shield className="w-3.5 h-3.5" />
-                      <span>Passive: {cls.passiveName}</span>
-                    </div>
-                    <p className="text-xs text-stone-300 leading-relaxed">{PASSIVE_BREAKDOWN[cls.id]}</p>
-                  </div>
-
-                  <div className="space-y-1 pt-1 border-t border-stone-900">
-                    <div className="flex items-center justify-between text-[11px] font-mono-num uppercase" style={{ color: cls.accent }}>
-                      <span className="flex items-center gap-1.5">
-                        <Zap className="w-3.5 h-3.5" /> Skill [E]: {cls.skillName}
-                      </span>
-                      <span>{cls.skillCooldown}s CD</span>
-                    </div>
-                    <p className="text-xs text-stone-300 leading-relaxed">{cls.skillDesc}</p>
+                  <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/10">
+                    <strong className="text-sky-300 block mb-0.5">Crimson Hunter Mark</strong>
+                    Step in front of marked allies with Tank Shield `[E]` or hit the channeling boss with skills to stagger it.
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Footer CTA */}
-        <div className="px-6 py-4 bg-black/90 border-t border-stone-800 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-          <span className="text-xs text-stone-400">
-            Complete 5 Interactive Drills: Grab Blade, Clean Dodge, Class/Weapon Skills, Inventory Bag/Flasks &amp; Boss Counter!
+        <div className="px-5 py-3.5 bg-black/85 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
+          <span className="text-xs text-slate-400">
+            Interactive Tutorial covers Move, Dash, Blade Orb, Skills, Chests/Loot/Souls &amp; Boss Weakened windows.
           </span>
           <div className="flex items-center gap-2.5 w-full sm:w-auto">
             <button
@@ -254,7 +302,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose, onLaunchA
                 soundEngine.playUiClick();
                 onClose();
               }}
-              className="px-4 py-2.5 rounded bg-stone-900 hover:bg-stone-800 border border-stone-700 text-xs font-semibold text-stone-300 cursor-pointer"
+              className="px-4 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-300 cursor-pointer"
             >
               Close
             </button>
@@ -265,10 +313,10 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose, onLaunchA
                 soundEngine.playBoonSelect();
                 onLaunchArena();
               }}
-              className="flex-1 sm:flex-initial px-5 py-2.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-arcade text-[11px] tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(217,119,6,0.35)]"
+              className="flex-1 sm:flex-initial px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-arcade text-[10px] tracking-wider flex items-center justify-center gap-2 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
-              <span>LAUNCH 5-DRILL ARENA</span>
+              <span>START 7-STEP TRAINING</span>
             </button>
           </div>
         </div>

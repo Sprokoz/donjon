@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Swords, Trophy, Users, User, Flame, Shield, ArrowLeft, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, WifiOff, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone, Film, LogIn, LogOut, Cloud, KeyRound } from 'lucide-react';
+import { Swords, Trophy, Users, User, Flame, Shield, ArrowLeft, BookOpen, Skull, Maximize2, Minimize2, Volume2, VolumeX, Globe, Copy, Check, Link2, RefreshCw, Wifi, WifiOff, CheckCircle2, Clock, Compass, PackageOpen, Sliders, RotateCcw, Trash2, Sparkles, UserX, Lightbulb, Eye, EyeOff, Smartphone, Film, LogIn, LogOut, Cloud, KeyRound, ChevronDown, MoreHorizontal } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
   COLOR_OPTIONS,
@@ -351,10 +351,32 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
     []
   );
 
+  const [rightTab, setRightTab] = useState<'lobbies' | 'armory' | 'ranks'>('lobbies');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [moreOpen]);
+
   const diffs: DifficultyKey[] = ['easy', 'medium', 'hard', 'cataclysm'];
 
   return (
-    <div className="relative h-dvh w-full bg-[#07080d] flex flex-col items-center p-4 sm:p-6 overflow-y-auto overflow-x-hidden">
+    <div className="relative h-dvh w-full bg-[#07080d] flex flex-col items-center p-3 sm:p-6 overflow-y-auto overflow-x-hidden">
       {/* Subtle atmospheric embers */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
         {embers.map((s) => (
@@ -372,10 +394,10 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
         ))}
       </div>
 
-      <div className="relative z-10 w-full max-w-4xl my-auto flex flex-col gap-5">
-        {/* Clean Header */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3.5">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="relative z-10 w-full max-w-5xl my-auto flex flex-col gap-4 sm:gap-5">
+        {/* Organized Header */}
+        <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 pb-3.5">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             {onBackToSplash && (
               <button
                 type="button"
@@ -384,7 +406,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                   soundEngine.playUiClick();
                   onBackToSplash();
                 }}
-                className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 title="Return to Title Screen"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -396,8 +418,52 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Compact Account & Souls Quick-Access */}
+            {onOpenSoulShop && soulsProfile && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onOpenSoulShop();
+                }}
+                className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/40 text-xs font-semibold text-amber-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                title="Open Soul Armory & Crates"
+              >
+                <PackageOpen className="w-3.5 h-3.5 text-amber-300" />
+                <span className="font-mono-num tabular-nums">{soulsProfile.souls.toLocaleString()} S</span>
+              </button>
+            )}
+
+            {(onOpenAccountModal || accountUser) && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  if (!accountUser && onOpenAccountModal && hasWifi) {
+                    onOpenAccountModal();
+                  } else {
+                    setRightTab('armory');
+                  }
+                }}
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  accountUser
+                    ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/20'
+                    : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                }`}
+                title={accountUser ? `Signed in as ${accountUser.displayName}` : 'Sign in or Register Account'}
+              >
+                {accountUser ? <Cloud className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
+                <span className="max-w-[90px] truncate hidden sm:inline">
+                  {accountUser ? accountUser.displayName : 'Log In'}
+                </span>
+              </button>
+            )}
+
             <PWAInstallButton compact />
+
             {onToggleMobileMode && (
               <button
                 type="button"
@@ -406,7 +472,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                   soundEngine.playUiClick();
                   onToggleMobileMode();
                 }}
-                className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   mobileMode
                     ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
                     : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:border-white/25'
@@ -414,9 +480,10 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                 title="Toggle Mobile Touch Controls"
               >
                 <Smartphone className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{mobileMode ? 'Mobile ON' : 'Mobile OFF'}</span>
+                <span className="hidden md:inline">{mobileMode ? 'Mobile ON' : 'Mobile'}</span>
               </button>
             )}
+
             <button
               type="button"
               onClick={() => {
@@ -429,11 +496,11 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                 }
                 soundEngine.playUiClick();
               }}
-              className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 isMuted
                   ? 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-white'
                   : menuAudioBlocked
-                  ? 'bg-amber-500/15 border-amber-400/60 text-amber-200 animate-pulse'
+                  ? 'bg-amber-500/15 border-amber-400/60 text-amber-200'
                   : 'bg-white/[0.04] border-white/10 text-slate-200 hover:border-white/25'
               }`}
               aria-label={
@@ -442,8 +509,8 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
               title={isMuted ? 'Unmute Music' : menuAudioBlocked ? 'Tap to Play Music' : 'Mute Music'}
             >
               {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              {!isMuted && menuAudioBlocked && <span>Play</span>}
             </button>
+
             {onOpenSettings && (
               <button
                 type="button"
@@ -452,13 +519,117 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                   soundEngine.playUiClick();
                   onOpenSettings();
                 }}
-                className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 title="Settings & Controls"
               >
                 <Sliders className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Settings</span>
+                <span className="hidden md:inline">Settings</span>
               </button>
             )}
+
+            {/* Clean More / Utilities Dropdown */}
+            <div ref={moreMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  setMoreOpen((o) => !o);
+                }}
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  anyCheatActive
+                    ? 'bg-red-500/15 border-red-400/50 text-red-200'
+                    : moreOpen
+                    ? 'bg-white/12 border-white/30 text-white'
+                    : 'bg-white/[0.04] border-white/10 text-slate-200 hover:border-white/25'
+                }`}
+                title="Updates, Credits, Suggestions, Cheats & Admin"
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+                <span>More</span>
+                <ChevronDown className="w-3 h-3 opacity-75" />
+              </button>
+
+              {moreOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-xl bg-[#0e111b] border border-white/15 shadow-2xl p-1.5 z-40 flex flex-col gap-1">
+                  {onOpenUpdates && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        setMoreOpen(false);
+                        onOpenUpdates();
+                      }}
+                      className="w-full px-3 py-2 rounded-lg hover:bg-white/[0.07] text-left text-xs font-medium text-slate-200 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                      <span>Updates &amp; Patch Notes</span>
+                    </button>
+                  )}
+                  {onOpenSuggestions && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        setMoreOpen(false);
+                        onOpenSuggestions();
+                      }}
+                      className="w-full px-3 py-2 rounded-lg hover:bg-white/[0.07] text-left text-xs font-medium text-slate-200 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Lightbulb className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span>Suggestions &amp; Feedback</span>
+                    </button>
+                  )}
+                  {onOpenCredits && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        setMoreOpen(false);
+                        onOpenCredits();
+                      }}
+                      className="w-full px-3 py-2 rounded-lg hover:bg-white/[0.07] text-left text-xs font-medium text-slate-200 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Film className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                      <span>Credits</span>
+                    </button>
+                  )}
+                  <div className="my-0.5 border-t border-white/10" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setMoreOpen(false);
+                      onOpenCheats();
+                    }}
+                    className="w-full px-3 py-2 rounded-lg hover:bg-white/[0.07] text-left text-xs font-medium text-slate-200 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Skull className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                      <span>Solo Cheats</span>
+                    </span>
+                    {anyCheatActive && (
+                      <span className="font-mono-num text-[10px] font-bold text-red-300">ON</span>
+                    )}
+                  </button>
+                  {onOpenAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        setMoreOpen(false);
+                        onOpenAdmin();
+                      }}
+                      className="w-full px-3 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-left text-xs font-semibold text-amber-200 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Admin Console</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => {
@@ -466,11 +637,10 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
                 soundEngine.playUiClick();
                 onToggleFullscreen();
               }}
-              className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="min-h-[38px] px-2 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-slate-400 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
             </button>
           </div>
         </header>
@@ -510,15 +680,17 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
           </div>
         )}
 
-        {/* Main 2-Column Setup */}
+        {/* Clean 2-Column Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          {/* Left: Mode & Difficulty */}
+          {/* Left: Primary Play Setup (Mode, Difficulty, Play + Tutorial CTAs) */}
           <div className="lg:col-span-7 bg-[#0d0f17] border border-white/10 rounded-xl p-5 flex flex-col gap-5">
             {/* Mode */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold tracking-wider text-slate-300 uppercase">Mode</span>
-                <span className="text-xs text-slate-500 truncate">
+                <span className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
+                  1 · Choose Mode
+                </span>
+                <span className="text-xs text-slate-400 truncate">
                   {mode === 'campaign'
                     ? 'Dungeon · 4 Bosses (1–5P)'
                     : mode === 'pvp'
@@ -599,7 +771,7 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
             {/* Difficulty */}
             <div className="space-y-2">
               <span className="text-xs font-semibold tracking-wider text-slate-300 uppercase block">
-                Difficulty
+                2 · Difficulty
               </span>
               <div className="flex flex-col gap-2">
                 {diffs.map((dKey) => {
@@ -640,313 +812,290 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.unlock();
-                soundEngine.playUiClick();
-                onContinue();
-              }}
-              className="mt-auto w-full py-3.5 px-5 rounded-lg bg-stone-100 hover:bg-amber-200 text-stone-950 font-arcade text-xs tracking-widest transition-colors cursor-pointer text-center"
-            >
-              SELECT
-            </button>
+            {/* Primary Play + Prominent Beginner Tutorial CTA */}
+            <div className="mt-auto pt-1 grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onContinue();
+                }}
+                className="sm:col-span-7 py-3.5 px-5 rounded-lg bg-stone-100 hover:bg-amber-200 text-stone-950 font-arcade text-xs tracking-widest transition-colors cursor-pointer text-center"
+              >
+                PLAY · SELECT HERO
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onOpenTutorial();
+                }}
+                className="sm:col-span-5 py-3.5 px-4 rounded-lg bg-amber-500/12 hover:bg-amber-500/22 border border-amber-400/45 text-amber-200 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <BookOpen className="w-4 h-4 text-amber-300 shrink-0" />
+                <span>How to Play</span>
+              </button>
+            </div>
           </div>
 
-          {/* Right: Account, Shop, Codex, Leaderboard & Utilities */}
-          <div className="lg:col-span-5 flex flex-col gap-3.5">
-            {(onOpenAccountModal || onSignOutAccount) && (
-              <div className="bg-[#0d0f17] border border-white/10 rounded-xl p-4 flex flex-col gap-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`p-2 rounded-lg shrink-0 ${
-                        accountUser ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.06] text-slate-300'
-                      }`}
-                    >
-                      {accountUser ? <Cloud className="w-4 h-4" /> : <User className="w-4 h-4" />}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-souls text-sm font-semibold text-stone-100 tracking-wide truncate">
-                          {accountUser ? accountUser.displayName : 'Player Account'}
-                        </span>
-                        {accountUser && (
-                          <span
-                            className={`text-[10px] font-mono-num shrink-0 ${
-                              accountSyncStatus === 'syncing'
-                                ? 'text-amber-300'
-                                : accountSyncStatus === 'error'
-                                ? 'text-rose-400'
-                                : 'text-emerald-400'
-                            }`}
-                          >
-                            {accountSyncStatus === 'syncing'
-                              ? 'Syncing...'
-                              : accountSyncStatus === 'error'
-                              ? 'Sync Issue'
-                              : 'Saved'}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-slate-400 mt-0.5 truncate">
-                        {accountUser && cloudStats
-                          ? `Best ${cloudStats.bestScore.toLocaleString()} · Floor ${cloudStats.highestFloor} · ${cloudStats.totalRuns} Runs`
-                          : accountUser
-                          ? hasWifi
-                            ? 'Progress synced to cloud'
-                            : 'Offline · local saves active'
-                          : hasWifi
-                          ? 'Create account or log in to save progress'
-                          : 'Wi-Fi needed to log in · local saves work offline'}
-                      </div>
-                    </div>
-                  </div>
-                  {accountUser ? (
-                    onSignOutAccount && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundEngine.unlock();
-                          soundEngine.playUiClick();
-                          onSignOutAccount();
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
-                        <span>Log Out</span>
-                      </button>
-                    )
-                  ) : (
-                    onOpenAccountModal && (
-                      <button
-                        type="button"
-                        disabled={!hasWifi || accountSyncStatus === 'syncing'}
-                        onClick={() => {
-                          soundEngine.unlock();
-                          soundEngine.playUiClick();
-                          onOpenAccountModal();
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-amber-200 disabled:opacity-50 disabled:cursor-not-allowed text-stone-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                      >
-                        {!hasWifi ? <WifiOff className="w-3.5 h-3.5" /> : <LogIn className="w-3.5 h-3.5" />}
-                        <span>
-                          {!hasWifi
-                            ? 'Offline'
-                            : accountSyncStatus === 'syncing'
-                            ? 'Syncing...'
-                            : 'Log In'}
-                        </span>
-                      </button>
-                    )
-                  )}
-                </div>
-                {accountError && (
-                  <p className="text-[11px] text-rose-400 leading-snug">{accountError}</p>
-                )}
-              </div>
-            )}
-
-            {onOpenSoulShop && (
+          {/* Right: Clean Tabbed Hub (Online Lobbies | Account & Armory | Hall of Champions) */}
+          <div className="lg:col-span-5 bg-[#0d0f17] border border-white/10 rounded-xl p-4 sm:p-5 flex flex-col gap-4">
+            {/* Segmented Tab Bar */}
+            <div className="grid grid-cols-3 gap-1 p-1 bg-black/55 border border-white/10 rounded-lg shrink-0">
               <button
                 type="button"
                 onClick={() => {
-                  soundEngine.unlock();
                   soundEngine.playUiClick();
-                  onOpenSoulShop();
+                  setRightTab('lobbies');
                 }}
-                className="w-full text-left bg-[#0d0f17] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 rounded-xl p-4 flex items-center justify-between gap-3 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="p-2 rounded-lg bg-sky-500/10 text-sky-300 shrink-0">
-                    <PackageOpen className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-souls text-sm font-semibold text-stone-100 tracking-wide">
-                      Soul Armory &amp; Crates
-                    </div>
-                    <div className="text-xs text-slate-400 mt-0.5 truncate">
-                      {soulsProfile
-                        ? `${soulsProfile.unlockedCosmetics.length}/${COSMETICS_CATALOG.length} Gear · ${soulsProfile.unlockedSkillEffects.length}/${SKILL_EFFECTS_CATALOG.length} VFX`
-                        : 'Unlock cosmetics & skill effects'}
-                    </div>
-                  </div>
-                </div>
-                {soulsProfile && (
-                  <span className="font-mono-num text-xs font-semibold text-amber-300 tabular-nums whitespace-nowrap shrink-0">
-                    {soulsProfile.souls.toLocaleString()} S
-                  </span>
-                )}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.unlock();
-                soundEngine.playUiClick();
-                onOpenTutorial();
-              }}
-              className="w-full text-left bg-[#0d0f17] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 rounded-xl p-4 flex items-center gap-3 transition-colors cursor-pointer"
-            >
-              <div className="p-2 rounded-lg bg-amber-500/10 text-amber-300 shrink-0">
-                <BookOpen className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="font-souls text-sm font-semibold text-stone-100 tracking-wide">
-                  Tutorial &amp; Class Codex
-                </div>
-                <div className="text-xs text-slate-400 mt-0.5">
-                  Classes, skills &amp; training arena
-                </div>
-              </div>
-            </button>
-
-            {/* Utility Strip: Credits, Updates, Suggestions, Cheats */}
-            <div className="grid grid-cols-2 gap-2">
-              {onOpenCredits && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playUiClick();
-                    onOpenCredits();
-                  }}
-                  className="px-3 py-2.5 rounded-lg bg-[#0d0f17] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
-                >
-                  <Film className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                  <span>Credits</span>
-                </button>
-              )}
-              {onOpenUpdates && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playUiClick();
-                    onOpenUpdates();
-                  }}
-                  className="px-3 py-2.5 rounded-lg bg-[#0d0f17] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-purple-300 shrink-0" />
-                  <span>Updates</span>
-                </button>
-              )}
-              {onOpenSuggestions && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playUiClick();
-                    onOpenSuggestions();
-                  }}
-                  className="px-3 py-2.5 rounded-lg bg-[#0d0f17] hover:bg-white/[0.06] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
-                >
-                  <Lightbulb className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <span>Suggestions</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  onOpenCheats();
-                }}
-                className={`px-3 py-2.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                  anyCheatActive
-                    ? 'bg-red-500/15 border-red-400/50 text-red-200'
-                    : 'bg-[#0d0f17] hover:bg-white/[0.06] border-white/10 hover:border-white/25 text-slate-200'
+                className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors truncate ${
+                  rightTab === 'lobbies'
+                    ? 'bg-cyan-500/20 text-cyan-100 border border-cyan-400/40'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <span className="flex items-center gap-2">
-                  <Skull className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                  <span>Cheats</span>
-                </span>
-                {anyCheatActive && (
-                  <span className="font-mono-num text-[10px] text-red-300">ON</span>
-                )}
+                <Globe className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Lobbies ({publicRooms.length})</span>
               </button>
-              {onOpenAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playUiClick();
-                    onOpenAdmin();
-                  }}
-                  className="col-span-2 px-3 py-2.5 rounded-lg bg-[#140e06] hover:bg-amber-950/60 border border-amber-500/45 hover:border-amber-400 text-xs font-semibold text-amber-200 flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                >
-                  <KeyRound className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>Admin Console</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setRightTab('armory');
+                }}
+                className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors truncate ${
+                  rightTab === 'armory'
+                    ? 'bg-amber-500/20 text-amber-100 border border-amber-400/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <PackageOpen className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Armory</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setRightTab('ranks');
+                }}
+                className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors truncate ${
+                  rightTab === 'ranks'
+                    ? 'bg-white/12 text-white border border-white/20'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Trophy className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Ranks</span>
+              </button>
             </div>
 
-            {/* Live Cross-Mode Online Lobbies */}
-            <div className="bg-[#0d0f17] border border-white/10 rounded-xl p-4">
-              <CrossModeLobbyList
-                rooms={publicRooms}
-                hasWifi={hasWifi}
-                compact
-                onRefresh={onRefreshRooms}
-                onJoinRoom={onJoinListedRoom}
-              />
-            </div>
-
-            {/* Leaderboard */}
-            <div className="flex-1 bg-[#0d0f17] border border-white/10 rounded-xl p-4 flex flex-col">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <Trophy className="w-4 h-4 text-amber-400" />
-                  <h2 className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
-                    Hall of Champions
-                  </h2>
+            {rightTab === 'lobbies' && (
+              <div className="flex-1 flex flex-col justify-between gap-3">
+                <CrossModeLobbyList
+                  rooms={publicRooms}
+                  hasWifi={hasWifi}
+                  compact
+                  onRefresh={onRefreshRooms}
+                  onJoinRoom={onJoinListedRoom}
+                />
+                <div className="rounded-lg border border-white/10 bg-black/40 px-3.5 py-2.5 text-xs text-slate-400 leading-relaxed">
+                  Click <strong className="text-slate-200">Play · Select Hero</strong> to host your own Solo, Local Co-op, or Online room in any mode.
                 </div>
-                <span className="text-[11px] text-slate-500">Best Runs</span>
               </div>
-              {leaderboard.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center text-xs text-slate-500 text-center py-6">
-                  No completed runs yet.
-                </div>
-              ) : (
-                <div className="space-y-1.5 overflow-y-auto max-h-44">
-                  {leaderboard.slice(0, 5).map((entry, idx) => (
-                    <div
-                      key={entry.id}
-                      className="flex items-center justify-between text-xs py-1.5 px-2.5 rounded-lg bg-black/40 border border-white/[0.06]"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="font-mono-num text-slate-500 w-4">#{idx + 1}</span>
-                        <span
-                          className={`font-arcade text-[10px] w-4 text-center ${
-                            entry.rank === 'S'
-                              ? 'text-amber-400'
-                              : entry.rank === 'A'
-                              ? 'text-red-400'
-                              : 'text-slate-300'
+            )}
+
+            {rightTab === 'armory' && (
+              <div className="flex-1 flex flex-col gap-3.5">
+                {(onOpenAccountModal || onSignOutAccount) && (
+                  <div className="bg-black/45 border border-white/10 rounded-xl p-4 flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`p-2 rounded-lg shrink-0 ${
+                            accountUser ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.06] text-slate-300'
                           }`}
                         >
-                          {entry.rank}
-                        </span>
-                        <span className="text-slate-300 truncate">
-                          {DIFFICULTY_SETTINGS[entry.difficulty]?.label ?? entry.difficulty} · {entry.numPlayers}P
-                        </span>
-                        {entry.cheated && (
-                          <span className="font-mono-num text-[9px] text-red-400 font-bold">
-                            SHAME
-                          </span>
-                        )}
+                          {accountUser ? <Cloud className="w-4 h-4" /> : <User className="w-4 h-4" />}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-souls text-sm font-semibold text-stone-100 tracking-wide truncate">
+                              {accountUser ? accountUser.displayName : 'Player Account'}
+                            </span>
+                            {accountUser && (
+                              <span
+                                className={`text-[10px] font-mono-num shrink-0 ${
+                                  accountSyncStatus === 'syncing'
+                                    ? 'text-amber-300'
+                                    : accountSyncStatus === 'error'
+                                    ? 'text-rose-400'
+                                    : 'text-emerald-400'
+                                }`}
+                              >
+                                {accountSyncStatus === 'syncing'
+                                  ? 'Syncing...'
+                                  : accountSyncStatus === 'error'
+                                  ? 'Sync Issue'
+                                  : 'Saved'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-400 mt-0.5 truncate">
+                            {accountUser && cloudStats
+                              ? `Best ${cloudStats.bestScore.toLocaleString()} · Floor ${cloudStats.highestFloor} · ${cloudStats.totalRuns} Runs`
+                              : accountUser
+                              ? hasWifi
+                                ? 'Progress synced to cloud'
+                                : 'Offline · local saves active'
+                              : hasWifi
+                              ? 'Create account or log in to save progress'
+                              : 'Wi-Fi needed to log in · local saves work offline'}
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-3 font-mono-num tabular-nums shrink-0">
-                        <span className="text-slate-500">{formatDuration(entry.elapsedSeconds)}</span>
-                        <span className="text-white font-semibold">{entry.score.toLocaleString()}</span>
+                      {accountUser ? (
+                        onSignOutAccount && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundEngine.unlock();
+                              soundEngine.playUiClick();
+                              onSignOutAccount();
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            <span>Log Out</span>
+                          </button>
+                        )
+                      ) : (
+                        onOpenAccountModal && (
+                          <button
+                            type="button"
+                            disabled={!hasWifi || accountSyncStatus === 'syncing'}
+                            onClick={() => {
+                              soundEngine.unlock();
+                              soundEngine.playUiClick();
+                              onOpenAccountModal();
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-amber-200 disabled:opacity-50 disabled:cursor-not-allowed text-stone-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                          >
+                            {!hasWifi ? <WifiOff className="w-3.5 h-3.5" /> : <LogIn className="w-3.5 h-3.5" />}
+                            <span>
+                              {!hasWifi
+                                ? 'Offline'
+                                : accountSyncStatus === 'syncing'
+                                ? 'Syncing...'
+                                : 'Log In'}
+                            </span>
+                          </button>
+                        )
+                      )}
+                    </div>
+                    {accountError && (
+                      <p className="text-[11px] text-rose-400 leading-snug">{accountError}</p>
+                    )}
+                  </div>
+                )}
+
+                {onOpenSoulShop && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      soundEngine.playUiClick();
+                      onOpenSoulShop();
+                    }}
+                    className="w-full text-left bg-black/45 hover:bg-white/[0.06] border border-amber-500/30 hover:border-amber-400/60 rounded-xl p-4 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="p-2.5 rounded-lg bg-sky-500/15 text-sky-300 shrink-0">
+                        <PackageOpen className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-souls text-sm font-semibold text-stone-100 tracking-wide">
+                          Soul Armory &amp; Crates
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5 truncate">
+                          {soulsProfile
+                            ? `${soulsProfile.unlockedCosmetics.length}/${COSMETICS_CATALOG.length} Cosmetics · ${soulsProfile.unlockedSkillEffects.length}/${SKILL_EFFECTS_CATALOG.length} Skill VFX`
+                            : 'Unlock cosmetics & skill effects'}
+                        </div>
                       </div>
                     </div>
-                  ))}
+                    {soulsProfile && (
+                      <span className="font-mono-num text-xs font-bold text-amber-300 tabular-nums whitespace-nowrap shrink-0">
+                        {soulsProfile.souls.toLocaleString()} S
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                <div className="mt-auto rounded-xl border border-white/10 bg-black/40 p-3.5 space-y-1.5 text-xs text-slate-400 leading-relaxed">
+                  <div className="font-semibold text-slate-200">How Souls &amp; Loot Work</div>
+                  <p>
+                    Open dungeon Chests with <strong className="text-amber-300">[E]</strong> to collect Coins &amp; Loot into your Bag <strong className="text-amber-300">[I]</strong>. Survive to Win or Extract to convert Loot into <strong className="text-cyan-300">Souls</strong>!
+                  </p>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
+
+            {rightTab === 'ranks' && (
+              <div className="flex-1 flex flex-col">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <Trophy className="w-4 h-4 text-amber-400" />
+                    <h2 className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
+                      Hall of Champions
+                    </h2>
+                  </div>
+                  <span className="text-[11px] text-slate-500">Best Runs</span>
+                </div>
+                {leaderboard.length === 0 ? (
+                  <div className="flex-1 flex items-center justify-center text-xs text-slate-500 text-center py-8">
+                    No completed runs yet. Finish a Campaign or Boss Rush to set your record!
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 overflow-y-auto max-h-[300px] pr-0.5">
+                    {leaderboard.slice(0, 8).map((entry, idx) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between text-xs py-2 px-3 rounded-lg bg-black/45 border border-white/[0.06]"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="font-mono-num text-slate-500 w-5">#{idx + 1}</span>
+                          <span
+                            className={`font-arcade text-[10px] w-4 text-center ${
+                              entry.rank === 'S'
+                                ? 'text-amber-400'
+                                : entry.rank === 'A'
+                                ? 'text-red-400'
+                                : 'text-slate-300'
+                            }`}
+                          >
+                            {entry.rank}
+                          </span>
+                          <span className="text-slate-300 truncate">
+                            {DIFFICULTY_SETTINGS[entry.difficulty]?.label ?? entry.difficulty} · {entry.numPlayers}P
+                          </span>
+                          {entry.cheated && (
+                            <span className="font-mono-num text-[9px] text-red-400 font-bold">
+                              SHAME
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 font-mono-num tabular-nums shrink-0">
+                          <span className="text-slate-500">{formatDuration(entry.elapsedSeconds)}</span>
+                          <span className="text-white font-semibold">{entry.score.toLocaleString()}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

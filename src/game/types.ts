@@ -464,6 +464,9 @@ export interface PlayerProjectile {
   bossDamage?: number;
   skillDamageMult?: number;
   effectId?: SkillEffectId | null;
+  startX?: number;
+  startY?: number;
+  spawnTag?: string;
 }
 
 export interface SkillZone {
@@ -991,7 +994,7 @@ export interface FloatingText {
 }
 
 export interface DeathEffect {
-  type: 'shockwave' | 'particle';
+  type: 'shockwave' | 'particle' | 'zodiac_stamp' | 'zodiac_link';
   x: number;
   y: number;
   radius?: number;
@@ -1002,6 +1005,10 @@ export interface DeathEffect {
   alpha: number;
   color: string;
   lifetime: number;
+  maxLifetime?: number;
+  effectId?: SkillEffectId | null;
+  targetX?: number;
+  targetY?: number;
 }
 
 export interface ComicSlash {
@@ -1601,6 +1608,9 @@ export interface HudSnapshot {
   tutorialStep: number;
   tutorialTitle: string;
   tutorialObjective: string;
+  tutorialHint?: string;
+  tutorialKeyHint?: string;
+  tutorialCompleted?: boolean;
   tutorialProgress: number;
   tutorialTotal: number;
   tutorialWeapon?: WeaponId;

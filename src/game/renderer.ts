@@ -1,11 +1,12 @@
 import { GameRuntime, getBossVariantDef, getTentacleSegments } from './engine';
 import { getSkillEffectPalette } from './cosmetics';
-import { CANVAS_HEIGHT, CANVAS_WIDTH, ChestRarity, CosmeticId, DungeonGate, Enemy, getGateHallwayBounds, HeroClassId, HudSettings, LOOT_RARITY_META, MobileSkillAimState, Player, PlayerId, SkillEffectId, WEAPONS_CATALOG, WeaponId } from './types';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, ChestRarity, CosmeticId, DungeonGate, Enemy, getGateHallwayBounds, HeroClassId, HudSettings, LOOT_RARITY_META, MobileSkillAimState, Player, PlayerId, PlayerProjectile, SkillEffectId, WEAPONS_CATALOG, WeaponId } from './types';
 
 // Offscreen caches to eliminate per-frame shadowBlur and radial gradient allocations
 const bgCache = new Map<string, HTMLCanvasElement>();
 const bulletCache = new Map<string, HTMLCanvasElement>();
 const auraGlowCache = new Map<string, HTMLCanvasElement>();
+const zodiacStarCache = new Map<string, HTMLCanvasElement>();
 const gateMeasureCache = new WeakMap<
   DungeonGate,
   {
@@ -20,8 +21,32 @@ const gateMeasureCache = new WeakMap<
   }
 >();
 const MAX_BG_CACHE = 4;
-const MAX_BULLET_CACHE = 48;
+const MAX_BULLET_CACHE = 128;
 const MAX_AURA_CACHE = 8;
+const MAX_ZODIAC_STAR_CACHE = 96;
+
+// Reusable scratch buffers & static dash patterns (zero per-frame heap churn)
+const _constStarX = new Float64Array(16);
+const _constStarY = new Float64Array(16);
+const zodiacKunaiGroups = new Map<string, PlayerProjectile[]>();
+
+const DASH_EMPTY: number[] = [];
+const DASH_4_3: number[] = [4, 3];
+const DASH_5_4: number[] = [5, 4];
+const DASH_5_5: number[] = [5, 5];
+const DASH_6_5: number[] = [6, 5];
+const DASH_6_6: number[] = [6, 6];
+const DASH_7_5: number[] = [7, 5];
+const DASH_7_6: number[] = [7, 6];
+const DASH_8_5: number[] = [8, 5];
+const DASH_8_6: number[] = [8, 6];
+const DASH_8_7: number[] = [8, 7];
+const DASH_10_6: number[] = [10, 6];
+const DASH_10_8: number[] = [10, 8];
+const DASH_12_8: number[] = [12, 8];
+const DASH_12_10: number[] = [12, 10];
+const DASH_14_6: number[] = [14, 6];
+const DASH_14_8: number[] = [14, 8];
 
 const BOSS_GATE_ROLE_STYLE: Record<string, { label: string; color: string }> = {
   tank_shield: { label: 'TANK', color: '#38bdf8' },
@@ -146,6 +171,12 @@ export function clearRendererCaches(): void {
     cvs.height = 0;
   });
   auraGlowCache.clear();
+  zodiacStarCache.forEach((cvs) => {
+    cvs.width = 0;
+    cvs.height = 0;
+  });
+  zodiacStarCache.clear();
+  zodiacKunaiGroups.clear();
 }
 
 function getArenaBgCanvas(realm: 'iron' | 'void' | 'oni' | 'eclipse', width: number, height: number): HTMLCanvasElement {
@@ -1442,6 +1473,7 @@ export function renderLobbyHeroPreview(
   const vfxSecondary = fxPal ? fxPal.secondary : '#bae6fd';
   const vfxCore = fxPal ? fxPal.core : '#ffffff';
   const hasVfx = Boolean(opts.skillEffectId);
+  const isZodiac = isZodiacEffect(opts.skillEffectId);
   const isSecret = isSecretEffect(opts.skillEffectId);
 
   const cx = width * 0.5;
@@ -1481,6 +1513,10 @@ export function renderLobbyHeroPreview(
         drawGalaxySpiral(ctx, 0, 0, plinthRx * 1.15, now / 700, vfxPrimary, vfxSecondary, vfxCore);
       } else {
         drawZodiacWheelRing(ctx, 0, 0, plinthRx * 1.15, now / 950, vfxPrimary, vfxSecondary, vfxCore);
+        drawZodiacConstellation(ctx, opts.skillEffectId, 0, 0, plinthRx * 0.92, now / 1200, 0.85, now, {
+          showBackdropDisc: true,
+          lineScale: 0.88,
+        });
       }
       ctx.restore();
     }
@@ -1523,6 +1559,17 @@ export function renderLobbyHeroPreview(
       ctx.strokeStyle = vfxCore;
       ctx.lineWidth = 1.8;
       ctx.stroke();
+      if (isZodiac) {
+        drawZodiacStar(
+          ctx,
+          Math.cos(rot + 0.35) * (r * 1.75),
+          Math.sin(rot + 0.35) * (r * 1.75),
+          4.2,
+          rot,
+          vfxCore,
+          '#020617'
+        );
+      }
       ctx.restore();
     }
   }
@@ -1644,7 +1691,31 @@ export function renderLobbyHeroPreview(
     const ox = hx + Math.cos(orbAng) * (plinthRx * 0.85);
     const oy = hy + Math.sin(orbAng) * 14;
     ctx.save();
-    if (isSecret) {
+    if (isZodiac) {
+      // Crisp floating Zodiac Constellation Diagram emblem in upper-right corner of Lobby card
+      const diagR = Math.min(18, Math.max(12, width * 0.115));
+      drawZodiacConstellation(ctx, opts.skillEffectId, width - diagR - 10, diagR + 10, diagR, now / 1800, 0.92, now, {
+        showBackdropDisc: true,
+        showOuterRing: true,
+        lineScale: 0.78,
+      });
+      // Weapon-matched Zodiac astral projectile preview in lobby
+      const cycle = (now % 1600) / 1600;
+      if (opts.weaponId === 'ranger_bow' && cycle < 0.8) {
+        const ax = hx + 16 + cycle * 36;
+        const ay = hy - 8;
+        ctx.strokeStyle = vfxSecondary;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(ax - 16, ay + 2);
+        ctx.lineTo(ax - 9, ay - 2);
+        ctx.lineTo(ax, ay);
+        ctx.stroke();
+        drawZodiacStar(ctx, ax, ay, 4.4, now / 150, vfxCore, '#020617');
+      } else {
+        drawZodiacStar(ctx, ox, oy, 5, now / 220, vfxCore, '#020617');
+      }
+    } else if (isSecret) {
       drawSecretEffectMotif(ctx, opts.skillEffectId, ox, oy, 8.5, now / 360, now, vfxPrimary, vfxSecondary, vfxCore);
     } else {
       ctx.fillStyle = vfxSecondary;
@@ -2183,6 +2254,53 @@ function isSecretEffect(id: SkillEffectId | null | undefined): boolean {
   return isZodiacEffect(id) || isGalaxyEffect(id);
 }
 
+function getZodiacStarSprite(r: number, fill: string, inkStroke: string): HTMLCanvasElement {
+  const qr = Math.max(2, Math.round(r * 2) / 2);
+  const key = `${qr}_${fill}_${inkStroke}`;
+  const cached = zodiacStarCache.get(key);
+  if (cached) return cached;
+  if (zodiacStarCache.size >= MAX_ZODIAC_STAR_CACHE) {
+    const oldestKey = zodiacStarCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const old = zodiacStarCache.get(oldestKey);
+      if (old) {
+        old.width = 0;
+        old.height = 0;
+      }
+      zodiacStarCache.delete(oldestKey);
+    }
+  }
+  const strokeW = Math.max(1.8, qr * 0.34);
+  const pad = Math.ceil(strokeW + 2);
+  const half = Math.ceil(qr + pad);
+  const dim = half * 2;
+  const off = document.createElement('canvas');
+  off.width = dim;
+  off.height = dim;
+  const octx = off.getContext('2d');
+  if (octx) {
+    const ir = qr * 0.34;
+    octx.lineJoin = 'round';
+    octx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const rad = i % 2 === 0 ? qr : ir;
+      const px = half + Math.cos(a) * rad;
+      const py = half + Math.sin(a) * rad;
+      if (i === 0) octx.moveTo(px, py);
+      else octx.lineTo(px, py);
+    }
+    octx.closePath();
+    octx.strokeStyle = inkStroke;
+    octx.lineWidth = strokeW;
+    octx.stroke();
+    octx.fillStyle = fill;
+    octx.fill();
+  }
+  zodiacStarCache.set(key, off);
+  return off;
+}
+
 function drawZodiacStar(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -2192,22 +2310,449 @@ function drawZodiacStar(
   fill: string,
   inkStroke = '#020617'
 ): void {
-  const ir = r * 0.34;
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = rot + (i * Math.PI) / 4;
-    const rad = i % 2 === 0 ? r : ir;
-    const px = x + Math.cos(a) * rad;
-    const py = y + Math.sin(a) * rad;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
+  const sprite = getZodiacStarSprite(r, fill, inkStroke);
+  const half = sprite.width * 0.5;
+  if (Math.abs(rot) <= 0.02) {
+    ctx.drawImage(sprite, x - half, y - half);
+    return;
   }
-  ctx.closePath();
-  ctx.strokeStyle = inkStroke;
-  ctx.lineWidth = Math.max(1.8, r * 0.34);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.drawImage(sprite, -half, -half);
+  ctx.restore();
+}
+
+interface ZodiacConstellationGraph {
+  stars: readonly [number, number][];
+  edges: readonly [number, number][];
+  anchors: readonly number[];
+}
+
+const ZODIAC_CONSTELLATIONS: Record<string, ZodiacConstellationGraph> = {
+  // Aries: curved ram horn arc (Hamal, Sheratan, Mesarthim, 41 Arietis)
+  zodiac_aries: {
+    stars: [
+      [-0.78, -0.34],
+      [-0.24, -0.44],
+      [0.34, -0.22],
+      [0.68, 0.14],
+      [0.54, 0.46],
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+    ],
+    anchors: [1, 2],
+  },
+  // Taurus: V-shaped Hyades bull face + sweeping twin horns (Aldebaran + Elnath)
+  zodiac_taurus: {
+    stars: [
+      [-0.84, -0.62],
+      [-0.3, -0.22],
+      [0.02, 0.12],
+      [-0.24, 0.56],
+      [-0.58, 0.78],
+      [0.42, -0.22],
+      [0.86, -0.58],
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+      [2, 5],
+      [5, 6],
+    ],
+    anchors: [2, 6],
+  },
+  // Gemini: twin parallel star figures (Castor & Pollux heads + joined waist + legs)
+  zodiac_gemini: {
+    stars: [
+      [-0.42, -0.78], // 0 Castor head
+      [0.38, -0.72],  // 1 Pollux head
+      [-0.44, -0.28], // 2 left torso
+      [0.36, -0.22],  // 3 right torso
+      [-0.68, 0.24],  // 4 left arm/foot
+      [-0.22, 0.68],  // 5 left leg
+      [0.18, 0.66],   // 6 right leg
+      [0.66, 0.28],   // 7 right hand
+    ],
+    edges: [
+      [0, 2],
+      [1, 3],
+      [2, 3],
+      [2, 4],
+      [2, 5],
+      [3, 6],
+      [3, 7],
+    ],
+    anchors: [0, 1],
+  },
+  // Cancer: inverted-Y crab shell (Altarf, Asellus Borealis/Australis, Acubens, Iota Cancri)
+  zodiac_cancer: {
+    stars: [
+      [0.02, -0.8],
+      [0.0, -0.18],
+      [-0.12, 0.16],
+      [-0.68, 0.72],
+      [0.66, 0.66],
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [2, 4],
+    ],
+    anchors: [1, 3],
+  },
+  // Leo: sickle mane hook + lion hindquarters & Regulus/Denebola
+  zodiac_leo: {
+    stars: [
+      [-0.44, -0.76], // 0 sickle tip
+      [-0.68, -0.5],  // 1 sickle curve
+      [-0.64, -0.12], // 2 Algieba
+      [-0.36, 0.14],  // 3 sickle base
+      [-0.34, 0.56],  // 4 Regulus
+      [0.24, 0.08],   // 5 Zosma
+      [0.2, 0.54],    // 6 Chertan
+      [0.82, 0.34],   // 7 Denebola tail
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+      [4, 6],
+      [3, 5],
+      [5, 6],
+      [5, 7],
+      [6, 7],
+    ],
+    anchors: [4, 7],
+  },
+  // Virgo: maiden spire + diamond torso + bright wheat star Spica
+  zodiac_virgo: {
+    stars: [
+      [-0.18, -0.78], // 0 head spire
+      [-0.58, -0.26], // 1 left arm
+      [-0.08, -0.22], // 2 shoulder
+      [0.44, -0.36],  // 3 Porrima
+      [-0.2, 0.32],   // 4 torso base
+      [0.32, 0.22],   // 5 hip
+      [0.72, 0.66],   // 6 Spica
+      [-0.66, 0.68],  // 7 skirt hem
+    ],
+    edges: [
+      [0, 2],
+      [1, 2],
+      [2, 3],
+      [2, 4],
+      [3, 5],
+      [4, 5],
+      [4, 7],
+      [5, 6],
+    ],
+    anchors: [6, 3],
+  },
+  // Libra: balanced beam & diamond scales pan
+  zodiac_libra: {
+    stars: [
+      [0.0, -0.68],   // 0 Zubeneschamali (crown)
+      [-0.64, -0.06], // 1 left scale
+      [0.64, -0.14],  // 2 Zubenelgenubi right scale
+      [-0.38, 0.56],  // 3 left base
+      [0.36, 0.62],   // 4 right base
+    ],
+    edges: [
+      [0, 1],
+      [0, 2],
+      [1, 2],
+      [1, 3],
+      [2, 4],
+    ],
+    anchors: [0, 2],
+  },
+  // Scorpio: 3-claw head -> red Antares heart -> hooked J-tail stinger Shaula
+  zodiac_scorpio: {
+    stars: [
+      [-0.66, -0.58], // 0 upper claw
+      [-0.78, -0.2],  // 1 mid claw
+      [-0.62, 0.16],  // 2 lower claw
+      [-0.42, -0.18], // 3 crown join
+      [-0.18, -0.06], // 4 Antares heart
+      [0.14, 0.2],    // 5 spine
+      [0.42, 0.58],   // 6 tail bend
+      [0.72, 0.48],   // 7 lower hook
+      [0.74, 0.1],    // 8 stinger tip Shaula
+      [0.52, 0.02],   // 9 barb
+    ],
+    edges: [
+      [0, 3],
+      [1, 3],
+      [2, 3],
+      [3, 4],
+      [4, 5],
+      [5, 6],
+      [6, 7],
+      [7, 8],
+      [8, 9],
+    ],
+    anchors: [4, 8],
+  },
+  // Sagittarius: archer bow arc + drawn arrow & teapot stars
+  zodiac_sagittarius: {
+    stars: [
+      [-0.14, -0.74], // 0 bow upper tip
+      [0.24, -0.22],  // 1 upper bow limb
+      [0.26, 0.28],   // 2 lower bow limb
+      [-0.12, 0.74],  // 3 bow lower tip
+      [-0.66, 0.16],  // 4 arrow nock / handle
+      [0.02, 0.02],   // 5 teapot center
+      [0.76, -0.24],  // 6 arrow spout tip
+      [0.54, 0.48],   // 7 teapot base
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [4, 5],
+      [5, 6],
+      [1, 6],
+      [2, 7],
+      [4, 7],
+    ],
+    anchors: [6, 1],
+  },
+  // Capricorn: winged sea-goat triangle (Algedi, Nashira, Deneb Algedi)
+  zodiac_capricorn: {
+    stars: [
+      [-0.78, -0.44], // 0 Algedi horn
+      [-0.24, -0.22], // 1 brow
+      [0.34, -0.3],   // 2 dorsal ridge
+      [0.82, -0.48],  // 3 Deneb Algedi tail tip
+      [0.52, 0.26],   // 4 tail flank
+      [0.02, 0.66],   // 5 belly vertex
+      [-0.48, 0.18],  // 6 chest
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+      [4, 5],
+      [5, 6],
+      [6, 0],
+    ],
+    anchors: [0, 3],
+  },
+  // Aquarius: tilted water-jar cluster + twin flowing zigzag streams
+  zodiac_aquarius: {
+    stars: [
+      [-0.62, -0.62], // 0 Sadalmelik shoulder
+      [-0.14, -0.68], // 1 Sadalsuud
+      [0.22, -0.34],  // 2 water jar top
+      [0.54, -0.42],  // 3 jar lip
+      [0.14, 0.02],   // 4 jar neck
+      [-0.26, 0.26],  // 5 stream bend A
+      [-0.58, 0.72],  // 6 stream base A
+      [0.44, 0.34],   // 7 stream bend B
+      [0.72, 0.74],   // 8 stream base B
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [2, 4],
+      [4, 5],
+      [5, 6],
+      [4, 7],
+      [7, 8],
+    ],
+    anchors: [0, 3],
+  },
+  // Pisces: V-cord anchor Alrescha linking West circlet ring and North fish
+  zodiac_pisces: {
+    stars: [
+      [0.12, 0.72],   // 0 Alrescha V-vertex
+      [-0.32, 0.36],  // 1 west cord
+      [-0.62, 0.02],  // 2 west circlet E
+      [-0.82, -0.2],  // 3 west circlet N
+      [-0.6, -0.44],  // 4 west circlet W
+      [-0.36, -0.18], // 5 west circlet S
+      [0.44, 0.18],   // 6 north cord
+      [0.64, -0.34],  // 7 north fish mid
+      [0.76, -0.78],  // 8 north fish tip
+    ],
+    edges: [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+      [4, 5],
+      [5, 2],
+      [0, 6],
+      [6, 7],
+      [7, 8],
+    ],
+    anchors: [0, 8],
+  },
+};
+
+function drawZodiacConstellation(
+  ctx: CanvasRenderingContext2D,
+  effectId: SkillEffectId | null | undefined,
+  cx: number,
+  cy: number,
+  radius: number,
+  rotation: number,
+  alpha: number,
+  pulseTime: number,
+  opts?: {
+    showBackdropDisc?: boolean;
+    showEmblem?: boolean;
+    showOuterRing?: boolean;
+    lineScale?: number;
+  }
+): void {
+  if (!effectId || !effectId.startsWith('zodiac_')) return;
+  const graph = ZODIAC_CONSTELLATIONS[effectId];
+  if (!graph) return;
+  const pal = getSkillEffectPalette(effectId, pulseTime);
+  if (!pal || alpha <= 0.01) return;
+
+  const r = Math.max(8, radius);
+  const ink = '#020617';
+  const cosR = Math.cos(rotation);
+  const sinR = Math.sin(rotation);
+  const lineScale = opts?.lineScale ?? 1;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // 1. Faint glowing astral halo disc underneath (zero shadowBlur!)
+  if (opts?.showBackdropDisc !== false) {
+    ctx.globalAlpha = alpha * 0.22;
+    ctx.fillStyle = pal.primary;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.98, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = alpha * 0.16;
+    ctx.fillStyle = pal.secondary;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 2. Optional faint Zodiac emblem inked behind the star lines
+  if (opts?.showEmblem) {
+    ctx.globalAlpha = alpha * 0.24;
+    drawSecretEffectMotif(ctx, effectId, 0, 0, r * 0.56, rotation * 0.35, pulseTime, pal.primary, pal.secondary, pal.core);
+  }
+
+  // 3. Optional crisp astrolabe rim ticks
+  if (opts?.showOuterRing) {
+    ctx.globalAlpha = alpha * 0.72;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(3, r * 0.065) * lineScale;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.02, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = pal.primary;
+    ctx.lineWidth = Math.max(1.4, r * 0.032) * lineScale;
+    ctx.stroke();
+  }
+
+  // Pre-transform normalized coordinates once into module-level typed arrays (zero heap churn)
+  const starLen = Math.min(graph.stars.length, _constStarX.length);
+  for (let si = 0; si < starLen; si++) {
+    const st = graph.stars[si];
+    _constStarX[si] = (st[0] * cosR - st[1] * sinR) * r;
+    _constStarY[si] = (st[0] * sinR + st[1] * cosR) * r;
+  }
+  const edgeLen = graph.edges.length;
+  const activeEdgeIdx = Math.floor(pulseTime / 140) % Math.max(1, edgeLen);
+
+  // 4. Inked under-stroke for constellation bridge edges
+  ctx.globalAlpha = alpha * 0.88;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = Math.max(3.2, Math.min(6.5, r * 0.085)) * lineScale;
+  ctx.beginPath();
+  for (let ei = 0; ei < edgeLen; ei++) {
+    const edge = graph.edges[ei];
+    const aIdx = edge[0];
+    const bIdx = edge[1];
+    ctx.moveTo(_constStarX[aIdx], _constStarY[aIdx]);
+    ctx.lineTo(_constStarX[bIdx], _constStarY[bIdx]);
+  }
   ctx.stroke();
-  ctx.fillStyle = fill;
-  ctx.fill();
+
+  // Solid primary celestial bridge + dotted inner core filament
+  ctx.strokeStyle = pal.primary;
+  ctx.lineWidth = Math.max(1.6, Math.min(3.6, r * 0.045)) * lineScale;
+  ctx.stroke();
+
+  if (r >= 22) {
+    ctx.globalAlpha = alpha * 0.75;
+    ctx.setLineDash(r >= 40 ? DASH_6_5 : DASH_4_3);
+    ctx.lineDashOffset = -(pulseTime / 36);
+    ctx.strokeStyle = pal.secondary;
+    ctx.lineWidth = Math.max(1.1, Math.min(2.2, r * 0.025)) * lineScale;
+    ctx.stroke();
+    ctx.setLineDash(DASH_EMPTY);
+  }
+
+  // Highlighted traveling pulse along sequential constellation bridge segment
+  if (edgeLen > 0) {
+    const activeEdge = graph.edges[activeEdgeIdx];
+    const aIdx = activeEdge[0];
+    const bIdx = activeEdge[1];
+    ctx.globalAlpha = alpha * 0.95;
+    ctx.strokeStyle = pal.core;
+    ctx.lineWidth = Math.max(1.8, Math.min(3.4, r * 0.048)) * lineScale;
+    ctx.beginPath();
+    ctx.moveTo(_constStarX[aIdx], _constStarY[aIdx]);
+    ctx.lineTo(_constStarX[bIdx], _constStarY[bIdx]);
+    ctx.stroke();
+  }
+
+  // 5. Star nodes with sequential twinkling & emphasized anchor stars
+  const baseStarR = Math.max(2.6, Math.min(7.5, r * 0.11));
+  const anchor0 = graph.anchors[0] ?? -1;
+  const anchor1 = graph.anchors[1] ?? -1;
+  for (let si = 0; si < starLen; si++) {
+    const sx = _constStarX[si];
+    const sy = _constStarY[si];
+    const isAnchor = si === anchor0 || si === anchor1;
+    const twinkle = 0.72 + 0.28 * Math.sin(pulseTime / 145 - si * 0.85);
+    const starSize = baseStarR * (isAnchor ? 1.48 : 0.95) * twinkle;
+
+    if (isAnchor) {
+      ctx.globalAlpha = alpha * 0.42;
+      ctx.strokeStyle = pal.secondary;
+      ctx.lineWidth = Math.max(1.1, starSize * 0.24);
+      ctx.beginPath();
+      ctx.arc(sx, sy, starSize * 1.15, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha;
+    drawZodiacStar(
+      ctx,
+      sx,
+      sy,
+      starSize,
+      rotation * 0.5 + (isAnchor ? pulseTime / 520 : si * 0.35),
+      isAnchor ? pal.core : pal.secondary,
+      ink
+    );
+  }
+
+  ctx.restore();
 }
 
 function drawGalaxySpiral(
@@ -2595,6 +3140,16 @@ export function renderSkillEffectThumbnail(
   ctx.fill();
   ctx.stroke();
 
+  if (isZodiacEffect(effectId)) {
+    drawZodiacConstellation(ctx, effectId, cx, cy, r * 0.96, 0, 0.96, 1000, {
+      showBackdropDisc: true,
+      showEmblem: true,
+      showOuterRing: true,
+      lineScale: 0.82,
+    });
+    return;
+  }
+
   if (isSecretEffect(effectId)) {
     ctx.strokeStyle = primary;
     ctx.lineWidth = 1.8;
@@ -2654,24 +3209,25 @@ export function renderSoulItemPreview(
   const vfxPrimary = fxPal ? fxPal.primary : '#38bdf8';
   const vfxSecondary = fxPal ? fxPal.secondary : '#a5f3fc';
   const vfxCore = fxPal ? fxPal.core : '#ffffff';
+  const isZodiac = isZodiacEffect(skillEffectId);
   const isSecret = isSecretEffect(skillEffectId);
 
   // Cel-shaded 2.5D dungeon rune plinth
-  const cx = width * 0.5;
-  const cy = height * 0.54;
+  const cx = isZodiac ? width * 0.36 : width * 0.5;
+  const cy = height * 0.56;
   ctx.save();
   ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
   ctx.strokeStyle = '#020617';
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.ellipse(cx, cy + 20, width * 0.34, 15, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + 20, width * 0.28, 15, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
   ctx.strokeStyle = isSecret ? vfxPrimary : 'rgba(148, 163, 184, 0.35)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.ellipse(cx, cy + 19, width * 0.24, 10, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + 19, width * 0.2, 10, 0, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 
@@ -2680,16 +3236,43 @@ export function renderSoulItemPreview(
     ctx.translate(cx, cy + 16);
     ctx.scale(1, 0.44);
     if (isGalaxyEffect(skillEffectId)) {
-      drawGalaxySpiral(ctx, 0, 0, 74, now / 650, vfxPrimary, vfxSecondary, vfxCore);
+      drawGalaxySpiral(ctx, 0, 0, 70, now / 650, vfxPrimary, vfxSecondary, vfxCore);
     } else {
-      drawZodiacWheelRing(ctx, 0, 0, 74, now / 900, vfxPrimary, vfxSecondary, vfxCore);
+      drawZodiacWheelRing(ctx, 0, 0, 72, now / 900, vfxPrimary, vfxSecondary, vfxCore);
+      drawZodiacConstellation(ctx, skillEffectId, 0, 0, 62, now / 1150, 0.88, now, {
+        showBackdropDisc: true,
+        lineScale: 0.9,
+      });
     }
+    ctx.restore();
+  }
+
+  // Side-by-side Upright Zodiac Star-Map Diagram + Cycling Skill Showcase in Armory Preview
+  if (isZodiac) {
+    const mapX = width * 0.77;
+    const mapY = height * 0.45;
+    const mapR = Math.min(44, height * 0.31);
+    drawZodiacConstellation(ctx, skillEffectId, mapX, mapY, mapR, Math.sin(now / 1800) * 0.14, 0.96, now, {
+      showBackdropDisc: true,
+      showEmblem: true,
+      showOuterRing: true,
+    });
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 7.5px "JetBrains Mono", monospace';
+    ctx.strokeStyle = '#020617';
+    ctx.lineWidth = 3;
+    const phaseIdx = Math.floor((now % 7200) / 1800);
+    const phaseLabel = phaseIdx === 0 ? 'STAR ARROW' : phaseIdx === 1 ? 'CELESTIAL CLEAVE' : phaseIdx === 2 ? 'BASTION CLOCK' : 'PRISM RETRIBUTION';
+    ctx.strokeText(phaseLabel, mapX, mapY + mapR + 15);
+    ctx.fillStyle = vfxCore;
+    ctx.fillText(phaseLabel, mapX, mapY + mapR + 15);
     ctx.restore();
   }
 
   // Animated Skill VFX Demo (inked shockwave + cel pulse)
   const waveProgress = (now % 1600) / 1600;
-  const waveR = 22 + waveProgress * 56;
+  const waveR = 20 + waveProgress * 52;
   ctx.save();
   ctx.globalAlpha = Math.max(0, 0.78 * (1 - waveProgress));
   ctx.strokeStyle = '#020617';
@@ -2703,7 +3286,7 @@ export function renderSoulItemPreview(
   ctx.restore();
 
   // Inked speed ghost echoes behind character
-  const swayX = Math.sin(now / 650) * 6;
+  const swayX = Math.sin(now / 650) * 5;
   const bobY = Math.sin(now / 320) * 2.5;
   const hx = cx + swayX;
   const hy = cy + bobY;
@@ -2726,50 +3309,109 @@ export function renderSoulItemPreview(
     ctx.restore();
   }
 
-  // Sweeping cel-shaded anime slash arc in front of character
-  const slashPhase = (now % 1300) / 1300;
-  if (slashPhase < 0.78) {
-    const alpha = Math.sin((slashPhase / 0.78) * Math.PI);
-    const rot = -0.85 + slashPhase * 1.9;
+  // Sweeping cel-shaded anime skill cycle showcase in front of character
+  if (isZodiac) {
+    const cyclePhase = Math.floor((now % 7200) / 1800);
+    const localT = ((now % 1800) / 1800);
     ctx.save();
-    ctx.translate(hx + 6, hy);
-    ctx.globalAlpha = Math.max(0, alpha * 0.95);
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#020617';
-    ctx.lineWidth = 11.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, 34, rot - 0.7, rot + 0.35);
-    ctx.stroke();
-
-    ctx.strokeStyle = vfxPrimary;
-    ctx.lineWidth = 7.4;
-    ctx.stroke();
-
-    ctx.strokeStyle = vfxSecondary;
-    ctx.lineWidth = 4.2;
-    ctx.stroke();
-
-    ctx.strokeStyle = vfxCore;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(0, 0, 34, rot - 0.55, rot + 0.25);
-    ctx.stroke();
-
-    if (isSecret) {
-      drawSecretEffectMotif(
-        ctx,
-        skillEffectId,
-        Math.cos(rot + 0.3) * 34,
-        Math.sin(rot + 0.3) * 34,
-        10,
-        rot + 0.3,
-        now,
-        vfxPrimary,
-        vfxSecondary,
-        vfxCore
-      );
+    if (cyclePhase === 0) {
+      // Astral Star-Arrow burst across preview
+      const ax = hx + 14 + localT * 78;
+      const ay = hy - 14 + localT * 4;
+      ctx.globalAlpha = Math.sin(localT * Math.PI);
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax - 12, ay + 2);
+      ctx.lineTo(ax - 20, ay - 4);
+      ctx.lineTo(ax - 28, ay + 3);
+      ctx.stroke();
+      ctx.strokeStyle = vfxSecondary;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      drawZodiacStar(ctx, ax, ay, 6.2, now / 150, vfxCore, '#020617');
+    } else if (cyclePhase === 1) {
+      // Stitched Celestial Crescent wave
+      const rot = -0.8 + localT * 1.8;
+      ctx.translate(hx + 8, hy);
+      ctx.globalAlpha = Math.sin(localT * Math.PI);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 11.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, rot - 0.65, rot + 0.35);
+      ctx.stroke();
+      ctx.strokeStyle = vfxPrimary;
+      ctx.lineWidth = 7.2;
+      ctx.stroke();
+      ctx.strokeStyle = vfxCore;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      drawZodiacStar(ctx, Math.cos(rot + 0.35) * 34, Math.sin(rot + 0.35) * 34, 5.2, rot, vfxCore, '#020617');
+      drawZodiacStar(ctx, Math.cos(rot - 0.65) * 34, Math.sin(rot - 0.65) * 34, 4.4, rot, vfxSecondary, '#020617');
+    } else if (cyclePhase === 2) {
+      // Bastion Celestial Clock Ring
+      ctx.globalAlpha = Math.sin(localT * Math.PI);
+      drawZodiacWheelRing(ctx, hx, hy, 42, now / 320, vfxPrimary, vfxSecondary, vfxCore);
+    } else {
+      // Seraphic Prism Starlight Pillar
+      const beamAlpha = Math.sin(localT * Math.PI);
+      ctx.globalAlpha = beamAlpha * 0.45;
+      ctx.fillStyle = vfxPrimary;
+      ctx.fillRect(hx + 34, 6, 26, hy + 16);
+      ctx.globalAlpha = beamAlpha;
+      ctx.strokeStyle = vfxCore;
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(hx + 34, 6, 26, hy + 16);
+      drawZodiacStar(ctx, hx + 47, hy - 12, 5.2, now / 170, vfxCore, '#020617');
     }
     ctx.restore();
+  } else {
+    const slashPhase = (now % 1300) / 1300;
+    if (slashPhase < 0.78) {
+      const alpha = Math.sin((slashPhase / 0.78) * Math.PI);
+      const rot = -0.85 + slashPhase * 1.9;
+      ctx.save();
+      ctx.translate(hx + 6, hy);
+      ctx.globalAlpha = Math.max(0, alpha * 0.95);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 11.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, rot - 0.7, rot + 0.35);
+      ctx.stroke();
+
+      ctx.strokeStyle = vfxPrimary;
+      ctx.lineWidth = 7.4;
+      ctx.stroke();
+
+      ctx.strokeStyle = vfxSecondary;
+      ctx.lineWidth = 4.2;
+      ctx.stroke();
+
+      ctx.strokeStyle = vfxCore;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, rot - 0.55, rot + 0.25);
+      ctx.stroke();
+
+      if (isSecret) {
+        drawSecretEffectMotif(
+          ctx,
+          skillEffectId,
+          Math.cos(rot + 0.3) * 34,
+          Math.sin(rot + 0.3) * 34,
+          10,
+          rot + 0.3,
+          now,
+          vfxPrimary,
+          vfxSecondary,
+          vfxCore
+        );
+      }
+      ctx.restore();
+    }
   }
 
   // Hero Anime Avatar (exact match with in-game proportions)
@@ -2901,10 +3543,22 @@ function drawHeroSprite(ctx: CanvasRenderingContext2D, p: Player, now: number) {
         }
       }
     }
+    const isZodiacFx = isZodiacEffect(p.skillEffectId);
     if (p.whirlwindTimer > 0) {
       const spin = now / 65;
       const wCol = pFxPal ? pFxPal.primary : '#f87171';
+      const wSec = pFxPal ? pFxPal.secondary : '#fca5a5';
       const wCore = pFxPal ? pFxPal.core : '#fde047';
+
+      if (isZodiacFx) {
+        drawZodiacConstellation(ctx, p.skillEffectId, cx, cy, r + 24, spin * 0.42, 0.9, now, {
+          showBackdropDisc: true,
+          showEmblem: false,
+          lineScale: 0.92,
+        });
+      }
+
+      // Outer counter-rotating astrolabe ring + sweeping star-arcs
       for (let b = 0; b < 3; b++) {
         const a0 = spin + (b * Math.PI * 2) / 3;
         ctx.beginPath();
@@ -2918,15 +3572,32 @@ function drawHeroSprite(ctx: CanvasRenderingContext2D, p: Player, now: number) {
         ctx.strokeStyle = wCore;
         ctx.lineWidth = 1.8;
         ctx.stroke();
+        if (isZodiacFx) {
+          drawZodiacStar(
+            ctx,
+            cx + Math.cos(a0 + 0.95) * (r + 38),
+            cy + Math.sin(a0 + 0.95) * (r + 38),
+            5.4,
+            spin + b,
+            wCore,
+            ink
+          );
+        }
       }
+      // Inner counter-rotating dashed astrolabe dial
+      ctx.save();
       ctx.strokeStyle = ink;
-      ctx.lineWidth = 4.5;
+      ctx.lineWidth = 4.8;
+      ctx.setLineDash([7, 5]);
+      ctx.lineDashOffset = now / 24;
       ctx.beginPath();
       ctx.arc(cx, cy, r + 28, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.strokeStyle = wCore;
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = isZodiacFx ? wSec : wCore;
+      ctx.lineWidth = 2.1;
       ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
     }
     if (p.fortifyTimer > 0) {
       const fR = r + 13 + Math.sin(now / 120) * 1.5;
@@ -2941,11 +3612,16 @@ function drawHeroSprite(ctx: CanvasRenderingContext2D, p: Player, now: number) {
     }
     if (p.bloodlustTimer > 0) {
       const blCol = pFxPal ? pFxPal.primary : '#f43f5e';
+      const blCore = pFxPal ? pFxPal.core : '#fde047';
+      if (isZodiacFx) {
+        drawZodiacWheelRing(ctx, cx, cy, r + 24, now / 360, blCol, pFxPal?.secondary || blCol, blCore);
+      }
       ctx.beginPath();
-      for (let s = 0; s < 8; s++) {
-        const a = (s / 8) * Math.PI * 2 + now / 220;
+      const spikeCount = isZodiacFx ? 12 : 8;
+      for (let s = 0; s < spikeCount; s++) {
+        const a = (s / spikeCount) * Math.PI * 2 + now / 220;
         const innerR = r + 7;
-        const outerR = r + 16 + Math.sin(now / 80 + s) * 2;
+        const outerR = r + (s % 3 === 0 && isZodiacFx ? 22 : 16) + Math.sin(now / 80 + s) * 2;
         ctx.moveTo(cx + Math.cos(a) * innerR, cy + Math.sin(a) * innerR);
         ctx.lineTo(cx + Math.cos(a) * outerR, cy + Math.sin(a) * outerR);
       }
@@ -3023,6 +3699,57 @@ function drawHeroSprite(ctx: CanvasRenderingContext2D, p: Player, now: number) {
       }
       ctx.restore();
     }
+    if (p.assassinUltTimer > 0 && p.assassinUltCharges > 0) {
+      const clockR = r + 26;
+      const rushPrim = pFxPal ? pFxPal.primary : '#e879f9';
+      const rushCore = pFxPal ? pFxPal.core : '#fde047';
+      const spin = now / 320;
+      ctx.save();
+      if (isZodiacFx) {
+        drawZodiacConstellation(ctx, p.skillEffectId, cx, cy, clockR * 0.78, -spin * 0.5, 0.55, now, {
+          showBackdropDisc: false,
+          lineScale: 0.72,
+        });
+      }
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 4.8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, clockR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = rushPrim;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      const timeTicks = Math.ceil(Math.max(0, Math.min(1, p.assassinUltTimer / 5.5)) * 12);
+      for (let t = 0; t < 12; t++) {
+        const ta = spin + (t * Math.PI * 2) / 12;
+        const lit = t < timeTicks;
+        const innerT = clockR - (lit ? 4.5 : 2.5);
+        const outerT = clockR + (lit ? 4.5 : 2.5);
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ta) * innerT, cy + Math.sin(ta) * innerT);
+        ctx.lineTo(cx + Math.cos(ta) * outerT, cy + Math.sin(ta) * outerT);
+        ctx.stroke();
+        ctx.strokeStyle = lit ? rushCore : `${rushPrim}66`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      for (let c = 0; c < p.assassinUltCharges; c++) {
+        const ca = -Math.PI / 2 + (c * Math.PI * 2) / Math.max(1, p.assassinUltCharges) + spin * 0.4;
+        drawZodiacStar(
+          ctx,
+          cx + Math.cos(ca) * (clockR + 7),
+          cy + Math.sin(ca) * (clockR + 7),
+          4.8,
+          now / 220 + c,
+          rushCore,
+          ink
+        );
+      }
+      ctx.restore();
+    }
     if (p.frontShieldTimer > 0) {
       const fa = p.facingAngle;
       const backA = fa + Math.PI;
@@ -3030,6 +3757,7 @@ function drawHeroSprite(ctx: CanvasRenderingContext2D, p: Player, now: number) {
       const coneLen = 340;
       const coneHalf = 0.85;
       const sPrim = pFxPal ? pFxPal.primary : '#38bdf8';
+      const sSec = pFxPal ? pFxPal.secondary : '#7dd3fc';
       const sCore = pFxPal ? pFxPal.core : '#e0f2fe';
 
       ctx.save();
@@ -3046,7 +3774,31 @@ function drawHeroSprite(ctx: CanvasRenderingContext2D, p: Player, now: number) {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Bold-Ink Cel-Shaded Frontal Greatshield Barrier Wall
+      // Rear Guard zone soft pulsing star-arcs when Zodiac equipped
+      if (isZodiacFx) {
+        const arcPulse = 0.45 + 0.35 * Math.sin(now / 190);
+        ctx.globalAlpha = arcPulse;
+        for (let ra = 0; ra < 2; ra++) {
+          const ringR = 110 + ra * 110;
+          ctx.strokeStyle = sSec;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(cx, cy, ringR, backA - coneHalf * 0.88, backA + coneHalf * 0.88);
+          ctx.stroke();
+          drawZodiacStar(
+            ctx,
+            cx + Math.cos(backA) * ringR,
+            cy + Math.sin(backA) * ringR,
+            4.2,
+            now / 360 + ra,
+            sCore,
+            ink
+          );
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // Bold-Ink Cel-Shaded Frontal Greatshield Barrier Wall (+ Zodiac star-lattice!)
       const wallR = r + 42;
       const arcSpan = 1.24;
       ctx.lineCap = 'round';
@@ -3059,6 +3811,41 @@ function drawHeroSprite(ctx: CanvasRenderingContext2D, p: Player, now: number) {
       ctx.strokeStyle = sPrim;
       ctx.lineWidth = 7.2;
       ctx.stroke();
+
+      if (isZodiacFx) {
+        // Curved celestial star-lattice struts along the Greatshield barrier
+        ctx.strokeStyle = sSec;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let seg = -2; seg < 2; seg++) {
+          const a1 = fa + (seg * arcSpan) / 2;
+          const a2 = fa + ((seg + 1) * arcSpan) / 2;
+          ctx.moveTo(cx + Math.cos(a1) * (wallR - 7), cy + Math.sin(a1) * (wallR - 7));
+          ctx.lineTo(cx + Math.cos(a2) * (wallR + 7), cy + Math.sin(a2) * (wallR + 7));
+          ctx.moveTo(cx + Math.cos(a1) * (wallR + 7), cy + Math.sin(a1) * (wallR + 7));
+          ctx.lineTo(cx + Math.cos(a2) * (wallR - 7), cy + Math.sin(a2) * (wallR - 7));
+        }
+        ctx.stroke();
+
+        // Etched Zodiac Constellation crest at apex of the shield wall
+        const apexX = cx + Math.cos(fa) * (wallR + 3);
+        const apexY = cy + Math.sin(fa) * (wallR + 3);
+        drawZodiacConstellation(ctx, p.skillEffectId, apexX, apexY, 17, fa + Math.PI / 2, 0.92, now, {
+          showBackdropDisc: true,
+          lineScale: 0.72,
+        });
+        for (const endOff of [-arcSpan, arcSpan]) {
+          drawZodiacStar(
+            ctx,
+            cx + Math.cos(fa + endOff) * wallR,
+            cy + Math.sin(fa + endOff) * wallR,
+            4.5,
+            now / 260,
+            sCore,
+            ink
+          );
+        }
+      }
 
       ctx.strokeStyle = sCore;
       ctx.lineWidth = 2.6;
@@ -3304,23 +4091,50 @@ function drawHeroSprite(ctx: CanvasRenderingContext2D, p: Player, now: number) {
     ctx.restore();
   }
 
-  // Orbiting Blade Strike Orb when armed (inked cel-shaded orb)
+  // Orbiting Blade Strike Orb when armed (inked cel-shaded orb + Zodiac celestial ring & 2-star filament)
   if (p.state === 'alive' && p.hasKnife) {
     const orbAng = now / 170;
     const orbDist = r + 13;
     const ox = Math.cos(orbAng) * orbDist;
     const oy = Math.sin(orbAng) * orbDist;
-    const orbColor = p.empoweredStrike ? '#fde047' : p.color;
+    const isZodiacOrb = isZodiacEffect(p.skillEffectId) && pFxPal;
+    const orbColor = isZodiacOrb ? pFxPal!.primary : p.empoweredStrike ? '#fde047' : p.color;
 
     ctx.save();
     ctx.strokeStyle = orbColor;
-    ctx.globalAlpha = 0.45;
+    ctx.globalAlpha = 0.55;
     ctx.lineWidth = 1.6;
     ctx.setLineDash([4, 5]);
     ctx.beginPath();
     ctx.arc(0, 0, orbDist, orbAng, orbAng + Math.PI * 1.35);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    if (isZodiacOrb) {
+      // 2-star trailing filament + mini rotating celestial ring around the blade orb
+      const t1A = orbAng - 0.36;
+      const t2A = orbAng - 0.72;
+      const t1X = Math.cos(t1A) * orbDist;
+      const t1Y = Math.sin(t1A) * orbDist;
+      const t2X = Math.cos(t2A) * orbDist;
+      const t2Y = Math.sin(t2A) * orbDist;
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = pFxPal!.secondary;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(t1X, t1Y);
+      ctx.lineTo(t2X, t2Y);
+      ctx.stroke();
+      drawZodiacStar(ctx, t1X, t1Y, 3.6, now / 210, pFxPal!.core, ink);
+      drawZodiacStar(ctx, t2X, t2Y, 2.7, -now / 210, pFxPal!.secondary, ink);
+
+      ctx.strokeStyle = pFxPal!.secondary;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(ox, oy, 9.2, -now / 150, -now / 150 + Math.PI * 1.5);
+      ctx.stroke();
+    }
 
     ctx.globalAlpha = 0.98;
     ctx.fillStyle = orbColor;
@@ -3330,7 +4144,7 @@ function drawHeroSprite(ctx: CanvasRenderingContext2D, p: Player, now: number) {
     ctx.arc(ox, oy, 6.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = isZodiacOrb ? pFxPal!.core : '#ffffff';
     ctx.beginPath();
     ctx.arc(ox - 1.4, oy - 1.4, 2.2, 0, Math.PI * 2);
     ctx.fill();
@@ -3415,12 +4229,12 @@ function drawEnemySprite(ctx: CanvasRenderingContext2D, e: Enemy, now: number, d
   ) {
     ctx.strokeStyle = `rgba(239, 68, 68, ${0.45 + Math.sin(now / 40) * 0.35})`;
     ctx.lineWidth = 2;
-    ctx.setLineDash([6, 6]);
+    ctx.setLineDash(DASH_6_6);
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(e.chargeTargetX, e.chargeTargetY);
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.setLineDash(DASH_EMPTY);
   }
 
   // 2.5D ground contact shadow beneath enemy
@@ -3611,7 +4425,7 @@ function drawEnemySprite(ctx: CanvasRenderingContext2D, e: Enemy, now: number, d
     ctx.fill();
 
     // Curved inked horns
-    [-1, 1].forEach((side) => {
+    for (let side = -1; side <= 1; side += 2) {
       ctx.fillStyle = '#fbbf24';
       ctx.strokeStyle = ink;
       ctx.lineWidth = 2;
@@ -3622,7 +4436,7 @@ function drawEnemySprite(ctx: CanvasRenderingContext2D, e: Enemy, now: number, d
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-    });
+    }
 
     // Fierce golden demon eyes + ivory fangs
     ctx.fillStyle = ink;
@@ -6174,18 +6988,24 @@ export function renderGame(
   ctx.lineWidth = 1;
   const gs = 50;
   const go = (now / 55) % gs;
-  ctx.beginPath();
-  for (let x = -go; x < rt.arenaWidth; x += gs) {
-    if (x < 0) continue;
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, rt.arenaHeight);
+  const minGX = Math.max(0, vMinX);
+  const maxGX = Math.min(rt.arenaWidth, vMaxX);
+  const minGY = Math.max(0, vMinY);
+  const maxGY = Math.min(rt.arenaHeight, vMaxY);
+  if (maxGX > minGX && maxGY > minGY) {
+    const firstX = Math.max(0, Math.ceil((minGX + go) / gs) * gs - go);
+    const firstY = Math.max(0, Math.ceil((minGY + go) / gs) * gs - go);
+    ctx.beginPath();
+    for (let x = firstX; x < maxGX; x += gs) {
+      ctx.moveTo(x, minGY);
+      ctx.lineTo(x, maxGY);
+    }
+    for (let y = firstY; y < maxGY; y += gs) {
+      ctx.moveTo(minGX, y);
+      ctx.lineTo(maxGX, y);
+    }
+    ctx.stroke();
   }
-  for (let y = -go; y < rt.arenaHeight; y += gs) {
-    if (y < 0) continue;
-    ctx.moveTo(0, y);
-    ctx.lineTo(rt.arenaWidth, y);
-  }
-  ctx.stroke();
 
   // Arena outer wall boundary (Abyssal Loop rim tint & Phase 2 molten edge)
   const isBossRage = rt.isBossLevel && rt.boss.phase === 2;
@@ -6206,7 +7026,7 @@ export function renderGame(
   ctx.lineWidth = isBossRage || rt.loopLevel > 1 ? 3.5 : 3;
   ctx.strokeRect(1.5, 1.5, rt.arenaWidth - 3, rt.arenaHeight - 3);
 
-  // 3. Ambient floating motes (batched, no shadows)
+  // 3. Ambient floating motes (viewport-culled, batched, no shadows)
   ctx.fillStyle =
     realm === 'eclipse'
       ? '#fde047'
@@ -6217,6 +7037,7 @@ export function renderGame(
       : '#38bdf8';
   for (let i = 0; i < rt.ambientMotes.length; i++) {
     const m = rt.ambientMotes[i];
+    if (m.x + m.size < vMinX || m.x > vMaxX || m.y + m.size < vMinY || m.y > vMaxY) continue;
     ctx.globalAlpha = m.alpha * (0.6 + Math.sin(m.phase) * 0.4);
     ctx.fillRect(m.x, m.y, m.size, m.size);
   }
@@ -6295,14 +7116,14 @@ export function renderGame(
 
       ctx.strokeStyle = 'rgba(251, 113, 133, 0.9)';
       ctx.lineWidth = 3;
-      ctx.setLineDash([12, 8]);
+      ctx.setLineDash(DASH_12_8);
       ctx.beginPath();
       ctx.moveTo(bcx, bcy);
       ctx.lineTo(bcx + Math.cos(coneAng - halfCone) * range, bcy + Math.sin(coneAng - halfCone) * range);
       ctx.moveTo(bcx, bcy);
       ctx.lineTo(bcx + Math.cos(coneAng + halfCone) * range, bcy + Math.sin(coneAng + halfCone) * range);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       const midR = 290;
       const mx = bcx + Math.cos(coneAng) * midR;
@@ -6342,12 +7163,12 @@ export function renderGame(
 
       ctx.strokeStyle = '#fde047';
       ctx.lineWidth = 2.5;
-      ctx.setLineDash([8, 6]);
+      ctx.setLineDash(DASH_8_6);
       ctx.lineDashOffset = -(now / 24);
       ctx.beginPath();
       ctx.arc(sx, sy, sr - 8, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       ctx.textAlign = 'center';
       ctx.font = 'bold 9px "Press Start 2P", monospace';
@@ -6384,13 +7205,13 @@ export function renderGame(
         const ringR = 195 + rIdx * 65 - ((now / 12 + rIdx * 28) % 65);
         ctx.strokeStyle = `rgba(192, 132, 252, ${0.55 - rIdx * 0.12})`;
         ctx.lineWidth = 2;
-        ctx.setLineDash([12, 10]);
+        ctx.setLineDash(DASH_12_10);
         ctx.lineDashOffset = now / 22;
         ctx.beginPath();
         ctx.arc(bcx, bcy, ringR, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       ctx.textAlign = 'center';
       ctx.font = 'bold 9px "Press Start 2P", monospace';
@@ -6412,13 +7233,13 @@ export function renderGame(
         // Crimson sniper lock beam
         ctx.strokeStyle = `rgba(244, 63, 94, ${0.4 + frac * 0.55})`;
         ctx.lineWidth = 3 + frac * 4;
-        ctx.setLineDash([14, 6]);
+        ctx.setLineDash(DASH_14_6);
         ctx.lineDashOffset = -(now / 18);
         ctx.beginPath();
         ctx.moveTo(bcx, bcy);
         ctx.lineTo(tcx, tcy);
         ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.setLineDash(DASH_EMPTY);
 
         // Crosshair reticle around marked ally
         ctx.strokeStyle = `rgba(251, 113, 133, ${pulse})`;
@@ -6447,11 +7268,11 @@ export function renderGame(
 
       ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
       ctx.lineWidth = 2.5;
-      ctx.setLineDash([8, 6]);
+      ctx.setLineDash(DASH_8_6);
       ctx.beginPath();
       ctx.arc(bcx, bcy, shockR, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       // Target sniper lock crosshairs around boss
       const lockR = rt.boss.size * 0.85 + Math.sin(now / 90) * 6;
@@ -6485,12 +7306,12 @@ export function renderGame(
 
       ctx.strokeStyle = 'rgba(232, 121, 249, 0.78)';
       ctx.lineWidth = 3.5;
-      ctx.setLineDash([14, 8]);
+      ctx.setLineDash(DASH_14_8);
       ctx.lineDashOffset = -(now / 18);
       ctx.beginPath();
       ctx.arc(bcx, bcy, pulseR, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       ctx.textAlign = 'center';
       ctx.font = 'bold 10px "Press Start 2P", monospace';
@@ -6509,11 +7330,11 @@ export function renderGame(
 
       ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
       ctx.lineWidth = 2.5;
-      ctx.setLineDash([8, 6]);
+      ctx.setLineDash(DASH_8_6);
       ctx.beginPath();
       ctx.arc(bcx, bcy, shockR, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       const nodes = rt.boss.channelNodes || [];
       let aliveCount = 0;
@@ -6524,13 +7345,13 @@ export function renderGame(
         // Energy tether from node to boss
         ctx.strokeStyle = `rgba(52, 211, 153, ${0.32 + frac * 0.35})`;
         ctx.lineWidth = 2;
-        ctx.setLineDash([10, 6]);
+        ctx.setLineDash(DASH_10_6);
         ctx.lineDashOffset = -(now / 22);
         ctx.beginPath();
         ctx.moveTo(nd.x, nd.y);
         ctx.lineTo(bcx, bcy);
         ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.setLineDash(DASH_EMPTY);
 
         // Turret pylon node
         ctx.fillStyle = `rgba(16, 185, 129, ${0.28 * pulse})`;
@@ -6578,12 +7399,12 @@ export function renderGame(
 
       ctx.strokeStyle = `rgba(216, 180, 254, ${0.85 * pulse})`;
       ctx.lineWidth = 3.5;
-      ctx.setLineDash([10, 6]);
+      ctx.setLineDash(DASH_10_6);
       ctx.lineDashOffset = -(now / 16);
       ctx.beginPath();
       ctx.arc(bcx, bcy, domeR, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       // Spinning shadow dagger ticks
       for (let k = 0; k < 4; k++) {
@@ -6654,8 +7475,9 @@ export function renderGame(
         ctx.fillText(tMsg, mx, my);
       }
     } else if (rt.boss.channelKind === 'demon_seal_purge') {
-      rt.players.forEach((pl) => {
-        if (pl.state !== 'alive' || !pl.sealed) return;
+      for (let pi = 0; pi < rt.players.length; pi++) {
+        const pl = rt.players[pi];
+        if (pl.state !== 'alive' || !pl.sealed) continue;
         const px = pl.x + pl.size / 2;
         const py = pl.y + pl.size / 2;
         ctx.fillStyle = `rgba(249, 115, 22, ${0.22 + frac * 0.25})`;
@@ -6665,12 +7487,12 @@ export function renderGame(
 
         ctx.strokeStyle = '#fb923c';
         ctx.lineWidth = 3;
-        ctx.setLineDash([8, 5]);
+        ctx.setLineDash(DASH_8_5);
         ctx.lineDashOffset = -(now / 20);
         ctx.beginPath();
         ctx.arc(px, py, 44, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.setLineDash(DASH_EMPTY);
 
         ctx.textAlign = 'center';
         ctx.font = 'bold 9px "Press Start 2P", monospace';
@@ -6680,7 +7502,7 @@ export function renderGame(
         ctx.strokeText(sMsg, px, py - 48);
         ctx.fillStyle = '#fdba74';
         ctx.fillText(sMsg, px, py - 48);
-      });
+      }
     } else if (rt.boss.channelKind === 'meteor_soak') {
       const sx = rt.boss.channelSafeX ?? rt.arenaWidth * 0.5;
       const sy = rt.boss.channelSafeY ?? rt.arenaHeight * 0.7;
@@ -6747,12 +7569,12 @@ export function renderGame(
 
       ctx.strokeStyle = `rgba(163, 230, 53, ${0.7 * pulse})`;
       ctx.lineWidth = 2.5;
-      ctx.setLineDash([12, 8]);
+      ctx.setLineDash(DASH_12_8);
       ctx.lineDashOffset = -(now / 28);
       ctx.beginPath();
       ctx.arc(bcx, bcy, Math.max(1, outerR * (0.45 + 0.55 * frac)), 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       ctx.textAlign = 'center';
       ctx.font = 'bold 9px "Press Start 2P", monospace';
@@ -6857,50 +7679,89 @@ export function renderGame(
     ctx.restore();
   }
 
-  // Persistent Skill Zones (Bold-Ink Cel-Shaded Holy Ground, Frost Trap, Sanctuary, Arrow Rain, Shadow Trail, Vacuum)
+  // Persistent Skill Zones (Bold-Ink Cel-Shaded + Full 2D Zodiac Star-Map Constellations)
   for (let i = 0; i < rt.skillZones.length; i++) {
     const sz = rt.skillZones[i];
     const szR = Math.max(4, Number.isFinite(sz.radius) ? sz.radius : 30);
+    if (sz.kind === 'shadow_slash_trail') {
+      const x2 = sz.x2 ?? sz.x;
+      const y2 = sz.y2 ?? sz.y;
+      if (
+        Math.max(sz.x, x2) + szR + 32 < vMinX ||
+        Math.min(sz.x, x2) - szR - 32 > vMaxX ||
+        Math.max(sz.y, y2) + szR + 32 < vMinY ||
+        Math.min(sz.y, y2) - szR - 48 > vMaxY
+      ) {
+        continue;
+      }
+    } else {
+      const topPad = sz.kind === 'arrow_rain' ? szR + 150 : szR + 40;
+      if (sz.x + szR + 40 < vMinX || sz.x - szR - 40 > vMaxX || sz.y + szR + 40 < vMinY || sz.y - topPad > vMaxY) {
+        continue;
+      }
+    }
     const lifeFrac = Math.max(0, Math.min(1, sz.timer / (sz.maxTimer || 1)));
     const fxPal = sz.effectId ? getSkillEffectPalette(sz.effectId, now) : null;
-    const isSecret = isSecretEffect(sz.effectId);
+    const isZodiac = isZodiacEffect(sz.effectId);
+    const isGalaxy = isGalaxyEffect(sz.effectId);
     const ink = '#020617';
     ctx.save();
     if (sz.kind === 'holy_ground') {
       const pCol = fxPal ? fxPal.primary : '#fde047';
       const sCol = fxPal ? fxPal.secondary : '#fef08a';
+      const cCol = fxPal ? fxPal.core : '#ffffff';
       ctx.fillStyle = fxPal ? `${fxPal.primary}28` : `rgba(251, 191, 36, ${0.15 * lifeFrac})`;
       ctx.globalAlpha = fxPal ? lifeFrac : 1;
       ctx.beginPath();
       ctx.arc(sz.x, sz.y, szR, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.globalAlpha = Math.max(0.25, lifeFrac);
+      ctx.globalAlpha = Math.max(0.28, lifeFrac);
       ctx.strokeStyle = ink;
       ctx.lineWidth = 5.4;
-      ctx.setLineDash([12, 8]);
+      ctx.setLineDash(DASH_12_8);
       ctx.lineDashOffset = -(now / 30);
       ctx.stroke();
       ctx.strokeStyle = pCol;
       ctx.lineWidth = 2.8;
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
-      // Inner sanctuary cross rune with ink outline
-      ctx.strokeStyle = ink;
-      ctx.lineWidth = 6;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(sz.x - 18, sz.y);
-      ctx.lineTo(sz.x + 18, sz.y);
-      ctx.moveTo(sz.x, sz.y - 18);
-      ctx.lineTo(sz.x, sz.y + 18);
-      ctx.stroke();
-      ctx.strokeStyle = sCol;
-      ctx.lineWidth = 3;
-      ctx.stroke();
+      if (isZodiac && fxPal) {
+        drawZodiacConstellation(ctx, sz.effectId, sz.x, sz.y, szR * 0.72, now / 1200, Math.max(0.38, lifeFrac * 0.94), now, {
+          showBackdropDisc: true,
+          showEmblem: true,
+          showOuterRing: true,
+        });
+        // Rising twinkling celestial star motes
+        for (let m = 0; m < 6; m++) {
+          const riseFrac = ((now / 1100 + m * 0.166) % 1);
+          const ang = m * 1.05 + now / 900;
+          const dist = szR * (0.3 + ((m * 29) % 55) / 100);
+          const mx = sz.x + Math.cos(ang) * dist;
+          const my = sz.y + Math.sin(ang) * dist * 0.55 - riseFrac * 36;
+          ctx.globalAlpha = Math.sin(riseFrac * Math.PI) * lifeFrac;
+          drawZodiacStar(ctx, mx, my, 4.2, now / 240 + m, cCol, ink);
+        }
+      } else {
+        // Inner sanctuary cross rune with ink outline
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sz.x - 18, sz.y);
+        ctx.lineTo(sz.x + 18, sz.y);
+        ctx.moveTo(sz.x, sz.y - 18);
+        ctx.lineTo(sz.x, sz.y + 18);
+        ctx.stroke();
+        ctx.strokeStyle = sCol;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
     } else if (sz.kind === 'frost_trap') {
       const pCol = fxPal ? fxPal.primary : '#7dd3fc';
+      const sCol = fxPal ? fxPal.secondary : '#bae6fd';
+      const cCol = fxPal ? fxPal.core : '#ffffff';
       ctx.fillStyle = fxPal ? `${fxPal.primary}2a` : `rgba(56, 189, 248, ${0.18 * lifeFrac})`;
       ctx.globalAlpha = fxPal ? lifeFrac : 1;
       ctx.beginPath();
@@ -6920,36 +7781,103 @@ export function renderGame(
       ctx.strokeStyle = pCol;
       ctx.lineWidth = 2.6;
       ctx.stroke();
+
+      if (isZodiac && fxPal) {
+        drawZodiacWheelRing(ctx, sz.x, sz.y, szR * 0.84, -now / 700, pCol, sCol, cCol);
+        drawZodiacConstellation(ctx, sz.effectId, sz.x, sz.y, szR * 0.62, now / 850, Math.max(0.45, lifeFrac), now, {
+          showBackdropDisc: true,
+          showEmblem: false,
+          lineScale: 0.85,
+        });
+        for (let o = 0; o < 4; o++) {
+          const oa = now / 380 + (o * Math.PI) / 2;
+          drawZodiacStar(
+            ctx,
+            sz.x + Math.cos(oa) * (szR * 0.92),
+            sz.y + Math.sin(oa) * (szR * 0.92),
+            4.6,
+            oa,
+            cCol,
+            ink
+          );
+        }
+      }
     } else if (sz.kind === 'sanctuary_dome' || sz.kind === 'aegis_beacon') {
       const isBeacon = sz.kind === 'aegis_beacon';
-      const pulse = 0.8 + Math.sin(now / 120) * 0.2;
+      const triggeredFlash = Boolean(sz.triggered);
+      const pulse = triggeredFlash ? 1 : 0.8 + Math.sin(now / 120) * 0.2;
       const dPrim = fxPal ? fxPal.primary : isBeacon ? '#fde047' : '#7dd3fc';
-      ctx.fillStyle = fxPal
+      const dSec = fxPal ? fxPal.secondary : '#e0f2fe';
+      const dCore = fxPal ? fxPal.core : '#ffffff';
+      ctx.fillStyle = triggeredFlash
+        ? `${dCore}44`
+        : fxPal
         ? `${fxPal.primary}28`
         : isBeacon
         ? `rgba(34, 211, 238, ${0.18 * lifeFrac})`
         : `rgba(56, 189, 248, ${0.15 * lifeFrac})`;
-      ctx.globalAlpha = fxPal ? lifeFrac : 1;
+      ctx.globalAlpha = fxPal ? Math.max(0.35, lifeFrac) : 1;
       ctx.beginPath();
       ctx.arc(sz.x, sz.y, szR, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.globalAlpha = Math.min(1, lifeFrac * pulse);
       ctx.strokeStyle = ink;
-      ctx.lineWidth = 6.5;
+      ctx.lineWidth = triggeredFlash ? 8 : 6.5;
       ctx.stroke();
-      ctx.strokeStyle = dPrim;
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = triggeredFlash ? dCore : dPrim;
+      ctx.lineWidth = triggeredFlash ? 4.8 : 3.5;
       ctx.stroke();
 
-      ctx.strokeStyle = fxPal ? fxPal.secondary : `rgba(255, 255, 255, ${0.55 * lifeFrac})`;
+      // Glowing outer celestial degree clock ticks
+      const tickCount = isZodiac ? 24 : 12;
+      const rotBase = now / 1400;
+      ctx.beginPath();
+      for (let t = 0; t < tickCount; t++) {
+        const ta = rotBase + (t * Math.PI * 2) / tickCount;
+        const innerT = szR - (t % 2 === 0 ? 11 : 6);
+        ctx.moveTo(sz.x + Math.cos(ta) * innerT, sz.y + Math.sin(ta) * innerT);
+        ctx.lineTo(sz.x + Math.cos(ta) * (szR - 1), sz.y + Math.sin(ta) * (szR - 1));
+      }
+      ctx.strokeStyle = triggeredFlash ? dCore : dSec;
+      ctx.lineWidth = triggeredFlash ? 2.4 : 1.6;
+      ctx.stroke();
+
+      ctx.strokeStyle = dSec;
       ctx.lineWidth = 1.6;
-      ctx.setLineDash([10, 8]);
+      ctx.setLineDash(DASH_10_8);
       ctx.lineDashOffset = -(now / 28);
       ctx.beginPath();
-      ctx.arc(sz.x, sz.y, Math.max(1, szR - 10), 0, Math.PI * 2);
+      ctx.arc(sz.x, sz.y, Math.max(1, szR - 14), 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
+
+      if (isZodiac && fxPal) {
+        // Full oversized rotating Zodiac Constellation Star-Map across floor
+        drawZodiacConstellation(
+          ctx,
+          sz.effectId,
+          sz.x,
+          sz.y,
+          szR * 0.78,
+          now / 1250,
+          triggeredFlash ? 1 : Math.max(0.45, lifeFrac * 0.9),
+          now,
+          {
+            showBackdropDisc: true,
+            showEmblem: true,
+            showOuterRing: true,
+            lineScale: triggeredFlash ? 1.35 : 1.05,
+          }
+        );
+        if (triggeredFlash) {
+          ctx.strokeStyle = dCore;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(sz.x, sz.y, szR + 5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
 
       ctx.globalAlpha = 1;
       ctx.textAlign = 'center';
@@ -6958,7 +7886,7 @@ export function renderGame(
       ctx.lineWidth = 4;
       const domeText = isBeacon ? 'SAFE WARD · STAND INSIDE' : 'SANCTUARY DOME · SAFE';
       ctx.strokeText(domeText, sz.x, sz.y - szR + 18);
-      ctx.fillStyle = fxPal ? fxPal.core : isBeacon ? '#fde047' : '#7dd3fc';
+      ctx.fillStyle = dCore;
       ctx.fillText(domeText, sz.x, sz.y - szR + 18);
     } else if (sz.kind === 'shadow_slash_trail') {
       const x1 = sz.x;
@@ -6988,6 +7916,20 @@ export function renderGame(
       ctx.lineWidth = Math.max(6, szR * 0.42);
       ctx.stroke();
 
+      if (isZodiac && fxPal) {
+        // Giant glowing constellation chord connecting blink start-to-end
+        ctx.strokeStyle = fxPal.core;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        drawZodiacConstellation(ctx, sz.effectId, (x1 + x2) * 0.5, (y1 + y2) * 0.5, 28, ang, lifeFrac * 0.9, now, {
+          showBackdropDisc: true,
+          lineScale: 0.85,
+        });
+      }
+
       const slashCount = Math.max(5, Math.min(10, Math.round(segLen / 34)));
       const tickStep = Math.floor(now / 55);
       for (let s = 0; s < slashCount; s++) {
@@ -7009,12 +7951,17 @@ export function renderGame(
         ctx.strokeStyle = fxPal ? fxPal.core : s % 2 === 0 ? '#fdf4ff' : '#fda4af';
         ctx.lineWidth = 2.6;
         ctx.stroke();
+
+        if (isZodiac && fxPal) {
+          drawZodiacStar(ctx, cxS, cyS, 5.2, slashAng, fxPal.core, ink);
+        }
       }
       ctx.globalAlpha = 1;
     } else if (sz.kind === 'tank_vacuum') {
       const compressFrac = Math.max(0.05, Math.min(1, lifeFrac));
       const innerR = Math.max(8, szR * compressFrac);
       const primary = fxPal ? fxPal.primary : '#38bdf8';
+      const secondary = fxPal ? fxPal.secondary : '#7dd3fc';
       const core = fxPal ? fxPal.core : '#e0f2fe';
 
       ctx.fillStyle = fxPal ? `${fxPal.primary}1e` : 'rgba(56, 189, 248, 0.14)';
@@ -7024,13 +7971,13 @@ export function renderGame(
 
       ctx.strokeStyle = ink;
       ctx.lineWidth = 5;
-      ctx.setLineDash([12, 8]);
+      ctx.setLineDash(DASH_12_8);
       ctx.lineDashOffset = -(now / 22);
       ctx.stroke();
       ctx.strokeStyle = primary;
       ctx.lineWidth = 2.4;
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       ctx.strokeStyle = ink;
       ctx.lineWidth = 6.2;
@@ -7042,14 +7989,47 @@ export function renderGame(
       ctx.stroke();
 
       const baseAngle = now / 240;
-      ctx.strokeStyle = primary;
-      ctx.lineWidth = 2;
-      for (let s = 0; s < 6; s++) {
-        const a = baseAngle + (s * Math.PI) / 3;
-        ctx.beginPath();
-        ctx.moveTo(sz.x + Math.cos(a) * innerR, sz.y + Math.sin(a) * innerR);
-        ctx.lineTo(sz.x + Math.cos(a) * 14, sz.y + Math.sin(a) * 14);
-        ctx.stroke();
+      if (isZodiac && fxPal) {
+        // 4 glowing constellation spiral arms pulling inward
+        for (let arm = 0; arm < 4; arm++) {
+          const armA = baseAngle + (arm * Math.PI) / 2;
+          ctx.beginPath();
+          for (let step = 0; step <= 6; step++) {
+            const frac = step / 6;
+            const rad = 12 + (szR * 0.9 - 12) * (1 - frac);
+            const a = armA + frac * 1.45;
+            const px = sz.x + Math.cos(a) * rad;
+            const py = sz.y + Math.sin(a) * rad;
+            if (step === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 4.2;
+          ctx.stroke();
+          ctx.strokeStyle = secondary;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          for (const nodeF of [0.18, 0.55]) {
+            const rad = 12 + (szR * 0.9 - 12) * (1 - nodeF);
+            const a = armA + nodeF * 1.45;
+            drawZodiacStar(ctx, sz.x + Math.cos(a) * rad, sz.y + Math.sin(a) * rad, 4, a, core, ink);
+          }
+        }
+        drawZodiacConstellation(ctx, sz.effectId, sz.x, sz.y, Math.max(24, szR * 0.45), -baseAngle, 0.9, now, {
+          showBackdropDisc: true,
+          lineScale: 0.85,
+        });
+      } else {
+        ctx.strokeStyle = primary;
+        ctx.lineWidth = 2;
+        for (let s = 0; s < 6; s++) {
+          const a = baseAngle + (s * Math.PI) / 3;
+          ctx.beginPath();
+          ctx.moveTo(sz.x + Math.cos(a) * innerR, sz.y + Math.sin(a) * innerR);
+          ctx.lineTo(sz.x + Math.cos(a) * 14, sz.y + Math.sin(a) * 14);
+          ctx.stroke();
+        }
       }
 
       ctx.fillStyle = primary;
@@ -7072,8 +8052,10 @@ export function renderGame(
       ctx.fillStyle = core;
       ctx.fillText('VACUUM PULL!', sz.x, sz.y - 24);
     } else {
+      // arrow_rain (Tempest Arrow Rain)
       const pCol = fxPal ? fxPal.primary : '#34d399';
       const sCol = fxPal ? fxPal.secondary : '#a7f3d0';
+      const cCol = fxPal ? fxPal.core : '#ffffff';
       ctx.fillStyle = fxPal ? `${fxPal.primary}26` : `rgba(52, 211, 153, ${0.15 * lifeFrac})`;
       ctx.globalAlpha = fxPal ? lifeFrac : 1;
       ctx.beginPath();
@@ -7082,40 +8064,92 @@ export function renderGame(
       ctx.globalAlpha = Math.max(0.28, lifeFrac);
       ctx.strokeStyle = ink;
       ctx.lineWidth = 4.6;
-      ctx.setLineDash([8, 6]);
+      ctx.setLineDash(DASH_8_6);
       ctx.lineDashOffset = now / 25;
       ctx.stroke();
       ctx.strokeStyle = pCol;
       ctx.lineWidth = 2.2;
       ctx.stroke();
-      ctx.setLineDash([]);
-      // Bold inked falling arrow streaks
-      for (let rIdx = 0; rIdx < 7; rIdx++) {
-        const ang = (rIdx / 7) * Math.PI * 2 + Math.floor(now / 120);
-        const rad = ((rIdx * 37) % 75) * (szR / 100);
-        const ax = sz.x + Math.cos(ang) * rad;
-        const ay = sz.y + Math.sin(ang) * rad - ((now / 3 + rIdx * 23) % 36);
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.lineTo(ax - 3, ay + 16);
+      ctx.setLineDash(DASH_EMPTY);
+
+      if (isZodiac && fxPal) {
+        // Elevated celestial sky-rift above the target zone displaying the Zodiac constellation
+        const riftY = sz.y - Math.min(125, Math.max(85, szR * 0.92));
+        ctx.save();
+        ctx.translate(sz.x, riftY);
+        ctx.scale(1, 0.56);
+        ctx.fillStyle = `${pCol}30`;
         ctx.strokeStyle = ink;
-        ctx.lineWidth = 4;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, szR * 0.78, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
-        ctx.strokeStyle = sCol;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = pCol;
+        ctx.lineWidth = 2.4;
         ctx.stroke();
+        drawZodiacConstellation(ctx, sz.effectId, 0, 0, szR * 0.68, now / 1000, Math.max(0.45, lifeFrac), now, {
+          showBackdropDisc: false,
+          showOuterRing: true,
+        });
+        ctx.restore();
+
+        // Raining diagonal comet-feathered star arrows down into miniature impact star-rings
+        for (let rIdx = 0; rIdx < 7; rIdx++) {
+          const dropFrac = ((now / 420 + rIdx * 0.143) % 1);
+          const ang = (rIdx / 7) * Math.PI * 2 + 0.4;
+          const rad = ((rIdx * 37 + 18) % 72) * (szR / 100);
+          const gx = sz.x + Math.cos(ang) * rad;
+          const gy = sz.y + Math.sin(ang) * rad * 0.72;
+          const ax = gx + (1 - dropFrac) * 26;
+          const ay = gy - (1 - dropFrac) * 92;
+
+          ctx.globalAlpha = Math.max(0.25, lifeFrac * (1 - dropFrac * 0.25));
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(ax - 7, ay + 24);
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 4.2;
+          ctx.stroke();
+          ctx.strokeStyle = sCol;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          drawZodiacStar(ctx, ax - 7, ay + 24, 3.8, -0.3, cCol, ink);
+
+          if (dropFrac > 0.74) {
+            const impFrac = (dropFrac - 0.74) / 0.26;
+            ctx.globalAlpha = (1 - impFrac) * lifeFrac;
+            ctx.strokeStyle = cCol;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.ellipse(gx, gy, 5 + impFrac * 14, 2.5 + impFrac * 7, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      } else {
+        // Bold inked falling arrow streaks
+        for (let rIdx = 0; rIdx < 7; rIdx++) {
+          const ang = (rIdx / 7) * Math.PI * 2 + Math.floor(now / 120);
+          const rad = ((rIdx * 37) % 75) * (szR / 100);
+          const ax = sz.x + Math.cos(ang) * rad;
+          const ay = sz.y + Math.sin(ang) * rad - ((now / 3 + rIdx * 23) % 36);
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(ax - 3, ay + 16);
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 4;
+          ctx.stroke();
+          ctx.strokeStyle = sCol;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
       }
     }
 
-    // Secret Tier Zodiac Constellation Wheel / Cosmic Galaxy Spiral Overlay on circular zones
-    if (isSecret && fxPal && sz.kind !== 'shadow_slash_trail') {
+    // Cosmic Galaxy Spiral Overlay on circular zones (Zodiac zones draw dedicated constellation maps above)
+    if (isGalaxy && fxPal && sz.kind !== 'shadow_slash_trail') {
       ctx.globalAlpha = Math.max(0.25, lifeFrac * 0.85);
-      if (isGalaxyEffect(sz.effectId)) {
-        drawGalaxySpiral(ctx, sz.x, sz.y, Math.max(20, szR * 0.85), now / 650, fxPal.primary, fxPal.secondary, fxPal.core);
-      } else {
-        drawZodiacWheelRing(ctx, sz.x, sz.y, Math.max(18, szR * 0.84), now / 900, fxPal.primary, fxPal.secondary, fxPal.core);
-        drawSecretEffectMotif(ctx, sz.effectId, sz.x, sz.y, Math.max(14, szR * 0.36), now / 1200, now, fxPal.primary, fxPal.secondary, fxPal.core);
-      }
+      drawGalaxySpiral(ctx, sz.x, sz.y, Math.max(20, szR * 0.85), now / 650, fxPal.primary, fxPal.secondary, fxPal.core);
     }
     ctx.restore();
   }
@@ -7303,10 +8337,10 @@ export function renderGame(
           } else {
             ctx.strokeStyle = '#ffffff';
             ctx.lineWidth = 1.6;
-            ctx.setLineDash([7, 6]);
+            ctx.setLineDash(DASH_7_6);
             ctx.lineDashOffset = -(now / 30);
             ctx.strokeRect(thx + 4, thy + 4, thw - 8, thh - 8);
-            ctx.setLineDash([]);
+            ctx.setLineDash(DASH_EMPTY);
           }
 
           // Hold lock-in progress bar across corridor threshold
@@ -7333,12 +8367,12 @@ export function renderGame(
           ctx.globalAlpha = 0.85;
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 1.5;
-          ctx.setLineDash([6, 6]);
+          ctx.setLineDash(DASH_6_6);
           ctx.lineDashOffset = -(now / 35);
           ctx.beginPath();
           ctx.roundRect(g.x + 8, g.y + 8, g.width - 16, g.height - 16, 999);
           ctx.stroke();
-          ctx.setLineDash([]);
+          ctx.setLineDash(DASH_EMPTY);
 
           if (g.holdProgress > 0) {
             ctx.fillStyle = '#34d399';
@@ -7547,12 +8581,12 @@ export function renderGame(
       // Interaction radius dashed ring
       ctx.strokeStyle = nearby ? 'rgba(253, 224, 71, 0.75)' : 'rgba(251, 191, 36, 0.3)';
       ctx.lineWidth = 2;
-      ctx.setLineDash([8, 6]);
+      ctx.setLineDash(DASH_8_6);
       ctx.lineDashOffset = -(now / 35);
       ctx.beginPath();
       ctx.arc(npc.x, npc.y, npc.radius, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       // 2.5D Stall counter with inked timber planks & gold bevel
       ctx.fillStyle = '#451a03';
@@ -7657,7 +8691,9 @@ export function renderGame(
     }
 
     // 3. Treasure Chests (2.5D bold-ink cel-shaded chests with spring-hinged lids)
-    rt.chests.forEach((ch) => {
+    for (let ci = 0; ci < rt.chests.length; ci++) {
+      const ch = rt.chests[ci];
+      if (ch.x + 110 < vMinX || ch.x - 110 > vMaxX || ch.y + 110 < vMinY || ch.y - 110 > vMaxY) continue;
       ctx.save();
       const s = ch.size;
       const rarity: ChestRarity = ch.rarity || 'small';
@@ -7670,10 +8706,20 @@ export function renderGame(
       const cx = ch.x + shakeX;
       const cy = ch.y + shakeY;
 
-      const unclaimedForViewer = (ch.entries || []).filter(
-        (e) => !e.claimed && (viewerPlayerId === undefined || e.ownerId === viewerPlayerId)
-      ).length;
-      const anyUnclaimed = (ch.entries || []).some((e) => !e.claimed);
+      let unclaimedForViewer = 0;
+      let anyUnclaimed = false;
+      const entries = ch.entries;
+      if (entries) {
+        for (let ei = 0; ei < entries.length; ei++) {
+          const entry = entries[ei];
+          if (!entry.claimed) {
+            anyUnclaimed = true;
+            if (viewerPlayerId === undefined || entry.ownerId === viewerPlayerId) {
+              unclaimedForViewer++;
+            }
+          }
+        }
+      }
 
       if (!ch.opened) {
         ctx.fillStyle = style.glow;
@@ -7796,10 +8842,19 @@ export function renderGame(
       ctx.strokeStyle = '#020617';
       ctx.lineWidth = 3.5;
       if (!ch.opened) {
-        const tag = `${style.label} · [E] OPEN`;
+        const tag = rt.isTutorial ? 'CHEST · WALK NEAR & PRESS [E]' : `${style.label} · [E] OPEN`;
         ctx.strokeText(tag, cx, cy - s / 2 - 12);
         ctx.fillStyle = style.text;
         ctx.fillText(tag, cx, cy - s / 2 - 12);
+        if (rt.isTutorial && rt.tutorialStep === 5) {
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash(DASH_7_5);
+          ctx.beginPath();
+          ctx.arc(cx, cy, s * 1.18 + Math.sin(now / 150) * 4, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash(DASH_EMPTY);
+        }
       } else if (unclaimedForViewer > 0 || anyUnclaimed) {
         const lootTag =
           unclaimedForViewer > 0
@@ -7810,16 +8865,19 @@ export function renderGame(
         ctx.fillText(lootTag, cx, cy - s / 2 - 14);
       }
       ctx.restore();
-    });
+    }
 
     // 4. Ground Exclusive Role Weapon Drops (cel-shaded inked weapon medallions)
-    rt.weaponDrops.forEach((wd) => {
-      const wDef = WEAPONS_CATALOG.find((w) => w.id === wd.weaponId);
-      const col = wDef?.accent || '#38bdf8';
+    for (let wi = 0; wi < rt.weaponDrops.length; wi++) {
+      const wd = rt.weaponDrops[wi];
       const hasPop = Boolean(wd.popTimer && wd.popTimer > 0 && wd.popDuration && wd.popDuration > 0);
       const popT = hasPop ? 1 - Math.max(0, Math.min(1, (wd.popTimer || 0) / (wd.popDuration || 1))) : 1;
       const baseX = hasPop && wd.popFromX !== undefined ? wd.popFromX + (wd.x - wd.popFromX) * popT : wd.x;
       const baseY = hasPop && wd.popFromY !== undefined ? wd.popFromY + (wd.y - wd.popFromY) * popT : wd.y;
+      if (baseX + 96 < vMinX || baseX - 96 > vMaxX || baseY + 96 < vMinY || baseY - 96 > vMaxY) continue;
+
+      const wDef = WEAPONS_CATALOG.find((w) => w.id === wd.weaponId);
+      const col = wDef?.accent || '#38bdf8';
       const arcLift = hasPop ? Math.sin(popT * Math.PI) * (wd.popArcHeight || 48) : 0;
       const bobY = hasPop ? 0 : Math.sin(wd.bob) * 4;
       const wx = baseX;
@@ -7879,9 +8937,18 @@ export function renderGame(
       ctx.fillText(title, wx, wy - 22);
 
       if (!hasPop) {
-        const nearArmed = rt.players.some(
-          (pl) => pl.state === 'alive' && pl.weapon !== 'none' && Math.hypot(pl.x + pl.size / 2 - wd.x, pl.y + pl.size / 2 - wd.y) <= 56
-        );
+        let nearArmed = false;
+        for (let pi = 0; pi < rt.players.length; pi++) {
+          const pl = rt.players[pi];
+          if (pl.state === 'alive' && pl.weapon !== 'none') {
+            const dxW = pl.x + pl.size / 2 - wd.x;
+            const dyW = pl.y + pl.size / 2 - wd.y;
+            if (dxW * dxW + dyW * dyW <= 3136) {
+              nearArmed = true;
+              break;
+            }
+          }
+        }
         const hint = nearArmed ? '[E] SWAP WEAPON' : 'WALK TO EQUIP';
         ctx.font = 'bold 8px "JetBrains Mono", monospace';
         ctx.strokeText(hint, wx, wy + 26);
@@ -7889,17 +8956,20 @@ export function renderGame(
         ctx.fillText(hint, wx, wy + 26);
       }
       ctx.restore();
-    });
+    }
 
     // 5. Weapon-Specific Skill Scrolls (bold ink cel-shaded parchment)
-    rt.scrollDrops.forEach((sd) => {
-      const wDef = WEAPONS_CATALOG.find((w) => w.id === sd.targetWeapon);
-      const scrollCol = wDef?.accent || '#c084fc';
-      const wShort = wDef?.shortTag || 'CLASS';
+    for (let si = 0; si < rt.scrollDrops.length; si++) {
+      const sd = rt.scrollDrops[si];
       const hasPop = Boolean(sd.popTimer && sd.popTimer > 0 && sd.popDuration && sd.popDuration > 0);
       const popT = hasPop ? 1 - Math.max(0, Math.min(1, (sd.popTimer || 0) / (sd.popDuration || 1))) : 1;
       const baseX = hasPop && sd.popFromX !== undefined ? sd.popFromX + (sd.x - sd.popFromX) * popT : sd.x;
       const baseY = hasPop && sd.popFromY !== undefined ? sd.popFromY + (sd.y - sd.popFromY) * popT : sd.y;
+      if (baseX + 96 < vMinX || baseX - 96 > vMaxX || baseY + 96 < vMinY || baseY - 96 > vMaxY) continue;
+
+      const wDef = WEAPONS_CATALOG.find((w) => w.id === sd.targetWeapon);
+      const scrollCol = wDef?.accent || '#c084fc';
+      const wShort = wDef?.shortTag || 'CLASS';
       const arcLift = hasPop ? Math.sin(popT * Math.PI) * (sd.popArcHeight || 52) : 0;
       const bobY = hasPop ? 0 : Math.sin(sd.bob) * 4.5;
       const sx = baseX;
@@ -7923,12 +8993,12 @@ export function renderGame(
 
       ctx.strokeStyle = scrollCol;
       ctx.lineWidth = 1.6;
-      ctx.setLineDash([5, 5]);
+      ctx.setLineDash(DASH_5_5);
       ctx.lineDashOffset = -(now / 32);
       ctx.beginPath();
       ctx.arc(0, 0, 20, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       // Bold-inked parchment scroll
       ctx.fillStyle = '#fef3c7';
@@ -7970,73 +9040,143 @@ export function renderGame(
       ctx.fillStyle = scrollCol;
       ctx.fillText(topTag, sx, sy - 23);
 
-      const holderNeedsIt = rt.players.some(
-        (pl) =>
+      let holderNeedsIt = false;
+      for (let pi = 0; pi < rt.players.length; pi++) {
+        const pl = rt.players[pi];
+        if (
           pl.state === 'alive' &&
           pl.weapon === sd.targetWeapon &&
           !(pl.learnedSkills?.[sd.targetWeapon] || [1]).includes(sd.skillSlot)
-      );
+        ) {
+          holderNeedsIt = true;
+          break;
+        }
+      }
       const subHint = holderNeedsIt ? `${skName.toUpperCase()} · BAG [I]` : `STORE IN BAG [I]`;
       ctx.font = 'bold 8px "JetBrains Mono", monospace';
       ctx.strokeText(subHint, sx, sy + 28);
       ctx.fillStyle = '#fde68a';
       ctx.fillText(subHint, sx, sy + 28);
       ctx.restore();
-    });
+    }
 
     // 6. Player-Dropped Loot Pouches & Recall Relics
-    (rt.lootDrops || []).forEach((ld) => {
-      const bobY = Math.sin(ld.bob) * 4;
-      const lx = ld.x;
-      const ly = ld.y + bobY;
-      const isRelic = Boolean(ld.recallRelic);
-      const meta = ld.lootItem ? LOOT_RARITY_META[ld.lootItem.rarity] : null;
-      const col = isRelic ? '#22d3ee' : meta?.color || '#cbd5e1';
+    const lootList = rt.lootDrops;
+    if (lootList) {
+      for (let li = 0; li < lootList.length; li++) {
+        const ld = lootList[li];
+        if (ld.x + 84 < vMinX || ld.x - 84 > vMaxX || ld.y + 84 < vMinY || ld.y - 84 > vMaxY) continue;
+        const bobY = Math.sin(ld.bob) * 4;
+        const lx = ld.x;
+        const ly = ld.y + bobY;
+        const isRelic = Boolean(ld.recallRelic);
+        const meta = ld.lootItem ? LOOT_RARITY_META[ld.lootItem.rarity] : null;
+        const col = isRelic ? '#22d3ee' : meta?.color || '#cbd5e1';
 
-      ctx.save();
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.46)';
-      ctx.beginPath();
-      ctx.ellipse(lx, ld.y + 11, 11, 4, 0, 0, Math.PI * 2);
-      ctx.fill();
+        ctx.save();
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.46)';
+        ctx.beginPath();
+        ctx.ellipse(lx, ld.y + 11, 11, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
 
-      ctx.fillStyle = `${col}2c`;
-      ctx.beginPath();
-      ctx.arc(lx, ly, 16, 0, Math.PI * 2);
-      ctx.fill();
+        ctx.fillStyle = `${col}2c`;
+        ctx.beginPath();
+        ctx.arc(lx, ly, 16, 0, Math.PI * 2);
+        ctx.fill();
 
-      ctx.fillStyle = '#0b0e14';
-      ctx.strokeStyle = '#020617';
-      ctx.lineWidth = 3.8;
-      ctx.beginPath();
-      if (isRelic) {
-        ctx.moveTo(lx, ly - 12);
-        ctx.lineTo(lx + 10, ly);
-        ctx.lineTo(lx, ly + 12);
-        ctx.lineTo(lx - 10, ly);
-        ctx.closePath();
-      } else {
-        ctx.arc(lx, ly, 11, 0, Math.PI * 2);
+        ctx.fillStyle = '#0b0e14';
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 3.8;
+        ctx.beginPath();
+        if (isRelic) {
+          ctx.moveTo(lx, ly - 12);
+          ctx.lineTo(lx + 10, ly);
+          ctx.lineTo(lx, ly + 12);
+          ctx.lineTo(lx - 10, ly);
+          ctx.closePath();
+        } else {
+          ctx.arc(lx, ly, 11, 0, Math.PI * 2);
+        }
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillStyle = col;
+        ctx.fillText(isRelic ? '◈' : ld.lootItem?.icon || '◆', lx, ly + 0.5);
+        ctx.textBaseline = 'alphabetic';
+
+        const label = isRelic ? 'RECALL RELIC' : (ld.lootItem?.name || 'LOOT').toUpperCase();
+        ctx.font = 'bold 8px "JetBrains Mono", monospace';
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 3.2;
+        ctx.strokeText(label, lx, ly - 18);
+        ctx.fillStyle = col;
+        ctx.fillText(label, lx, ly - 18);
+        ctx.restore();
       }
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
+    }
+  }
 
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = 'bold 12px sans-serif';
-      ctx.fillStyle = col;
-      ctx.fillText(isRelic ? '◈' : ld.lootItem?.icon || '◆', lx, ly + 0.5);
-      ctx.textBaseline = 'alphabetic';
-
-      const label = isRelic ? 'RECALL RELIC' : (ld.lootItem?.name || 'LOOT').toUpperCase();
-      ctx.font = 'bold 8px "JetBrains Mono", monospace';
-      ctx.strokeStyle = '#020617';
-      ctx.lineWidth = 3.2;
-      ctx.strokeText(label, lx, ly - 18);
-      ctx.fillStyle = col;
-      ctx.fillText(label, lx, ly - 18);
+  // Tutorial Floor Beacons (Drill 1 Movement Checkpoints)
+  if (rt.isTutorial && rt.tutorialStep === 1 && rt.tutorialBeacons?.length > 0) {
+    const tp = rt.players[0];
+    const tpx = tp ? tp.x + tp.size / 2 : 400;
+    const tpy = tp ? tp.y + tp.size / 2 : 300;
+    const nextBeacon = rt.tutorialBeacons.find((b) => !b.reached);
+    if (nextBeacon && tp) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.5)';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash(DASH_8_7);
+      ctx.lineDashOffset = -(now / 35);
+      ctx.beginPath();
+      ctx.moveTo(tpx, tpy);
+      ctx.lineTo(nextBeacon.x, nextBeacon.y);
+      ctx.stroke();
+      ctx.setLineDash(DASH_EMPTY);
+      ctx.restore();
+    }
+    rt.tutorialBeacons.forEach((b) => {
+      ctx.save();
+      const pulse = 1 + Math.sin(now / 150) * 0.08;
+      if (b.reached) {
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.16)';
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 26, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 9px "JetBrains Mono", monospace';
+        ctx.fillStyle = '#6ee7b7';
+        ctx.fillText('DONE ✓', b.x, b.y + 3);
+      } else {
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.22)';
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 34 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#a7f3d0';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 18 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 9px "Press Start 2P", monospace';
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 3.5;
+        ctx.strokeText(b.label, b.x, b.y - 42);
+        ctx.fillStyle = '#6ee7b7';
+        ctx.fillText(b.label, b.x, b.y - 42);
+      }
       ctx.restore();
     });
   }
@@ -8119,6 +9259,14 @@ export function renderGame(
   // Telegraph Lines (Bold-Inked Railgun Locks, Iaido Katana Cuts, Void Rifts)
   for (let i = 0; i < rt.telegraphLines.length; i++) {
     const tl = rt.telegraphLines[i];
+    if (
+      Math.max(tl.x1, tl.x2) + 32 < vMinX ||
+      Math.min(tl.x1, tl.x2) - 32 > vMaxX ||
+      Math.max(tl.y1, tl.y2) + 32 < vMinY ||
+      Math.min(tl.y1, tl.y2) - 32 > vMaxY
+    ) {
+      continue;
+    }
     if (tl.timer > 0) {
       const frac = 1 - tl.timer / tl.maxTimer;
       ctx.globalAlpha = 0.35 + frac * 0.6;
@@ -8127,12 +9275,12 @@ export function renderGame(
       ctx.lineTo(tl.x2, tl.y2);
       ctx.strokeStyle = '#020617';
       ctx.lineWidth = 4.6 + frac * 2.4;
-      ctx.setLineDash([10, 8]);
+      ctx.setLineDash(DASH_10_8);
       ctx.stroke();
       ctx.strokeStyle = tl.color;
       ctx.lineWidth = 2.2 + frac * 2;
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
     } else {
       ctx.globalAlpha = 0.94;
       ctx.beginPath();
@@ -8151,11 +9299,37 @@ export function renderGame(
   }
   ctx.globalAlpha = 1;
 
-  // Dash Trails (Bold-Inked slanted anime speed echoes + Secret Zodiac/Galaxy emblems)
+  // Dash Trails (Bold-Inked slanted anime speed echoes + Zodiac floor constellation chain)
   for (let pi = 0; pi < rt.players.length; pi++) {
     const p = rt.players[pi];
     const dashPal = p.skillEffectId ? getSkillEffectPalette(p.skillEffectId, now) : null;
+    const isZodiacDash = isZodiacEffect(p.skillEffectId);
     const isSecretDash = isSecretEffect(p.skillEffectId);
+    if (isZodiacDash && dashPal && p.dashTrail.length >= 2) {
+      const halfSz = p.size * 0.5;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.globalAlpha = Math.max(0.25, Math.min(0.92, p.dashTrail[p.dashTrail.length - 1].alpha));
+      ctx.beginPath();
+      for (let ti = 0; ti < p.dashTrail.length; ti++) {
+        const dt = p.dashTrail[ti];
+        if (ti === 0) ctx.moveTo(dt.x + halfSz, dt.y + halfSz);
+        else ctx.lineTo(dt.x + halfSz, dt.y + halfSz);
+      }
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 4.6;
+      ctx.stroke();
+      ctx.strokeStyle = dashPal.secondary;
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+      for (let ti = 0; ti < p.dashTrail.length; ti++) {
+        const dt = p.dashTrail[ti];
+        ctx.globalAlpha = Math.max(0.18, dt.alpha);
+        drawZodiacStar(ctx, dt.x + halfSz, dt.y + halfSz, 4.6, ti * 0.5 + now / 240, dashPal.core, '#020617');
+      }
+      ctx.restore();
+    }
     for (let ti = 0; ti < p.dashTrail.length; ti++) {
       const t = p.dashTrail[ti];
       const a = Math.max(0, t.alpha * 0.6);
@@ -8180,7 +9354,7 @@ export function renderGame(
         ctx.lineWidth = 1.4;
         ctx.stroke();
       }
-      if (isSecretDash && ti % 2 === 0 && dashPal) {
+      if (isSecretDash && !isZodiacDash && ti % 2 === 0 && dashPal) {
         drawSecretEffectMotif(
           ctx,
           p.skillEffectId,
@@ -8198,11 +9372,13 @@ export function renderGame(
   }
   ctx.globalAlpha = 1;
 
-  // Void Decoys (Bold-Inked Phantom Kunai Seal)
+  // Void Decoys (Bold-Inked Phantom Kunai Seal + Zodiac hovering constellation halo & burst star-lines)
   for (let i = 0; i < rt.voidDecoys.length; i++) {
     const vd = rt.voidDecoys[i];
+    if (vd.x + 72 < vMinX || vd.x - 72 > vMaxX || vd.y + 72 < vMinY || vd.y - 72 > vMaxY) continue;
     const frac = Math.max(0, Math.min(1, vd.timer / (vd.maxTimer || 1)));
     const vdPal = vd.effectId ? getSkillEffectPalette(vd.effectId, now) : null;
+    const isZodiacVd = isZodiacEffect(vd.effectId);
     const rad = Math.max(1, 16 + (1 - frac) * 26);
     ctx.strokeStyle = '#020617';
     ctx.lineWidth = 5;
@@ -8225,7 +9401,31 @@ export function renderGame(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    if (isSecretEffect(vd.effectId) && vdPal) {
+
+    if (isZodiacVd && vdPal) {
+      // Hovering celestial constellation halo above decoy silhouette
+      ctx.save();
+      ctx.translate(vd.x, vd.y - 26);
+      ctx.scale(1, 0.54);
+      drawZodiacConstellation(ctx, vd.effectId, 0, 0, 18, now / 520, 0.94, now, {
+        showBackdropDisc: true,
+        showOuterRing: true,
+      });
+      ctx.restore();
+      // Radiating burst star-lines
+      for (let b = 0; b < 4; b++) {
+        const ba = now / 420 + (b * Math.PI) / 2;
+        const bx = vd.x + Math.cos(ba) * rad;
+        const by = vd.y + Math.sin(ba) * rad;
+        ctx.strokeStyle = vdPal.secondary;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(vd.x + Math.cos(ba) * 14, vd.y + Math.sin(ba) * 14);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        drawZodiacStar(ctx, bx, by, 3.8, ba, vdPal.core, '#020617');
+      }
+    } else if (isSecretEffect(vd.effectId) && vdPal) {
       drawSecretEffectMotif(ctx, vd.effectId, vd.x, vd.y, 10, now / 280, now, vdPal.primary, vdPal.secondary, vdPal.core);
     }
     ctx.globalAlpha = 1;
@@ -8234,6 +9434,7 @@ export function renderGame(
   // Medkits (2.5D inked medical case)
   for (let i = 0; i < rt.medkits.length; i++) {
     const m = rt.medkits[i];
+    if (m.x + m.size + 32 < vMinX || m.x - 32 > vMaxX || m.y + m.size + 32 < vMinY || m.y - 32 > vMaxY) continue;
     const bobY = Math.sin(now / 320 + m.bob) * 4;
     const cx = m.x + m.size / 2;
     const cy = m.y + m.size / 2 + bobY;
@@ -8264,6 +9465,7 @@ export function renderGame(
   // Power-Up Relics (inked cel-shaded medallion)
   for (let i = 0; i < rt.relics.length; i++) {
     const r = rt.relics[i];
+    if (r.x + r.size + 32 < vMinX || r.x - 32 > vMaxX || r.y + r.size + 32 < vMinY || r.y - 32 > vMaxY) continue;
     const bobY = Math.sin(now / 260 + r.bob) * 5;
     const cx = r.x + r.size / 2;
     const cy = r.y + r.size / 2 + bobY;
@@ -8301,8 +9503,10 @@ export function renderGame(
   }
   ctx.textBaseline = 'alphabetic';
 
-  // Knives / Blade Orbs (inked kunai crystal inside pulsing halo)
-  const showKnives = !rt.isBossLevel || rt.boss.state !== 'comic_intro';
+  // Knives / Blade Orbs (inked kunai crystal inside pulsing halo; hidden in Drill 1-2 to focus on Move & Dash)
+  const showKnives =
+    (!rt.isBossLevel || rt.boss.state !== 'comic_intro') &&
+    (!rt.isTutorial || rt.tutorialStep >= 3);
   if (showKnives) {
     for (let i = 0; i < rt.knives.length; i++) {
       const k = rt.knives[i];
@@ -8312,9 +9516,34 @@ export function renderGame(
       const bobY = Math.sin(k.bobPhase) * 3.5;
       const cx = k.x + k.size / 2;
       const cy = k.y + k.size / 2 + bobY;
+      if (!rt.isTutorial && (cx + 48 < vMinX || cx - 48 > vMaxX || cy + 48 < vMinY || cy - 48 > vMaxY)) continue;
 
+      if (rt.isTutorial && rt.tutorialStep === 3 && ownerP) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash(DASH_8_6);
+        ctx.lineDashOffset = -(now / 32);
+        ctx.beginPath();
+        ctx.moveTo(ownerP.x + ownerP.size / 2, ownerP.y + ownerP.size / 2);
+        ctx.lineTo(cx, cy);
+        ctx.stroke();
+        ctx.setLineDash(DASH_EMPTY);
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 9px "Press Start 2P", monospace';
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 3.5;
+        ctx.strokeText('1. GRAB BLADE ORB!', cx, cy - 28);
+        ctx.fillStyle = '#fde047';
+        ctx.fillText('1. GRAB BLADE ORB!', cx, cy - 28);
+        ctx.restore();
+      }
+
+      const ownerFxPal = ownerP?.skillEffectId ? getSkillEffectPalette(ownerP.skillEffectId, now) : null;
+      const isZodiacBlade = Boolean(ownerP && isZodiacEffect(ownerP.skillEffectId) && ownerFxPal);
+      const bladePrim = isZodiacBlade ? ownerFxPal!.primary : k.color;
       const beaconR = Math.max(4, k.size / 2 + 10 + Math.sin(now / 140) * 4);
-      ctx.strokeStyle = k.color;
+      ctx.strokeStyle = bladePrim;
       ctx.globalAlpha = 0.45 + Math.sin(now / 140) * 0.25;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
@@ -8322,13 +9551,41 @@ export function renderGame(
       ctx.stroke();
       ctx.globalAlpha = 1;
 
-      ctx.strokeStyle = k.color;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, Math.max(2, k.size / 2 + 4), 0, Math.PI * 2);
-      ctx.stroke();
+      if (isZodiacBlade && ownerFxPal) {
+        // Mini rotating celestial ring + 2-star trailing filament matching Zodiac palette
+        const ringR = Math.max(8, k.size / 2 + 7);
+        const leadA = now / 220;
+        const s1A = leadA - 0.65;
+        const s2A = leadA - 1.3;
+        const s1X = cx + Math.cos(s1A) * ringR;
+        const s1Y = cy + Math.sin(s1A) * ringR;
+        const s2X = cx + Math.cos(s2A) * ringR;
+        const s2Y = cy + Math.sin(s2A) * ringR;
+        ctx.save();
+        ctx.strokeStyle = ownerFxPal.secondary;
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash(DASH_5_4);
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, leadA, leadA + Math.PI * 1.45);
+        ctx.stroke();
+        ctx.setLineDash(DASH_EMPTY);
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(leadA) * ringR, cy + Math.sin(leadA) * ringR);
+        ctx.lineTo(s1X, s1Y);
+        ctx.lineTo(s2X, s2Y);
+        ctx.stroke();
+        drawZodiacStar(ctx, s1X, s1Y, 4.1, leadA, ownerFxPal.core, '#020617');
+        drawZodiacStar(ctx, s2X, s2Y, 3.1, -leadA, ownerFxPal.secondary, '#020617');
+        ctx.restore();
+      } else {
+        ctx.strokeStyle = k.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(2, k.size / 2 + 4), 0, Math.PI * 2);
+        ctx.stroke();
+      }
 
-      ctx.fillStyle = k.color;
+      ctx.fillStyle = bladePrim;
       ctx.strokeStyle = '#020617';
       ctx.lineWidth = 2.4;
       ctx.beginPath();
@@ -8336,7 +9593,7 @@ export function renderGame(
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = isZodiacBlade ? ownerFxPal!.core : '#ffffff';
       ctx.strokeStyle = '#020617';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
@@ -8348,7 +9605,7 @@ export function renderGame(
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = k.color;
+      ctx.fillStyle = bladePrim;
       ctx.font = 'bold 9px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.fillText('▼', cx, cy - 18 + Math.sin(now / 160) * 2);
@@ -8363,9 +9620,22 @@ export function renderGame(
       if (en.x + en.size < vMinX || en.x > vMaxX || en.y + en.size < vMinY || en.y > vMaxY) continue;
       drawEnemySprite(ctx, en, now, disableFlashes);
       if (rt.isTutorial) {
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 1.5;
+        const tutP = rt.players[0];
+        const showStrikeCue = rt.tutorialStep === 3 && Boolean(tutP?.hasKnife);
+        ctx.strokeStyle = showStrikeCue ? '#34d399' : '#fbbf24';
+        ctx.lineWidth = showStrikeCue ? 2.4 : 1.5;
         ctx.strokeRect(en.x - 4, en.y - 4, en.size + 8, en.size + 8);
+        if (showStrikeCue) {
+          ctx.save();
+          ctx.textAlign = 'center';
+          ctx.font = 'bold 9px "Press Start 2P", monospace';
+          ctx.strokeStyle = '#020617';
+          ctx.lineWidth = 3.5;
+          ctx.strokeText('2. SLICE DUMMY!', en.x + en.size / 2, en.y - 12);
+          ctx.fillStyle = '#6ee7b7';
+          ctx.fillText('2. SLICE DUMMY!', en.x + en.size / 2, en.y - 12);
+          ctx.restore();
+        }
       }
     }
   }
@@ -8377,6 +9647,34 @@ export function renderGame(
     else if (rt.bossType === 'eclipse') drawEclipseBoss(ctx, rt, now, false, disableShake, disableFlashes);
     else if (rt.bossType === 'invader') drawInvaderBoss(ctx, rt, now, false, disableShake);
     else drawOniBoss(ctx, rt, now, false, disableShake);
+
+    if (rt.isTutorial && rt.tutorialStep === 6 && rt.boss.health > 0) {
+      const bcx = rt.boss.x + rt.boss.size / 2;
+      const bcy = rt.boss.y;
+      const isWeak = rt.boss.state === 'weakened';
+      ctx.save();
+      if (isWeak) {
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 3.5;
+        ctx.setLineDash(DASH_10_6);
+        ctx.lineDashOffset = -(now / 26);
+        ctx.beginPath();
+        ctx.arc(bcx, rt.boss.y + rt.boss.size / 2, rt.boss.size * 0.72, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash(DASH_EMPTY);
+      }
+      const badge = isWeak
+        ? 'WEAKENED! STRIKE NOW (2X DMG!)'
+        : 'GUARDED · DODGE ORBS & WAIT';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 10px "Press Start 2P", monospace';
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 4;
+      ctx.strokeText(badge, bcx, bcy - 18);
+      ctx.fillStyle = isWeak ? '#67e8f9' : '#fbbf24';
+      ctx.fillText(badge, bcx, bcy - 18);
+      ctx.restore();
+    }
 
     // Boss Tactical Teamwork Channel Visual around Boss
     if (rt.boss.channelKind && rt.boss.health > 0 && rt.boss.state !== 'dead') {
@@ -8397,12 +9695,12 @@ export function renderGame(
             ? 'rgba(192, 132, 252, 0.94)'
             : 'rgba(192, 132, 252, 0.85)';
         ctx.lineWidth = 4;
-        ctx.setLineDash([10, 6]);
+        ctx.setLineDash(DASH_10_6);
         ctx.lineDashOffset = -(now / 22);
         ctx.beginPath();
         ctx.arc(bcx, bcy, rt.boss.size * 0.76, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.setLineDash(DASH_EMPTY);
       } else {
         const ringColor =
           rt.boss.channelKind === 'siege_beam'
@@ -8432,30 +9730,199 @@ export function renderGame(
     }
   }
 
-  // Player Projectiles (Bold-Ink Cel-Shaded Anime Waves, Arrows, Kunai, Frost Shards, Arc Bolts)
+  // Player Projectiles (Bold-Ink Cel-Shaded + Full Zodiac Constellation Weapons & Beams)
+  // Pre-pass: connect adjacent kunai sharing a Fan of Knives spawnTag with constellation threads
+  if (zodiacKunaiGroups.size > 12) {
+    zodiacKunaiGroups.clear();
+  } else {
+    for (const arr of zodiacKunaiGroups.values()) arr.length = 0;
+  }
+  let hasZodiacKunaiGroup = false;
   for (let i = 0; i < rt.playerProjectiles.length; i++) {
     const pp = rt.playerProjectiles[i];
-    if (pp.x + 56 < vMinX || pp.x - 56 > vMaxX || pp.y + 56 < vMinY || pp.y - 56 > vMaxY) continue;
+    if (pp.kind === 'shadow_kunai' && pp.spawnTag && isZodiacEffect(pp.effectId)) {
+      let arr = zodiacKunaiGroups.get(pp.spawnTag);
+      if (!arr) {
+        arr = [];
+        zodiacKunaiGroups.set(pp.spawnTag, arr);
+      }
+      arr.push(pp);
+      hasZodiacKunaiGroup = true;
+    }
+  }
+  if (hasZodiacKunaiGroup) {
+    for (const group of zodiacKunaiGroups.values()) {
+      if (group.length < 2) continue;
+      const fxPal = getSkillEffectPalette(group[0].effectId, now);
+      if (!fxPal) continue;
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      ctx.moveTo(group[0].x, group[0].y);
+      for (let k = 1; k < group.length; k++) {
+        ctx.lineTo(group[k].x, group[k].y);
+      }
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = fxPal.secondary;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  for (let i = 0; i < rt.playerProjectiles.length; i++) {
+    const pp = rt.playerProjectiles[i];
+    const hasOrigin = pp.startX !== undefined && pp.startY !== undefined;
+    const minPx = hasOrigin ? Math.min(pp.x, pp.startX!) : pp.x;
+    const maxPx = hasOrigin ? Math.max(pp.x, pp.startX!) : pp.x;
+    const minPy = hasOrigin ? Math.min(pp.y, pp.startY!) : pp.y;
+    const maxPy = hasOrigin ? Math.max(pp.y, pp.startY!) : pp.y;
+    if (maxPx + 64 < vMinX || minPx - 64 > vMaxX || maxPy + 64 < vMinY || minPy - 64 > vMaxY) continue;
+
     const ppPal = pp.effectId ? getSkillEffectPalette(pp.effectId, now) : null;
+    const isZodiacProj = isZodiacEffect(pp.effectId) && ppPal !== null;
     const ppRad = Math.max(2, Number.isFinite(pp.radius) ? pp.radius : 12);
+
+    // World-space Zodiac beams & origin crests (Railshot, Earthsplitter floor chain, Cataclysm origin)
+    if (isZodiacProj && ppPal && hasOrigin) {
+      const sx = pp.startX!;
+      const sy = pp.startY!;
+      const dist = Math.hypot(pp.x - sx, pp.y - sy);
+      if (pp.kind === 'sniper_arrow') {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = Math.max(0.35, Math.min(1, pp.lifetime * 1.4));
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(pp.x, pp.y);
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 7.5;
+        ctx.stroke();
+        ctx.strokeStyle = ppPal.primary;
+        ctx.lineWidth = 3.8;
+        ctx.stroke();
+        ctx.strokeStyle = ppPal.core;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        const nodeCount = Math.max(2, Math.min(8, Math.floor(dist / 64) + 1));
+        for (let n = 0; n < nodeCount; n++) {
+          const t = (n + 0.5) / nodeCount;
+          const nx = sx + (pp.x - sx) * t;
+          const ny = sy + (pp.y - sy) * t + Math.sin(n * 1.7) * 5;
+          drawZodiacStar(ctx, nx, ny, 4.6, now / 180 + n, ppPal.core, '#020617');
+        }
+        ctx.restore();
+      } else if (pp.spawnTag === 'warcry') {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.25, Math.min(0.85, pp.lifetime * 1.3));
+        const anchors = Math.max(2, Math.min(5, Math.floor(dist / 65) + 1));
+        ctx.beginPath();
+        for (let a = 0; a < anchors; a++) {
+          const t = a / Math.max(1, anchors - 1);
+          const ax = sx + (pp.x - sx) * t + (a % 2 === 0 ? 7 : -7) * -Math.sin(pp.angle);
+          const ay = sy + (pp.y - sy) * t + (a % 2 === 0 ? 7 : -7) * Math.cos(pp.angle);
+          if (a === 0) ctx.moveTo(ax, ay);
+          else ctx.lineTo(ax, ay);
+        }
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 4.6;
+        ctx.stroke();
+        ctx.strokeStyle = ppPal.secondary;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        for (let a = 0; a < anchors; a++) {
+          const t = a / Math.max(1, anchors - 1);
+          const ax = sx + (pp.x - sx) * t + (a % 2 === 0 ? 7 : -7) * -Math.sin(pp.angle);
+          const ay = sy + (pp.y - sy) * t + (a % 2 === 0 ? 7 : -7) * Math.cos(pp.angle);
+          drawZodiacStar(ctx, ax, ay, 4.2, now / 220 + a, ppPal.core, '#020617');
+        }
+        ctx.restore();
+      } else if (pp.kind === 'cataclysm') {
+        ctx.save();
+        const beamAlpha = Math.max(0.3, Math.min(0.95, pp.lifetime * 1.15));
+        ctx.globalAlpha = beamAlpha;
+        // Origin shattering constellation crest + rune dial
+        drawZodiacConstellation(ctx, pp.effectId, sx, sy, 34, pp.angle, beamAlpha, now, {
+          showBackdropDisc: true,
+          showOuterRing: true,
+        });
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(pp.x, pp.y);
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 9;
+        ctx.stroke();
+        ctx.strokeStyle = ppPal.primary;
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+        ctx.strokeStyle = ppPal.core;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        // Twinkling star debris along the beam
+        const debris = Math.max(3, Math.min(7, Math.floor(dist / 68) + 1));
+        for (let d = 0; d < debris; d++) {
+          const t = (d + 0.5) / debris;
+          const off = (d % 2 === 0 ? 1 : -1) * 14;
+          const dx = sx + (pp.x - sx) * t - Math.sin(pp.angle) * off;
+          const dy = sy + (pp.y - sy) * t + Math.cos(pp.angle) * off;
+          drawZodiacStar(ctx, dx, dy, 4.8, now / 170 + d, ppPal.core, '#020617');
+        }
+        ctx.restore();
+      }
+    }
+
     ctx.save();
     ctx.translate(pp.x, pp.y);
     ctx.rotate(pp.angle);
     if (pp.kind === 'crescent' || pp.kind === 'cataclysm') {
+      const isCat = pp.kind === 'cataclysm';
       ctx.lineCap = 'round';
       ctx.strokeStyle = '#020617';
-      ctx.lineWidth = pp.kind === 'cataclysm' ? 17 : 12;
+      ctx.lineWidth = isCat ? 17 : 12;
       ctx.beginPath();
       ctx.arc(-8, 0, ppRad, -1.05, 1.05);
       ctx.stroke();
 
       ctx.strokeStyle = ppPal ? ppPal.primary : pp.color;
-      ctx.lineWidth = pp.kind === 'cataclysm' ? 11.5 : 7.5;
+      ctx.lineWidth = isCat ? 11.5 : 7.5;
       ctx.stroke();
 
-      ctx.strokeStyle = ppPal ? ppPal.core : pp.kind === 'cataclysm' ? '#fef08a' : '#ffffff';
-      ctx.lineWidth = pp.kind === 'cataclysm' ? 4.5 : 3;
+      ctx.strokeStyle = ppPal ? ppPal.core : isCat ? '#fef08a' : '#ffffff';
+      ctx.lineWidth = isCat ? 4.5 : 3;
       ctx.stroke();
+
+      if (isZodiacProj && ppPal) {
+        // Stitched constellation edge-lines along arc + 4-point stars off both blade tips
+        const arcPts = [-0.95, -0.35, 0.35, 0.95];
+        ctx.strokeStyle = ppPal.secondary;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        for (let a = 0; a < arcPts.length; a++) {
+          const angA = arcPts[a];
+          const rOff = ppRad + (a % 2 === 0 ? -5 : 5);
+          const ax = -8 + Math.cos(angA) * rOff;
+          const ay = Math.sin(angA) * rOff;
+          if (a === 0) ctx.moveTo(ax, ay);
+          else ctx.lineTo(ax, ay);
+        }
+        ctx.stroke();
+        for (let a = 0; a < arcPts.length; a++) {
+          const angA = arcPts[a];
+          const tip = a === 0 || a === arcPts.length - 1;
+          const rOff = tip ? ppRad : ppRad + (a % 2 === 0 ? -5 : 5);
+          drawZodiacStar(
+            ctx,
+            -8 + Math.cos(angA) * rOff,
+            Math.sin(angA) * rOff,
+            tip ? (isCat ? 6.4 : 4.8) : 3.4,
+            now / 180 + a,
+            ppPal.core,
+            '#020617'
+          );
+        }
+      }
     } else if (pp.kind === 'ranger_arrow' || pp.kind === 'sniper_arrow') {
       const isSniper = pp.kind === 'sniper_arrow';
       if (isSniper) {
@@ -8472,26 +9939,45 @@ export function renderGame(
         ctx.stroke();
       }
       const sx = isSniper ? 1.45 : 1;
-      ctx.beginPath();
-      ctx.moveTo(18 * sx, 0);
-      ctx.lineTo(4 * sx, -5);
-      ctx.lineTo(7 * sx, -1.5);
-      ctx.lineTo(-14 * sx, -1.5);
-      ctx.lineTo(-18 * sx, -5);
-      ctx.lineTo(-14 * sx, 0);
-      ctx.lineTo(-18 * sx, 5);
-      ctx.lineTo(-14 * sx, 1.5);
-      ctx.lineTo(7 * sx, 1.5);
-      ctx.lineTo(4 * sx, 5);
-      ctx.closePath();
-      ctx.strokeStyle = '#020617';
-      ctx.lineWidth = isSniper ? 4.4 : 3.6;
-      ctx.stroke();
-      ctx.fillStyle = ppPal ? ppPal.primary : isSniper ? '#fef08a' : '#34d399';
-      ctx.fill();
-      ctx.strokeStyle = ppPal ? ppPal.core : '#ecfdf5';
-      ctx.lineWidth = isSniper ? 1.8 : 1.2;
-      ctx.stroke();
+      if (isZodiacProj && ppPal) {
+        // Astral star-forged arrow: miniature glowing constellation chain behind shaft + star-burst arrowhead
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 3.8;
+        ctx.beginPath();
+        ctx.moveTo(15 * sx, 0);
+        ctx.lineTo(-4 * sx, 0);
+        ctx.lineTo(-10 * sx, -4);
+        ctx.lineTo(-17 * sx, 3);
+        ctx.lineTo(-24 * sx, -2);
+        ctx.stroke();
+        ctx.strokeStyle = ppPal.secondary;
+        ctx.lineWidth = 1.9;
+        ctx.stroke();
+        drawZodiacStar(ctx, -10 * sx, -4, 3.1, 0.2, ppPal.secondary, '#020617');
+        drawZodiacStar(ctx, -17 * sx, 3, 2.8, 0.5, ppPal.primary, '#020617');
+        drawZodiacStar(ctx, 16 * sx, 0, isSniper ? 7.8 : 5.8, now / 140, ppPal.core, '#020617');
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(18 * sx, 0);
+        ctx.lineTo(4 * sx, -5);
+        ctx.lineTo(7 * sx, -1.5);
+        ctx.lineTo(-14 * sx, -1.5);
+        ctx.lineTo(-18 * sx, -5);
+        ctx.lineTo(-14 * sx, 0);
+        ctx.lineTo(-18 * sx, 5);
+        ctx.lineTo(-14 * sx, 1.5);
+        ctx.lineTo(7 * sx, 1.5);
+        ctx.lineTo(4 * sx, 5);
+        ctx.closePath();
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = isSniper ? 4.4 : 3.6;
+        ctx.stroke();
+        ctx.fillStyle = ppPal ? ppPal.primary : isSniper ? '#fef08a' : '#34d399';
+        ctx.fill();
+        ctx.strokeStyle = ppPal ? ppPal.core : '#ecfdf5';
+        ctx.lineWidth = isSniper ? 1.8 : 1.2;
+        ctx.stroke();
+      }
     } else if (pp.kind === 'shadow_kunai') {
       ctx.beginPath();
       ctx.moveTo(16, 0);
@@ -8507,6 +9993,9 @@ export function renderGame(
       ctx.strokeStyle = ppPal ? ppPal.core : '#faf5ff';
       ctx.lineWidth = 1.2;
       ctx.stroke();
+      if (isZodiacProj && ppPal) {
+        drawZodiacStar(ctx, 15, 0, 4.4, now / 160, ppPal.core, '#020617');
+      }
     } else if (pp.kind === 'frost_shard') {
       ctx.beginPath();
       ctx.moveTo(17, 0);
@@ -8597,11 +10086,11 @@ export function renderGame(
         // Trigger zone ring
         ctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
         ctx.lineWidth = 1.5;
-        ctx.setLineDash([5, 5]);
+        ctx.setLineDash(DASH_5_5);
         ctx.beginPath();
         ctx.arc(mcx, mcy, 54, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.setLineDash(DASH_EMPTY);
       }
 
       // Octagonal Armored Hazard Pod (ink outline + 2-tone cel fill)
@@ -8693,6 +10182,7 @@ export function renderGame(
   for (let i = 0; i < rt.slashArcs.length; i++) {
     const arc = rt.slashArcs[i];
     const r = Math.max(1, Number.isFinite(arc.radius) ? arc.radius : 20);
+    if (arc.x + r + 32 < vMinX || arc.x - r - 32 > vMaxX || arc.y + r + 32 < vMinY || arc.y - r - 32 > vMaxY) continue;
     const alpha = Math.max(0, arc.alpha);
     if (alpha <= 0) continue;
     const pal = arc.effectId ? getSkillEffectPalette(arc.effectId, now) : null;
@@ -8739,18 +10229,65 @@ export function renderGame(
   // Particles (batched flat quads, scaled by Particle Density setting + viewport culling)
   const pDensity = hudSettings?.particleDensity || 'full';
   const dustStep = pDensity === 'low' ? 4 : pDensity === 'medium' ? 2 : 1;
+  let lastDustCol = '';
   for (let i = 0; i < rt.dustParticles.length; i += dustStep) {
     const d = rt.dustParticles[i];
+    if (d.alpha <= 0.03) continue;
     if (d.x < vMinX || d.x > vMaxX || d.y < vMinY || d.y > vMaxY) continue;
-    ctx.globalAlpha = Math.max(0, d.alpha);
-    ctx.fillStyle = d.color || '#cbd5e1';
+    const col = d.color || '#cbd5e1';
+    if (col !== lastDustCol) {
+      ctx.fillStyle = col;
+      lastDustCol = col;
+    }
+    ctx.globalAlpha = d.alpha;
     ctx.fillRect(d.x - 2, d.y - 2, d.size || 4, d.size || 4);
   }
   ctx.globalAlpha = 1;
 
-  // Death Effects (Bold-Inked Shockwaves + Diamond Pop Sparks)
+  // Death Effects (Bold-Inked Shockwaves, Pop Sparks, Zodiac Stamps & Starlight Healer Threads)
   for (let i = 0; i < rt.deathEffects.length; i++) {
     const e = rt.deathEffects[i];
+    if (e.type === 'zodiac_stamp') {
+      if (e.x + 110 < vMinX || e.x - 110 > vMaxX || e.y + 110 < vMinY || e.y - 110 > vMaxY) continue;
+      const stampR = Math.max(12, e.radius || 28);
+      const a = Math.max(0, Math.min(1, e.alpha));
+      drawZodiacConstellation(ctx, e.effectId, e.x, e.y, stampR, (1 - a) * 0.45, a, now, {
+        showBackdropDisc: true,
+        showOuterRing: true,
+      });
+      continue;
+    }
+    if (e.type === 'zodiac_link') {
+      const tx = e.targetX ?? e.x;
+      const ty = e.targetY ?? e.y;
+      const minLx = Math.min(e.x, tx);
+      const maxLx = Math.max(e.x, tx);
+      const minLy = Math.min(e.y, ty);
+      const maxLy = Math.max(e.y, ty);
+      if (maxLx + 40 < vMinX || minLx - 40 > vMaxX || maxLy + 40 < vMinY || minLy - 40 > vMaxY) continue;
+      const lPal = e.effectId ? getSkillEffectPalette(e.effectId, now) : null;
+      const a = Math.max(0, Math.min(1, e.alpha));
+      ctx.save();
+      ctx.globalAlpha = a * 0.85;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(e.x, e.y);
+      ctx.lineTo(tx, ty);
+      ctx.strokeStyle = '#020617';
+      ctx.lineWidth = 4.2;
+      ctx.stroke();
+      ctx.strokeStyle = lPal ? lPal.secondary : e.color || '#fde047';
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+      for (let s = 1; s <= 3; s++) {
+        const f = s / 4;
+        const sx = e.x + (tx - e.x) * f;
+        const sy = e.y + (ty - e.y) * f;
+        drawZodiacStar(ctx, sx, sy, 3.8, now / 200 + s, lPal ? lPal.core : '#ffffff', '#020617');
+      }
+      ctx.restore();
+      continue;
+    }
     if (e.x + 90 < vMinX || e.x - 90 > vMaxX || e.y + 90 < vMinY || e.y - 90 > vMaxY) continue;
     if (e.type !== 'shockwave' && pDensity === 'low' && i % 2 === 1) continue;
     if (e.type === 'shockwave') {
@@ -8779,6 +10316,7 @@ export function renderGame(
   for (let i = 0; i < rt.voidRifts.length; i++) {
     const r = rt.voidRifts[i];
     const sz = Math.max(1, Number.isFinite(r.size) ? r.size : 10);
+    if (r.x + sz + 24 < vMinX || r.x - sz - 24 > vMaxX || r.y + sz + 24 < vMinY || r.y - sz - 24 > vMaxY) continue;
     ctx.globalAlpha = Math.max(0, r.alpha);
     ctx.beginPath();
     ctx.arc(r.x, r.y, sz, 0, Math.PI * 2);
@@ -8791,11 +10329,13 @@ export function renderGame(
   }
   ctx.globalAlpha = 1;
 
-  // Energy Waves (Bold Ink Shock Ring + Cel Highlight + Secret Zodiac/Galaxy)
+  // Energy Waves (Bold Ink Shock Ring + Cel Highlight + Golden-Celestial Star-Rings & Zodiac Nodes)
   for (let i = 0; i < rt.energyWaves.length; i++) {
     const w = rt.energyWaves[i];
     const wr = Math.max(1, Number.isFinite(w.radius) ? w.radius : 10);
+    if (w.x + wr + 32 < vMinX || w.x - wr - 32 > vMaxX || w.y + wr + 32 < vMinY || w.y - wr - 32 > vMaxY) continue;
     const wPal = w.effectId ? getSkillEffectPalette(w.effectId, now) : null;
+    const isZodiacWave = isZodiacEffect(w.effectId);
     ctx.globalAlpha = Math.max(0, w.alpha);
     ctx.beginPath();
     ctx.arc(w.x, w.y, wr, 0, Math.PI * 2);
@@ -8813,7 +10353,22 @@ export function renderGame(
       ctx.arc(w.x, w.y, Math.max(1, wr * 0.85), 0, Math.PI * 2);
       ctx.stroke();
     }
-    if (isSecretEffect(w.effectId) && wPal && wr > 14) {
+    if (isZodiacWave && wPal && wr > 14) {
+      // Celestial star-ring vertices around expanding wave
+      const starNodes = 8;
+      for (let sn = 0; sn < starNodes; sn++) {
+        const sa = now / 420 + (sn * Math.PI * 2) / starNodes;
+        drawZodiacStar(
+          ctx,
+          w.x + Math.cos(sa) * wr,
+          w.y + Math.sin(sa) * wr,
+          sn % 2 === 0 ? 5.6 : 3.8,
+          sa,
+          wPal.core,
+          '#020617'
+        );
+      }
+    } else if (isSecretEffect(w.effectId) && wPal && wr > 14) {
       for (let z = 0; z < 4; z++) {
         const za = now / 360 + (z * Math.PI) / 2;
         drawSecretEffectMotif(
@@ -8833,11 +10388,20 @@ export function renderGame(
   }
   ctx.globalAlpha = 1;
 
-  // Hollow Beams (Bold-Inked Celestial Pillars + Ground Sigil Rings)
+  // Hollow Beams (Bold-Inked Celestial Pillars + Zodiac Targeting Constellation Sigil)
   for (let i = 0; i < rt.hollowBeams.length; i++) {
     const hb = rt.hollowBeams[i];
+    if (
+      hb.x + hb.radius + 32 < vMinX ||
+      hb.x - hb.radius - 32 > vMaxX ||
+      hb.y + hb.radius + 32 < vMinY ||
+      hb.y - 470 > vMaxY
+    ) {
+      continue;
+    }
     const frac = Math.max(0, Math.min(1, hb.timer / (hb.maxTimer || 1)));
     const hbPal = hb.effectId ? getSkillEffectPalette(hb.effectId, now) : null;
+    const isZodiacBeam = isZodiacEffect(hb.effectId);
     const beamColor = hbPal ? hbPal.primary : hb.color || '#fde047';
     const coreColor = hbPal ? hbPal.core : '#ffffff';
     const halfW = Math.max(6, hb.radius * (0.42 + 0.58 * frac));
@@ -8889,7 +10453,25 @@ export function renderGame(
     ctx.ellipse(hb.x, hb.y, halfW * 0.75, halfW * 0.3, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    if (isSecretEffect(hb.effectId) && hbPal) {
+    if (isZodiacBeam && hbPal) {
+      // Exact Zodiac constellation targeting sigil painted in ground perspective beneath the target
+      ctx.save();
+      ctx.translate(hb.x, hb.y);
+      ctx.scale(1, 0.46);
+      drawZodiacConstellation(ctx, hb.effectId, 0, 0, hb.radius * 0.96, now / 620, Math.min(1, frac * 1.1), now, {
+        showBackdropDisc: true,
+        showEmblem: true,
+        showOuterRing: true,
+      });
+      ctx.restore();
+
+      // Twinkling starlight pillar sparks ascending the prism beam
+      for (let st = 0; st < 5; st++) {
+        const sy = hb.y - ((now / 3.2 + st * 85) % 340);
+        const sx = hb.x + Math.sin(st * 2.1 + now / 180) * (halfW * 0.52);
+        drawZodiacStar(ctx, sx, sy, 4.4, now / 170 + st, coreColor, '#020617');
+      }
+    } else if (isSecretEffect(hb.effectId) && hbPal) {
       drawSecretEffectMotif(
         ctx,
         hb.effectId,
@@ -8909,10 +10491,18 @@ export function renderGame(
   // Comic Slashes (Bold-Inked anime strike lines)
   for (let i = 0; i < rt.comicSlashes.length; i++) {
     const slash = rt.comicSlashes[i];
-    ctx.globalAlpha = slash.alpha;
-    ctx.lineCap = 'round';
     const ex = slash.x + Math.cos(slash.angle) * slash.length;
     const ey = slash.y + Math.sin(slash.angle) * slash.length;
+    if (
+      Math.max(slash.x, ex) + 24 < vMinX ||
+      Math.min(slash.x, ex) - 24 > vMaxX ||
+      Math.max(slash.y, ey) + 24 < vMinY ||
+      Math.min(slash.y, ey) - 24 > vMaxY
+    ) {
+      continue;
+    }
+    ctx.globalAlpha = slash.alpha;
+    ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(slash.x, slash.y);
     ctx.lineTo(ex, ey);
@@ -8928,18 +10518,21 @@ export function renderGame(
   // Floating Combat Text (skip expensive text stroking during dense bullet/text storms)
   if (!hudSettings?.hideFloatingText && rt.floatingTexts.length > 0) {
     ctx.textAlign = 'center';
-    const lightText = rt.floatingTexts.length > 14 || rt.bossProjectiles.length > 90;
+    const lightText = rt.floatingTexts.length > 10 || rt.bossProjectiles.length > 60 || pDensity === 'low';
     for (let i = 0; i < rt.floatingTexts.length; i++) {
       const f = rt.floatingTexts[i];
+      if (f.x + 140 < vMinX || f.x - 140 > vMaxX || f.y + 40 < vMinY || f.y - 40 > vMaxY) continue;
+      const fx = Math.round(f.x);
+      const fy = Math.round(f.y);
       ctx.globalAlpha = Math.max(0, f.alpha);
       ctx.font = `bold ${Math.round(10 * f.scale)}px "Press Start 2P", monospace`;
       if (!lightText) {
         ctx.strokeStyle = '#020617';
         ctx.lineWidth = 4;
-        ctx.strokeText(f.text, f.x, f.y);
+        ctx.strokeText(f.text, fx, fy);
       }
       ctx.fillStyle = f.color;
-      ctx.fillText(f.text, f.x, f.y);
+      ctx.fillText(f.text, fx, fy);
     }
     ctx.globalAlpha = 1;
   }
@@ -8959,11 +10552,11 @@ export function renderGame(
       ctx.globalAlpha = 0.24;
       ctx.strokeStyle = col;
       ctx.lineWidth = 2;
-      ctx.setLineDash([8, 7]);
+      ctx.setLineDash(DASH_8_7);
       ctx.beginPath();
       ctx.arc(px, py, range, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.setLineDash(DASH_EMPTY);
 
       // Directional lane rotated to mobile aim angle
       ctx.translate(px, py);

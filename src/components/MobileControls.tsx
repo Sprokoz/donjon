@@ -93,7 +93,7 @@ const ACTION_OPTIONS: { id: MobileButtonActionId; label: string; short: string }
   { id: 'bag', label: 'Inventory Bag', short: 'BAG' },
 ];
 
-export const MobileControls: React.FC<MobileControlsProps> = ({
+export const MobileControls: React.FC<MobileControlsProps> = React.memo(({
   p1,
   playerColor,
   isOnlineCampaign = false,
@@ -1281,4 +1281,4 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       </div>
     </>
   );
-};
+});

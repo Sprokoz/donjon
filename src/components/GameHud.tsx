@@ -115,6 +115,7 @@ interface GameHudProps {
   onOpenShop?: () => void;
   onOpenChest?: (chestId: number) => void;
   onNextTutorialStep?: () => void;
+  onSelectTutorialStep?: (step: number) => void;
   onExitTutorial?: () => void;
   onSkipIntro?: () => void;
   onTouchMove: (x: number, y: number) => void;
@@ -625,6 +626,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
   onOpenShop,
   onOpenChest,
   onNextTutorialStep,
+  onSelectTutorialStep,
   onExitTutorial,
   onSkipIntro,
   onTouchMove,
@@ -1679,56 +1681,140 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
 
           {hud.isTutorial && (
             <div
-              className="border border-amber-700/70 rounded-md p-2.5 space-y-2 shadow-md"
+              className="border border-amber-600/70 rounded-md p-2.5 space-y-2 shadow-md"
               style={panelStyle}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-souls text-[11px] font-bold text-amber-300">{hud.tutorialTitle}</span>
-                <span className="font-mono-num text-[10px] text-cyan-300">{hud.tutorialProgress}/{hud.tutorialTotal}</span>
+              {/* Step Pills 1..7 */}
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1 flex-1">
+                  {[1, 2, 3, 4, 5, 6, 7].map((stepNum) => {
+                    const active = hud.tutorialStep === stepNum;
+                    const done = hud.tutorialStep > stepNum;
+                    return (
+                      <button
+                        key={stepNum}
+                        type="button"
+                        onClick={() => onSelectTutorialStep?.(stepNum)}
+                        title={`Jump to Step ${stepNum}`}
+                        className={`flex-1 h-5 rounded text-[9px] font-mono-num font-bold cursor-pointer transition-colors border ${
+                          active
+                            ? 'bg-amber-500 text-stone-950 border-amber-300'
+                            : done
+                            ? 'bg-emerald-950/70 text-emerald-300 border-emerald-600/60 hover:border-emerald-400'
+                            : 'bg-black/70 text-stone-400 border-stone-800 hover:border-stone-600 hover:text-stone-200'
+                        }`}
+                      >
+                        {stepNum}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="font-mono-num text-[10px] text-cyan-300 font-bold tabular-nums pl-1 shrink-0">
+                  {hud.tutorialProgress}/{hud.tutorialTotal}
+                </span>
               </div>
-              <p className="font-mono-num text-[10px] text-stone-300 leading-snug">{hud.tutorialObjective}</p>
-              <div className="grid grid-cols-2 gap-1">
-                {HERO_CLASSES.map((cls) => (
-                  <button
-                    key={cls.id}
-                    type="button"
-                    onClick={() => onSwitchTutorialClass?.(cls.id)}
-                    className="px-2 py-1 rounded border border-stone-800 bg-black/70 text-[9px] font-mono-num font-bold text-stone-300 hover:text-white cursor-pointer truncate"
-                  >
-                    {cls.name}
-                  </button>
-                ))}
+
+              <div className="space-y-1">
+                <div className="font-souls text-[11px] font-bold text-amber-300 leading-tight">
+                  {hud.tutorialTitle}
+                </div>
+                <div className="h-1 w-full rounded-full bg-stone-900 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-200"
+                    style={{
+                      width: `${Math.min(100, Math.round((hud.tutorialProgress / Math.max(1, hud.tutorialTotal)) * 100))}%`,
+                    }}
+                  />
+                </div>
+                <p className="font-mono-num text-[10px] text-white font-semibold leading-snug pt-0.5">
+                  {hud.tutorialObjective}
+                </p>
+                {hud.tutorialHint && (
+                  <p className="text-[10px] text-stone-300 leading-snug">
+                    {hud.tutorialHint}
+                  </p>
+                )}
+                {hud.tutorialKeyHint && (
+                  <div className="px-2 py-1 rounded bg-black/75 border border-stone-800 font-mono-num text-[9px] font-bold text-cyan-200">
+                    Controls: {hud.tutorialKeyHint}
+                  </div>
+                )}
               </div>
-              {onSwitchTutorialWeapon && (
-                <div className="grid grid-cols-2 gap-1 pt-1 border-t border-stone-800/80">
-                  {WEAPONS_CATALOG.map((w) => (
-                    <button
-                      key={w.id}
-                      type="button"
-                      onClick={() => onSwitchTutorialWeapon(w.id)}
-                      className="px-2 py-1 rounded border border-stone-800 bg-black/70 text-[9px] font-mono-num font-bold cursor-pointer truncate"
-                      style={{ color: w.accent }}
-                    >
-                      {w.shortTag}
-                    </button>
-                  ))}
+
+              {(hud.tutorialStep === 4 || hud.tutorialStep === 7) && (
+                <div className="space-y-1.5 pt-1 border-t border-stone-800/80">
+                  <div className="text-[9px] font-mono-num uppercase tracking-wider text-stone-400">
+                    Try Classes &amp; Weapons
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {HERO_CLASSES.map((cls) => (
+                      <button
+                        key={cls.id}
+                        type="button"
+                        onClick={() => onSwitchTutorialClass?.(cls.id)}
+                        className={`px-2 py-1 rounded border text-[9px] font-mono-num font-bold cursor-pointer truncate ${
+                          localPlayer.heroClass === cls.id && (!localPlayer.weapon || localPlayer.weapon === 'none')
+                            ? 'bg-amber-950/60 border-amber-400 text-amber-200'
+                            : 'bg-black/70 border-stone-800 text-stone-300 hover:text-white'
+                        }`}
+                      >
+                        {cls.name}
+                      </button>
+                    ))}
+                  </div>
+                  {onSwitchTutorialWeapon && (
+                    <div className="grid grid-cols-2 gap-1 pt-0.5">
+                      {WEAPONS_CATALOG.map((w) => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => onSwitchTutorialWeapon(w.id)}
+                          className={`px-2 py-1 rounded border text-[9px] font-mono-num font-bold cursor-pointer truncate ${
+                            localPlayer.weapon === w.id
+                              ? 'bg-stone-800 border-white/60'
+                              : 'bg-black/70 border-stone-800 hover:border-stone-600'
+                          }`}
+                          style={{ color: w.accent }}
+                        >
+                          {w.shortTag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
+
               <div className="flex gap-1.5 pt-1">
+                {hud.tutorialStep > 1 && onSelectTutorialStep && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectTutorialStep(hud.tutorialStep - 1)}
+                    className="px-2 py-1.5 rounded bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-300 text-[10px] font-semibold cursor-pointer"
+                    title="Previous Step"
+                  >
+                    Prev
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onNextTutorialStep?.()}
                   className="flex-1 py-1.5 rounded bg-amber-600/90 hover:bg-amber-500 text-white text-[10px] font-semibold cursor-pointer flex items-center justify-center gap-1"
                 >
-                  <span>Next</span>
+                  <span>{hud.tutorialStep >= 7 ? 'Replay' : 'Skip / Next'}</span>
                   <ChevronRight className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
                   onClick={() => onExitTutorial?.()}
-                  className="px-2.5 py-1.5 rounded bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-300 text-[10px] cursor-pointer"
+                  className={`px-2.5 py-1.5 rounded border text-[10px] font-semibold cursor-pointer flex items-center gap-1 ${
+                    hud.tutorialStep >= 7
+                      ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400 text-white'
+                      : 'bg-stone-900 hover:bg-stone-800 border-stone-700 text-stone-300'
+                  }`}
+                  title="Return to Main Menu"
                 >
                   <LogOut className="w-3 h-3" />
+                  {hud.tutorialStep >= 7 && <span>Finish</span>}
                 </button>
               </div>
             </div>
@@ -1878,7 +1964,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
             }}
           >
           {/* Left Side Utility Circles: Bag [I] + Chest [E] + Merchant [E] */}
-          {hud.isOnlineCampaign && !hud.isTutorial && (onOpenInventory || (localPlayer.nearMerchant && onOpenShop) || (localPlayer.nearbyChestId != null && onOpenChest)) && (
+          {hud.isOnlineCampaign && (onOpenInventory || (localPlayer.nearMerchant && onOpenShop) || (localPlayer.nearbyChestId != null && onOpenChest)) && (
             <div className="flex items-center gap-2 shrink-0">
               {onOpenInventory && (
                 <button
@@ -2160,7 +2246,7 @@ export const GameHud: React.FC<GameHudProps> = React.memo(({
           })()}
 
           {/* Right Side Potion / Flask Circular Medallion */}
-          {!hud.isTutorial && (() => {
+          {(!hud.isTutorial || hud.tutorialStep >= 5) && (() => {
             const potionExact = localPlayer.potionCooldownExact ?? localPlayer.potionCooldown ?? 0;
             const potionFrac = potionExact > 0 ? Math.max(0, Math.min(1, potionExact / 90)) : 0;
             const potionDeg = Math.round(potionFrac * 360);

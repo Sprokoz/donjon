@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import {
   AdminModal,
@@ -62,6 +62,7 @@ import {
   saveLeaderboardEntry,
   saveOnlineCheckpoint,
   setRuntimeCheats,
+  setTutorialStep,
   skipBossIntro,
   stepGame,
   switchPracticeBoss,
@@ -110,6 +111,7 @@ import {
 import {
   AppScreen,
   BoonDef,
+  BossChannelKind,
   BossVariantId,
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
@@ -496,6 +498,8 @@ export default function App() {
   const activeOnlineRole: OnlineRole = coopMode === 'online' ? onlineLobbyRole : 'none';
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const canvasForCtxRef = useRef<HTMLCanvasElement | null>(null);
   const runtimeRef = useRef<GameRuntime | null>(null);
   const guestDisplayRtRef = useRef<GameRuntime | null>(null);
   const guestFloorCacheRef = useRef<GuestFloorMapCache | null>(null);
@@ -3014,7 +3018,7 @@ export default function App() {
       const isLocalP2Bag = coopModeRef.current === 'local' && k === p2BagKey;
       if ((isP1Bag || isLocalP2Bag) && screenRef.current === 'PLAYING') {
         const curHud = hudRef.current;
-        if (curHud?.isOnlineCampaign && !curHud.isTutorial && !showControlsModal && !showCheatsModal) {
+        if (curHud?.isOnlineCampaign && !showControlsModal && !showCheatsModal) {
           e.preventDefault();
           soundEngine.playUiClick();
           setShowShopModal(false);
@@ -3073,7 +3077,6 @@ export default function App() {
         }
         if (
           curHud?.isOnlineCampaign &&
-          !curHud.isTutorial &&
           me?.nearbyChestId != null &&
           !showInventoryModalRef.current &&
           !showShopModalRef.current &&
@@ -3221,7 +3224,14 @@ export default function App() {
       lastTs = now;
       try {
       const canvas = canvasRef.current;
-      const ctx = canvas ? canvas.getContext('2d') : null;
+      let ctx: CanvasRenderingContext2D | null = null;
+      if (canvas) {
+        if (canvasForCtxRef.current !== canvas || !canvasCtxRef.current) {
+          canvasForCtxRef.current = canvas;
+          canvasCtxRef.current = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
+        }
+        ctx = canvasCtxRef.current;
+      }
       const role = activeOnlineRoleRef.current;
 
       if (role === 'guest' && runtimeRef.current?.mode !== 'pvp') {
@@ -3326,7 +3336,7 @@ export default function App() {
             }
             hudSyncAccum += dt;
             const guestHudInterval =
-              displayRt.bossProjectiles.length > 80 || displayRt.enemies.length > 16 ? 0.16 : 0.12;
+              displayRt.bossProjectiles.length > 70 || displayRt.enemies.length > 14 ? 0.18 : 0.13;
             if (hudSyncAccum >= guestHudInterval) {
               hudSyncAccum = 0;
               setHud(extractHudSnapshot(displayRt));
@@ -3484,7 +3494,7 @@ export default function App() {
             } else {
               hudSyncAccum += dt;
               const hostHudInterval =
-                rt.bossProjectiles.length > 80 || rt.enemies.length > 16 ? 0.16 : 0.11;
+                rt.bossProjectiles.length > 70 || rt.enemies.length > 14 ? 0.18 : 0.12;
               if (hudSyncAccum >= hostHudInterval) {
                 hudSyncAccum = 0;
                 setHud(extractHudSnapshot(rt));
@@ -3849,6 +3859,143 @@ export default function App() {
       }
     }
   }, []);
+
+  const handleOpenControlsModal = useCallback(() => {
+    setShowControlsModal(true);
+  }, []);
+
+  const handlePauseToggle = useCallback(() => {
+    touchInputRef.current = { x: 0, y: 0, dash: false, ability: false, skill2: false, skill3: false, skill4: false };
+    if (activeOnlineRoleRef.current === 'guest' && runtimeRef.current?.mode !== 'pvp') {
+      onlineSessionRef.current?.send({
+        type: 'cmd',
+        action: screenRef.current === 'PAUSED' ? 'resume' : 'pause',
+      });
+    } else {
+      const nextScreen: AppScreen = screenRef.current === 'PAUSED' ? 'PLAYING' : 'PAUSED';
+      const nextPausedBy =
+        nextScreen === 'PAUSED' && activeOnlineRoleRef.current === 'host' && runtimeRef.current?.mode !== 'pvp'
+          ? 1
+          : undefined;
+      setPausedBy(nextPausedBy);
+      setScreen(nextScreen);
+      if (runtimeRef.current?.mode !== 'pvp') {
+        broadcastScreenMessage({
+          type: 'screen',
+          screen: nextScreen,
+          pausedBy: nextPausedBy,
+        });
+      }
+    }
+  }, [broadcastScreenMessage]);
+
+  const handleSwitchTutorialClass = useCallback((cls: HeroClassId) => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    switchTutorialClass(rt, cls);
+    setHud(extractHudSnapshot(rt));
+  }, []);
+
+  const handleSwitchTutorialWeapon = useCallback((weapon: WeaponId) => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    switchTutorialWeapon(rt, weapon);
+    setHud(extractHudSnapshot(rt));
+  }, []);
+
+  const handleSwitchPracticeWeapon = useCallback((weapon: WeaponClassId) => {
+    if (activeOnlineRoleRef.current === 'guest') {
+      onlineSessionRef.current?.send({
+        type: 'cmd',
+        action: 'switch_practice_weapon',
+        weaponId: weapon,
+      });
+      return;
+    }
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    switchPracticeWeapon(rt, 1, weapon);
+    setHud(extractHudSnapshot(rt));
+  }, []);
+
+  const handleTriggerPracticeAttack = useCallback((attackKind?: BossChannelKind) => {
+    if (activeOnlineRoleRef.current === 'guest') return;
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    triggerPracticeAttack(rt, attackKind);
+    setHud(extractHudSnapshot(rt));
+  }, []);
+
+  const handleSwitchPracticeBoss = useCallback(
+    (bossStage: 'mechaBoss' | 'voidBoss' | 'oniBoss' | 'eclipseBoss', variantId?: BossVariantId) => {
+      if (activeOnlineRoleRef.current === 'guest') return;
+      const rt = runtimeRef.current;
+      if (!rt) return;
+      switchPracticeBoss(rt, bossStage, variantId);
+      setHud(extractHudSnapshot(rt));
+    },
+    []
+  );
+
+  const handleNextTutorialStep = useCallback(() => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    advanceTutorialStep(rt);
+    setHud(extractHudSnapshot(rt));
+  }, []);
+
+  const handleSelectTutorialStep = useCallback((step: number) => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    setTutorialStep(rt, step);
+    setHud(extractHudSnapshot(rt));
+  }, []);
+
+  const handleSkipIntro = useCallback(() => {
+    if (activeOnlineRoleRef.current === 'guest') {
+      onlineSessionRef.current?.send({ type: 'cmd', action: 'skip_intro' });
+      return;
+    }
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    skipBossIntro(rt);
+    setHud(extractHudSnapshot(rt));
+  }, []);
+
+  const handleTouchMove = useCallback((x: number, y: number) => {
+    touchInputRef.current.x = x;
+    touchInputRef.current.y = y;
+  }, []);
+
+  const handleTouchDash = useCallback((pressed: boolean) => {
+    touchInputRef.current.dash = pressed;
+  }, []);
+
+  const handleTouchAbility = useCallback((pressed: boolean) => {
+    touchInputRef.current.ability = pressed;
+  }, []);
+
+  const handleTouchSkillSlot = useCallback((slot: 2 | 3 | 4, pressed: boolean) => {
+    if (slot === 2) touchInputRef.current.skill2 = pressed;
+    else if (slot === 3) touchInputRef.current.skill3 = pressed;
+    else if (slot === 4) touchInputRef.current.skill4 = pressed;
+  }, []);
+
+  const handleTouchSkillAimChange = useCallback((aim: MobileSkillAimState | null) => {
+    mobileSkillAimRef.current = aim;
+  }, []);
+
+  const handleTouchAimedSkillRelease = useCallback((slot: 1 | 2 | 3 | 4, aimAngle?: number) => {
+    mobileCastPulseRef.current = { slot, aimAngle };
+  }, []);
+
+  const hudColorMap = useMemo(() => {
+    const map: Record<number, string> = {};
+    for (let i = 1; i <= 5; i++) {
+      map[i] = playerColors[i]?.hex || COLOR_OPTIONS[i - 1]?.hex || '#ef4444';
+    }
+    return map;
+  }, [playerColors]);
 
   const handleClaimChestEntry = useCallback((entryId: number, swapDropLootUid?: number) => {
     const cid = activeChestIdRef.current;
@@ -4406,10 +4553,6 @@ export default function App() {
   const pausedByName = pausedBy
     ? hud?.players?.find((p) => p.id === pausedBy)?.name || `Player ${pausedBy}`
     : undefined;
-  const hudColorMap: Record<number, string> = {};
-  for (let i = 1; i <= 5; i++) {
-    hudColorMap[i] = playerColors[i]?.hex || COLOR_OPTIONS[i - 1]?.hex || '#ef4444';
-  }
 
   return (
     <>
@@ -4435,114 +4578,28 @@ export default function App() {
           onToggleFullscreen={handleToggleFullscreen}
           onToggleTouchControls={handleToggleTouchControls}
           onToggleMute={handleToggleMute}
-          onPause={() => {
-            touchInputRef.current = { x: 0, y: 0, dash: false, ability: false, skill2: false, skill3: false, skill4: false };
-            if (activeOnlineRole === 'guest' && runtimeRef.current?.mode !== 'pvp') {
-              onlineSessionRef.current?.send({
-                type: 'cmd',
-                action: screen === 'PAUSED' ? 'resume' : 'pause',
-              });
-            } else {
-              const nextScreen: AppScreen = screen === 'PAUSED' ? 'PLAYING' : 'PAUSED';
-              const nextPausedBy =
-                nextScreen === 'PAUSED' && activeOnlineRole === 'host' && runtimeRef.current?.mode !== 'pvp'
-                  ? 1
-                  : undefined;
-              setPausedBy(nextPausedBy);
-              setScreen(nextScreen);
-              if (runtimeRef.current?.mode !== 'pvp') {
-                broadcastScreenMessage({
-                  type: 'screen',
-                  screen: nextScreen,
-                  pausedBy: nextPausedBy,
-                });
-              }
-            }
-          }}
-          onOpenControls={() => setShowControlsModal(true)}
+          onPause={handlePauseToggle}
+          onOpenControls={handleOpenControlsModal}
           controls={controls}
-          onSwitchTutorialClass={(cls) => {
-            const rt = runtimeRef.current;
-            if (!rt) return;
-            switchTutorialClass(rt, cls);
-            setHud(extractHudSnapshot(rt));
-          }}
-          onSwitchTutorialWeapon={(weapon: WeaponId) => {
-            const rt = runtimeRef.current;
-            if (!rt) return;
-            switchTutorialWeapon(rt, weapon);
-            setHud(extractHudSnapshot(rt));
-          }}
-          onSwitchPracticeWeapon={(weapon) => {
-            if (activeOnlineRole === 'guest') {
-              onlineSessionRef.current?.send({
-                type: 'cmd',
-                action: 'switch_practice_weapon',
-                weaponId: weapon,
-              });
-              return;
-            }
-            const rt = runtimeRef.current;
-            if (!rt) return;
-            switchPracticeWeapon(rt, 1, weapon);
-            setHud(extractHudSnapshot(rt));
-          }}
-          onTriggerPracticeAttack={(attackKind) => {
-            if (activeOnlineRole === 'guest') return;
-            const rt = runtimeRef.current;
-            if (!rt) return;
-            triggerPracticeAttack(rt, attackKind);
-            setHud(extractHudSnapshot(rt));
-          }}
-          onSwitchPracticeBoss={(bossStage, variantId?: BossVariantId) => {
-            if (activeOnlineRole === 'guest') return;
-            const rt = runtimeRef.current;
-            if (!rt) return;
-            switchPracticeBoss(rt, bossStage, variantId);
-            setHud(extractHudSnapshot(rt));
-          }}
+          onSwitchTutorialClass={handleSwitchTutorialClass}
+          onSwitchTutorialWeapon={handleSwitchTutorialWeapon}
+          onSwitchPracticeWeapon={handleSwitchPracticeWeapon}
+          onTriggerPracticeAttack={handleTriggerPracticeAttack}
+          onSwitchPracticeBoss={handleSwitchPracticeBoss}
           onUsePotion={handleUsePotion}
           onOpenInventory={handleOpenInventory}
           onOpenShop={handleOpenShop}
           onOpenChest={handleOpenChest}
-          onNextTutorialStep={() => {
-            const rt = runtimeRef.current;
-            if (!rt) return;
-            advanceTutorialStep(rt);
-            setHud(extractHudSnapshot(rt));
-          }}
+          onNextTutorialStep={handleNextTutorialStep}
+          onSelectTutorialStep={handleSelectTutorialStep}
           onExitTutorial={handleReturnToMenu}
-          onSkipIntro={() => {
-            if (activeOnlineRole === 'guest') {
-              onlineSessionRef.current?.send({ type: 'cmd', action: 'skip_intro' });
-              return;
-            }
-            const rt = runtimeRef.current;
-            if (!rt) return;
-            skipBossIntro(rt);
-            setHud(extractHudSnapshot(rt));
-          }}
-          onTouchMove={(x, y) => {
-            touchInputRef.current.x = x;
-            touchInputRef.current.y = y;
-          }}
-          onTouchDash={(pressed) => {
-            touchInputRef.current.dash = pressed;
-          }}
-          onTouchAbility={(pressed) => {
-            touchInputRef.current.ability = pressed;
-          }}
-          onTouchSkillSlot={(slot, pressed) => {
-            if (slot === 2) touchInputRef.current.skill2 = pressed;
-            else if (slot === 3) touchInputRef.current.skill3 = pressed;
-            else if (slot === 4) touchInputRef.current.skill4 = pressed;
-          }}
-          onTouchSkillAimChange={(aim) => {
-            mobileSkillAimRef.current = aim;
-          }}
-          onTouchAimedSkillRelease={(slot, aimAngle) => {
-            mobileCastPulseRef.current = { slot, aimAngle };
-          }}
+          onSkipIntro={handleSkipIntro}
+          onTouchMove={handleTouchMove}
+          onTouchDash={handleTouchDash}
+          onTouchAbility={handleTouchAbility}
+          onTouchSkillSlot={handleTouchSkillSlot}
+          onTouchSkillAimChange={handleTouchSkillAimChange}
+          onTouchAimedSkillRelease={handleTouchAimedSkillRelease}
         >
           <canvas
             ref={canvasRef}

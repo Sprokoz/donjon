@@ -199,6 +199,7 @@ export interface GameRuntime {
   eclipseSanctuaryActive: boolean;
   floorRoomsVisitedCount: number;
   invaderSpawnedThisFloor: boolean;
+  invaderStairsCount?: number;
   invaderHands: InvaderHandState[];
   invaderEyeAngle: number;
   invaderEyeCharge: number;
@@ -251,9 +252,14 @@ export interface GameRuntime {
   tutorialStep: number;
   tutorialSkillUses: number;
   tutorialGrazesStart: number;
+  tutorialDashDodges: number;
+  tutorialKillsStart: number;
   tutorialFireTimer: number;
   tutorialWeapon: WeaponId;
   tutorialCounterDone: boolean;
+  tutorialBeacons: { x: number; y: number; reached: boolean; label: string }[];
+  tutorialChestStage: number;
+  tutorialStepDelayTimer: number;
   practiceAttackTimer: number;
   practiceWeapon: WeaponId;
   cheats: CheatsConfig;
@@ -1027,6 +1033,7 @@ export function createInitialGameRuntime(params: {
     eclipseSanctuaryActive: false,
     floorRoomsVisitedCount: 0,
     invaderSpawnedThisFloor: false,
+    invaderStairsCount: 0,
     invaderHands: [],
     invaderEyeAngle: Math.PI / 2,
     invaderEyeCharge: 0,
@@ -1090,9 +1097,19 @@ export function createInitialGameRuntime(params: {
     tutorialStep: 1,
     tutorialSkillUses: 0,
     tutorialGrazesStart: 0,
+    tutorialDashDodges: 0,
+    tutorialKillsStart: 0,
     tutorialFireTimer: 0.8,
     tutorialWeapon: 'none',
     tutorialCounterDone: false,
+    tutorialBeacons: isTutorial
+      ? [
+          { x: 220, y: 270, reached: false, label: 'WALK HERE (1/2)' },
+          { x: 580, y: 230, reached: false, label: 'WALK HERE (2/2)' },
+        ]
+      : [],
+    tutorialChestStage: 0,
+    tutorialStepDelayTimer: 0,
     practiceAttackTimer: 1.5,
     practiceWeapon: 'tank_shield',
     cheats: activeCheats,
@@ -1171,7 +1188,7 @@ export function createInitialGameRuntime(params: {
 
   if (isTutorial) {
     soundEngine.setMusicTrack('ironDungeon', false);
-    showPhaseAnnounce(rtOrNull(runtime), 'TRAINING GROUNDS · DRILL 1: BLADE EXECUTION', '#38bdf8', 2.8);
+    setTutorialStep(runtime, 1);
   } else if (isTeamworkPractice) {
     setupBossStage(runtime, 'mechaBoss');
     skipBossIntro(runtime);
@@ -3080,7 +3097,9 @@ export function switchTutorialClass(rt: GameRuntime, heroClass: HeroClassId) {
   if (!rt.isTutorial) return;
   const p = rt.players[0];
   const def = HERO_CLASSES.find((c) => c.id === heroClass) || HERO_CLASSES[0];
-  rt.isOnlineCampaign = false;
+  if (rt.tutorialStep < 4) {
+    rt.isOnlineCampaign = false;
+  }
   rt.tutorialWeapon = 'none';
   p.weapon = 'none';
   p.heroClass = heroClass;
@@ -3213,45 +3232,180 @@ export function switchPracticeBoss(
   rt.practiceAttackTimer = 1.5;
 }
 
-export function advanceTutorialStep(rt: GameRuntime) {
+export function setTutorialStep(rt: GameRuntime, targetStep: number) {
   if (!rt.isTutorial) return;
+  const step = Math.max(1, Math.min(7, Math.floor(targetStep)));
+  rt.tutorialStep = step;
   rt.bossProjectiles = [];
   rt.telegraphLines = [];
   rt.enemies = [];
   rt.skillZones = [];
+  rt.chests = [];
+  rt.lootDrops = [];
+  rt.weaponDrops = [];
+  rt.scrollDrops = [];
+  rt.medkits = [];
+  rt.relics = [];
+  rt.playerProjectiles = [];
+  rt.voidDecoys = [];
+  rt.slashArcs = [];
+  rt.isBossLevel = false;
+  rt.boss = createEmptyBoss();
   rt.boss.channelKind = null;
   rt.boss.channelTimer = 0;
-  if (rt.tutorialStep < 5) {
-    rt.tutorialStep++;
-  } else {
-    rt.tutorialStep = 1;
-    rt.kills = 0;
-  }
   rt.tutorialSkillUses = 0;
+  rt.tutorialDashDodges = 0;
+  rt.tutorialKillsStart = rt.kills;
   rt.tutorialCounterDone = false;
   rt.tutorialGrazesStart = rt.grazes;
-  rt.tutorialFireTimer = 0.5;
+  rt.tutorialFireTimer = 0.55;
+  rt.tutorialBeacons = [];
+  rt.tutorialChestStage = 0;
+  rt.tutorialStepDelayTimer = 0;
+  rt.bossDeadTimer = 0;
+  rt.bossDeadBeat = 0;
+
   const p = rt.players[0];
+  const def = HERO_CLASSES.find((c) => c.id === p.heroClass) || HERO_CLASSES[0];
+  p.state = 'alive';
   p.hp = p.maxHp;
+  p.invulnerable = false;
+  p.invulnFrames = 0.8;
   p.abilityReady = true;
   p.abilityCooldownTimer = 0;
   p.skillCooldowns = [0, 0, 0, 0];
   p.dashReady = true;
+  p.dashCooldownTimer = 0;
+  p.dashCooldown = step === 2 ? 1.5 : def.dashCooldown;
   p.cleanDodgeFailed = false;
-  if (rt.tutorialStep === 5) {
+  p.empoweredStrike = false;
+  p.x = Math.round(rt.arenaWidth * 0.5 - p.size / 2);
+  p.y = Math.round(rt.arenaHeight * 0.72);
+  rt.knives = spawnKnivesForPlayers(rt.players, rt.playerColors, rt.arenaWidth, rt.arenaHeight);
+
+  if (step === 1) {
+    rt.isOnlineCampaign = false;
+    p.hasKnife = false;
+    rt.tutorialBeacons = [
+      { x: 220, y: 270, reached: false, label: 'WALK HERE (1/2)' },
+      { x: 580, y: 230, reached: false, label: 'WALK HERE (2/2)' },
+    ];
+  } else if (step === 2) {
+    rt.isOnlineCampaign = false;
+    p.hasKnife = false;
+  } else if (step === 3) {
+    rt.isOnlineCampaign = false;
+    rt.tutorialWeapon = 'none';
+    p.weapon = 'none';
+    p.hasKnife = false;
+    p.x = 530;
+    p.y = 370;
+    if (rt.knives[0]) {
+      rt.knives[0].x = 225;
+      rt.knives[0].y = 375;
+    }
+    spawnTrainingDummy(rt, 400, 175);
+    if (rt.enemies[0]) {
+      rt.enemies[0].speed = 0.25;
+    }
+  } else if (step === 4) {
+    rt.isOnlineCampaign = true;
+    const activeWeapon: WeaponClassId =
+      p.weapon !== 'none' ? (p.weapon as WeaponClassId) : 'warrior_greatsword';
+    p.learnedSkills[activeWeapon] = [1, 2, 3, 4];
+    equipWeapon(rt, p, activeWeapon);
+    rt.tutorialWeapon = activeWeapon;
+    p.unlockedSkillTier = 4;
+    p.skillCooldowns = [0, 0, 0, 0];
+    p.abilityReady = true;
+    p.hp = p.maxHp;
+    spawnTrainingDummy(rt, 270, 185);
+    spawnTrainingDummy(rt, 510, 185);
+  } else if (step === 5) {
+    rt.isOnlineCampaign = true;
     p.potions = Math.max(2, p.potions);
-    p.hp = Math.max(40, p.hp - 30);
+    if (p.weapon === 'none') {
+      p.learnedSkills.warrior_greatsword = [1, 2, 3, 4];
+      equipWeapon(rt, p, 'warrior_greatsword');
+      rt.tutorialWeapon = 'warrior_greatsword';
+      p.unlockedSkillTier = 4;
+    }
+    rt.chests.push({
+      id: rt.nextUid++,
+      x: 400,
+      y: 245,
+      size: 40,
+      opened: false,
+      openAnim: 0,
+      lootSpawned: false,
+      rewardKind: 'treasure',
+      rarity: 'epic',
+      coinsTotal: 25,
+    });
+  } else if (step === 6) {
+    rt.isOnlineCampaign = true;
+    if (p.weapon === 'none') {
+      p.learnedSkills.warrior_greatsword = [1, 2, 3, 4];
+      equipWeapon(rt, p, 'warrior_greatsword');
+      rt.tutorialWeapon = 'warrior_greatsword';
+      p.unlockedSkillTier = 4;
+    }
+    p.hasKnife = true;
+    rt.isBossLevel = true;
+    rt.bossType = 'mecha';
+    rt.boss = {
+      ...createEmptyBoss(),
+      variantId: 'mecha_bastion',
+      x: Math.round(rt.arenaWidth / 2 - 58),
+      y: 120,
+      targetX: Math.round(rt.arenaWidth / 2 - 58),
+      originalY: 120,
+      size: 116,
+      health: 14,
+      maxHealth: 14,
+      state: 'attacking',
+      stateTimer: 2.8,
+      attackPattern: 'tutorial_volley',
+      attackLabel: 'GUARDED · DODGE ATTACKS OR CHIP',
+      maxWeakenedHits: 99,
+      attacksNeeded: 1,
+    };
+    rt.tutorialFireTimer = 0.7;
+  } else if (step === 7) {
+    rt.isOnlineCampaign = true;
+    p.potions = Math.max(2, p.potions);
+    if (p.weapon === 'none') {
+      p.learnedSkills.warrior_greatsword = [1, 2, 3, 4];
+      equipWeapon(rt, p, 'warrior_greatsword');
+      rt.tutorialWeapon = 'warrior_greatsword';
+      p.unlockedSkillTier = 4;
+    }
+    p.hasKnife = true;
+    spawnTrainingDummy(rt, 270, 185);
+    spawnTrainingDummy(rt, 510, 185);
   }
+
   soundEngine.playParry();
 
   const titles: Record<number, string> = {
-    1: 'DRILL 1 · GRAB BLADE ORB & SLICE',
-    2: 'DRILL 2 · CLEAN DODGE WITHOUT TAKING HITS',
-    3: 'DRILL 3 · TEST CLASS & WEAPON SKILLS [E/Q/R/F]',
-    4: 'DRILL 4 · 100 HP & HEAVY ATTACK TIERS',
-    5: 'DRILL 5 · INVENTORY [I], DROP, FLASK [C] & ELITES',
+    1: 'DRILL 1/7 · MOVE AROUND THE ARENA',
+    2: 'DRILL 2/7 · DASH [SPACE] & DODGE BULLETS',
+    3: 'DRILL 3/7 · PICK UP BLADE ORB TO ATTACK!',
+    4: 'DRILL 4/7 · CAST SKILLS [E / Q / R / F]',
+    5: 'DRILL 5/7 · CHESTS [E], LOOT BAG [I] & SOULS',
+    6: 'DRILL 6/7 · BOSS WEAKENED WINDOW (2X DMG!)',
+    7: 'DRILL 7/7 · TRAINING COMPLETE · FREE SANDBOX!',
   };
-  showPhaseAnnounce(rt, titles[rt.tutorialStep] || 'TRAINING DRILL', '#fbbf24', 2.6);
+  showPhaseAnnounce(rt, titles[step] || 'TRAINING DRILL', '#fbbf24', 2.6);
+}
+
+export function advanceTutorialStep(rt: GameRuntime) {
+  if (!rt.isTutorial) return;
+  const next = rt.tutorialStep < 7 ? rt.tutorialStep + 1 : 1;
+  if (next === 1) {
+    rt.kills = 0;
+  }
+  setTutorialStep(rt, next);
 }
 
 function swapRemove<T>(arr: T[], idx: number): void {
@@ -3264,7 +3418,7 @@ function pushBossProj(rt: GameRuntime, proj: BossProjectile) {
   const cap =
     rt.difficulty === 'cataclysm' ? 280 : rt.difficulty === 'hard' ? 210 : MAX_BOSS_PROJECTILES;
   if (rt.bossProjectiles.length >= cap) {
-    rt.bossProjectiles.shift();
+    swapRemove(rt.bossProjectiles, 0);
   }
   rt.bossProjectiles.push(proj);
 }
@@ -3275,7 +3429,7 @@ function addParticle(rt: GameRuntime, p: Particle) {
 }
 
 function addFloatingText(rt: GameRuntime, x: number, y: number, text: string, color: string, scale = 1) {
-  if (rt.floatingTexts.length >= MAX_FLOATING_TEXTS) rt.floatingTexts.shift();
+  if (rt.floatingTexts.length >= MAX_FLOATING_TEXTS) swapRemove(rt.floatingTexts, 0);
   rt.floatingTexts.push({
     x,
     y,
@@ -3344,7 +3498,7 @@ function addSlashArc(
   radius = 44,
   effectId?: SkillEffectId | null
 ) {
-  if (rt.slashArcs.length >= MAX_SLASH_ARCS) rt.slashArcs.shift();
+  if (rt.slashArcs.length >= MAX_SLASH_ARCS) swapRemove(rt.slashArcs, 0);
   const resolvedEffect = effectId || null;
   rt.slashArcs.push({
     x,
@@ -4295,6 +4449,39 @@ function populateChestEntries(rt: GameRuntime, ch: ChestDrop) {
   const targetParty = activeParty.length > 0 ? activeParty : rt.players.filter((pl) => pl.state !== 'spectator');
   if (targetParty.length === 0) return;
 
+  if (rt.isTutorial) {
+    const tp = targetParty[0];
+    ch.entries = [
+      {
+        id: rt.nextUid++,
+        ownerId: tp.id,
+        ownerName: tp.name || 'Trainee',
+        kind: 'loot',
+        claimed: false,
+        lootItem: {
+          uid: rt.nextUid++,
+          templateId: 'tutorial_soul_shard',
+          name: 'Astral Soul Shard',
+          rarity: 'epic',
+          soulValue: 45,
+          icon: '✦',
+          desc: 'Refined astral relic. Converts into +45 Souls when you finish or extract.',
+          quantity: 1,
+        },
+      },
+      {
+        id: rt.nextUid++,
+        ownerId: tp.id,
+        ownerName: tp.name || 'Trainee',
+        kind: 'skill_scroll',
+        claimed: false,
+        targetWeapon: 'warrior_greatsword',
+        skillSlot: 2,
+      },
+    ];
+    return;
+  }
+
   const entries: ChestLootEntry[] = [];
   const partyCount = targetParty.length;
   const shuffledParty = [...targetParty].sort(() => Math.random() - 0.5);
@@ -4829,6 +5016,10 @@ function spawnConnectedGates(rt: GameRuntime, room: PersistedRoomState) {
     if (freeDirs.length > 0) {
       const stairsDir = freeDirs[0];
       const geom = dirGeom[stairsDir];
+      const nextFloorNum = rt.floorNumber + 1;
+      const nextChancePct = Math.round(
+        Math.min(0.45, Math.max(0, (nextFloorNum - 1) * 0.04) + Math.min(0.24, ((rt.invaderStairsCount || 0) + 1) * 0.04)) * 100
+      );
       rt.gates.push({
         id: `gate-stairs-${stairsDir}`,
         dir: stairsDir,
@@ -4841,7 +5032,7 @@ function spawnConnectedGates(rt: GameRuntime, room: PersistedRoomState) {
         roomType: 'combat',
         targetStage: getCampaignDungeonStage(rt.bossesDefeatedCount),
         label: 'STAIRS DOWN',
-        subLabel: `DESCEND F${rt.floorNumber + 1} (MORE LOOT)`,
+        subLabel: `DESCEND F${nextFloorNum} · KRAX ${nextChancePct}%`,
         accent: '#a855f7',
         playersInside: [],
         holdProgress: 0,
@@ -5051,12 +5242,20 @@ function resetFloorWorkspace(rt: GameRuntime, combatStage: StageKey, healBonus: 
   spawnWaveEnemies(rt, combatStage, 1);
 }
 
+export function getInvaderSpawnChance(rt: GameRuntime): number {
+  if (rt.floorNumber <= 1) return 0; // Early game Floor 1 is safe from surprise Dread Warden ambushes
+  const depthChance = (rt.floorNumber - 1) * 0.04; // +4% per floor descended (Floor 2 = 4%, Floor 3 = 8%...)
+  const greedBonus = Math.min(0.24, (rt.invaderStairsCount || 0) * 0.04); // +4% per Stairs Down taken without defeating a boss
+  return Math.min(0.45, depthChance + greedBonus); // Capped at 45% per eligible combat room
+}
+
 function descendStairsToSubFloor(rt: GameRuntime) {
   const prevBoss = Object.values(rt.floorGrid).find((r) => r.kind === 'boss');
   if (prevBoss?.bossVariantId) {
     rt.lastBossVariantId = prevBoss.bossVariantId;
   }
   rt.floorNumber++;
+  rt.invaderStairsCount = (rt.invaderStairsCount || 0) + 1;
   const combatStage = getCampaignDungeonStage(rt.bossesDefeatedCount);
   resetFloorWorkspace(rt, combatStage, 12);
   const newBoss = Object.values(rt.floorGrid).find((r) => r.kind === 'boss');
@@ -5066,11 +5265,12 @@ function descendStairsToSubFloor(rt: GameRuntime) {
         newBoss.bossVariantId
       )
     : null;
+  const kraxPct = Math.round(getInvaderSpawnChance(rt) * 100);
   showPhaseAnnounce(
     rt,
     vDef
-      ? `FLOOR ${rt.floorNumber} · NEW BOSS: ${vDef.shortName} (${vDef.suggestedLabel})`
-      : `STAIRS DESCENDED -> FLOOR ${rt.floorNumber} · SEARCH FOR LOOT BEFORE BOSS!`,
+      ? `FLOOR ${rt.floorNumber} · BOSS: ${vDef.shortName}${kraxPct > 0 ? ` · KRAX ${kraxPct}%` : ''}`
+      : `DESCENDED TO FLOOR ${rt.floorNumber}${kraxPct > 0 ? ` · KRAX RISK ${kraxPct}%` : ''}`,
     '#a855f7',
     3.4
   );
@@ -5078,14 +5278,22 @@ function descendStairsToSubFloor(rt: GameRuntime) {
 
 function advanceToNextFloor(rt: GameRuntime) {
   rt.floorNumber++;
+  rt.invaderStairsCount = 0;
   const combatStage = getCampaignDungeonStage(rt.bossesDefeatedCount);
   resetFloorWorkspace(rt, combatStage, 25);
-  showPhaseAnnounce(rt, `FLOOR ${rt.floorNumber} · FRESH DUNGEON WING`, '#22d3ee', 3.0);
+  const kraxPct = Math.round(getInvaderSpawnChance(rt) * 100);
+  showPhaseAnnounce(
+    rt,
+    `FLOOR ${rt.floorNumber} · FRESH DUNGEON WING${kraxPct > 0 ? ` · KRAX RISK ${kraxPct}%` : ''}`,
+    '#22d3ee',
+    3.0
+  );
 }
 
 export function advanceToNextLoop(rt: GameRuntime) {
   rt.loopLevel++;
   rt.floorNumber++;
+  rt.invaderStairsCount = 0;
   rt.bossesDefeatedCount = 0;
   rt.finalVote = null;
   rt.finalVoteResolveDelay = 0;
@@ -5343,14 +5551,17 @@ function enterDungeonGate(rt: GameRuntime, gate: DungeonGate) {
     return;
   }
 
+  const invaderChance = getInvaderSpawnChance(rt);
   if (
     rt.isOnlineCampaign &&
+    rt.mode !== 'pvp' &&
     isFirstRoomVisit &&
-    targetRoom.kind !== 'boss' &&
-    targetRoom.kind !== 'start' &&
+    targetRoom.kind === 'combat' &&
     !rt.invaderSpawnedThisFloor &&
     rt.floorRoomsVisitedCount >= 4 &&
-    !targetRoom.cleared
+    !targetRoom.cleared &&
+    invaderChance > 0 &&
+    Math.random() < invaderChance
   ) {
     triggerInvaderAmbush(rt, false);
     return;
@@ -6240,12 +6451,16 @@ function triggerSkillSlot(rt: GameRuntime, p: Player, slot: 1 | 2 | 3 | 4) {
   }
 
   const rawCd = p.skillMaxCooldowns[idx] || 14;
-  const cd = slot !== 4 && p.berserkTimer > 0 ? Math.max(1.5, Math.round(rawCd * 0.55 * 10) / 10) : rawCd;
+  const baseCd = slot !== 4 && p.berserkTimer > 0 ? Math.max(1.5, Math.round(rawCd * 0.55 * 10) / 10) : rawCd;
+  const cd = rt.isTutorial && rt.tutorialStep === 4 ? Math.min(2.2, baseCd) : baseCd;
   p.skillCooldowns[idx] = cd;
   p.attackAnimTimer = 0.30;
   if (slot === 1) {
     p.abilityReady = false;
     p.abilityCooldownTimer = cd;
+  }
+  if (rt.isTutorial && rt.tutorialStep === 4) {
+    rt.tutorialSkillUses++;
   }
 
 // Tank exclusive utility: purges enemy projectiles, cursed zones, spirit bombs, telegraphs & ally Seals
@@ -6359,6 +6574,20 @@ function purgeEnemyEffectsInRadius(
               ensurePlayerStats(p).healingDone += Math.max(0, Math.round(ally.hp - prevHp));
               count++;
               addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, `+${healAmt} HP`, '#fde047', 1.0);
+              if (fxId?.startsWith('zodiac_') && ally.id !== p.id) {
+                rt.deathEffects.push({
+                  type: 'zodiac_link',
+                  x: cx,
+                  y: cy,
+                  targetX: ally.x + ally.size / 2,
+                  targetY: ally.y + ally.size / 2,
+                  alpha: 1,
+                  color: fxCol('#fde047'),
+                  lifetime: 0.6,
+                  maxLifetime: 0.6,
+                  effectId: fxId,
+                });
+              }
             } else if (ally.state === 'down') {
               ally.reviveProgress = Math.min(REVIVE_TIME, ally.reviveProgress + REVIVE_TIME * 0.3);
               if (ally.reviveProgress >= REVIVE_TIME) {
@@ -6371,6 +6600,20 @@ function purgeEnemyEffectsInRadius(
               }
               count++;
               addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, '+30% REVIVE', '#34d399', 1.0);
+              if (fxId?.startsWith('zodiac_') && ally.id !== p.id) {
+                rt.deathEffects.push({
+                  type: 'zodiac_link',
+                  x: cx,
+                  y: cy,
+                  targetX: ally.x + ally.size / 2,
+                  targetY: ally.y + ally.size / 2,
+                  alpha: 1,
+                  color: fxCol('#fde047'),
+                  lifetime: 0.6,
+                  maxLifetime: 0.6,
+                  effectId: fxId,
+                });
+              }
             }
           }
         });
@@ -6481,6 +6724,20 @@ function purgeEnemyEffectsInRadius(
             ally.hp = Math.min(ally.maxHp, ally.hp + reviveHeal);
             ensurePlayerStats(p).healingDone += Math.max(0, Math.round(ally.hp - prevHp));
             addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, `+${reviveHeal} HP DAWN!`, '#fef08a', 1.05);
+            if (fxId?.startsWith('zodiac_') && ally.id !== p.id) {
+              rt.deathEffects.push({
+                type: 'zodiac_link',
+                x: cx,
+                y: cy,
+                targetX: ally.x + ally.size / 2,
+                targetY: ally.y + ally.size / 2,
+                alpha: 1,
+                color: fxCol('#fde047'),
+                lifetime: 0.72,
+                maxLifetime: 0.72,
+                effectId: fxId,
+              });
+            }
           } else if (ally.state === 'down') {
             ally.reviveProgress = Math.min(REVIVE_TIME, ally.reviveProgress + REVIVE_TIME * 0.7);
             if (ally.reviveProgress >= REVIVE_TIME) {
@@ -6492,6 +6749,20 @@ function purgeEnemyEffectsInRadius(
               soundEngine.playRevive();
             }
             addFloatingText(rt, ally.x + ally.size / 2, ally.y - 14, '+70% REVIVE!', '#34d399', 1.1);
+            if (fxId?.startsWith('zodiac_') && ally.id !== p.id) {
+              rt.deathEffects.push({
+                type: 'zodiac_link',
+                x: cx,
+                y: cy,
+                targetX: ally.x + ally.size / 2,
+                targetY: ally.y + ally.size / 2,
+                alpha: 1,
+                color: fxCol('#fde047'),
+                lifetime: 0.72,
+                maxLifetime: 0.72,
+                effectId: fxId,
+              });
+            }
           }
         });
         addFloatingText(rt, cx, p.y - 26, 'SERAPHIC REVIVAL!', '#fde047', 1.2);
@@ -6664,6 +6935,7 @@ function purgeEnemyEffectsInRadius(
         addFloatingText(rt, cx, p.y - 14, 'SHADOW EXECUTION (100% CRIT)!', '#c084fc', 1.15);
       } else if (slot === 2) {
         soundEngine.playCrescentWave();
+        const kunaiFanId = rt.nextUid++;
         for (const off of [-0.34, -0.17, 0, 0.17, 0.34]) {
           const ang = projAng + off;
           rt.playerProjectiles.push({
@@ -6682,6 +6954,9 @@ function purgeEnemyEffectsInRadius(
             bossDamage: 2,
             skillDamageMult,
             effectId: fxId,
+            startX: cx,
+            startY: cy,
+            spawnTag: `kunai_${kunaiFanId}`,
           });
         }
         addFloatingText(rt, cx, p.y - 16, p.critBuffTimer > 0 ? 'CRIT KUNAI FAN!' : 'KUNAI FAN!', '#c084fc', 1.12);
@@ -6807,6 +7082,9 @@ function purgeEnemyEffectsInRadius(
             pierce: 99,
             skillDamageMult,
             effectId: fxId,
+            startX: cx,
+            startY: cy,
+            spawnTag: 'warcry',
           });
         }
         addFloatingText(rt, cx, p.y - 18, 'BLOODLUST ROAR!', '#fb923c', 1.18);
@@ -6837,6 +7115,9 @@ function purgeEnemyEffectsInRadius(
           bossDamage: 6,
           skillDamageMult,
           effectId: fxId,
+          startX: cx,
+          startY: cy,
+          spawnTag: 'cataclysm',
         });
         for (const off of [-0.2, 0.2]) {
           const ang = projAng + off;
@@ -6937,6 +7218,9 @@ function purgeEnemyEffectsInRadius(
           bossDamage: 4,
           skillDamageMult,
           effectId: fxId,
+          startX: cx,
+          startY: cy,
+          spawnTag: 'railshot',
         });
         addFloatingText(rt, cx, p.y - 20, 'PIERCING RAILSHOT!', '#fde047', 1.24);
       } else {
@@ -7056,6 +7340,7 @@ function purgeEnemyEffectsInRadius(
       addFloatingText(rt, cx, p.y - 12, 'SHADOW CLOAK (100% CRIT)!', '#c084fc', 1.1);
     } else if (slot === 2) {
       soundEngine.playCrescentWave();
+      const pKunaiFanId = rt.nextUid++;
       for (const off of [-0.34, -0.17, 0, 0.17, 0.34]) {
         const ang = projAng + off;
         rt.playerProjectiles.push({
@@ -7074,6 +7359,9 @@ function purgeEnemyEffectsInRadius(
           bossDamage: 2,
           skillDamageMult,
           effectId: fxId,
+          startX: cx,
+          startY: cy,
+          spawnTag: `kunai_${pKunaiFanId}`,
         });
       }
       addFloatingText(rt, cx, p.y - 14, p.critBuffTimer > 0 ? 'CRIT KUNAI SPREAD!' : 'KUNAI SPREAD!', '#c084fc', 1.12);
@@ -7762,9 +8050,6 @@ function updatePlayer(
 
     if (!interacted && p.skillCooldowns[0] <= 0) {
       triggerSkillSlot(rt, p, 1);
-      if (rt.isTutorial && rt.tutorialStep === 3) {
-        rt.tutorialSkillUses++;
-      }
     }
   }
   p._lastAbilityPressed = abilityPressed;
@@ -8173,6 +8458,19 @@ function handleBossHit(
     );
   }
   addSlashArc(rt, cx, cy, player.facingAngle, isWeakened ? '#22d3ee' : player.color, crossDetonated ? 84 : isWeakened ? 68 : 54, player.skillEffectId);
+  if (isWeakened && player.skillEffectId?.startsWith('zodiac_')) {
+    rt.deathEffects.push({
+      type: 'zodiac_stamp',
+      x: cx,
+      y: cy,
+      radius: crossDetonated ? 82 : 66,
+      alpha: 1,
+      color: resolveFxColor(rt, player.skillEffectId, '#22d3ee'),
+      lifetime: 0.45,
+      maxLifetime: 0.45,
+      effectId: player.skillEffectId,
+    });
+  }
 
   const bossAccent =
     rt.bossType === 'mecha'
@@ -11609,6 +11907,19 @@ function damageEnemy(
   const comboVal = rt.playerCombos[ownerId]?.count || 1;
   soundEngine.playSlash(comboVal);
   addSlashArc(rt, ecx, ecy, fxAngle, fxColor, 42, ownerFx);
+  if (ownerFx?.startsWith('zodiac_')) {
+    rt.deathEffects.push({
+      type: 'zodiac_stamp',
+      x: ecx,
+      y: ecy,
+      radius: e.isElite ? 44 : 30,
+      alpha: 1,
+      color: fxColor,
+      lifetime: 0.45,
+      maxLifetime: 0.45,
+      effectId: ownerFx,
+    });
+  }
   addFloatingText(
     rt,
     ecx,
@@ -11850,6 +12161,9 @@ export function stepGame(
       e.radius = (e.radius || 0) + 230 * dt;
       e.alpha = 1 - e.radius / (e.maxRadius || 80);
       if (e.radius >= (e.maxRadius || 80)) swapRemove(rt.deathEffects, i);
+    } else if (e.type === 'zodiac_stamp' || e.type === 'zodiac_link') {
+      e.alpha = Math.max(0, e.lifetime / (e.maxLifetime || 0.45));
+      if (e.lifetime <= 0) swapRemove(rt.deathEffects, i);
     } else {
       e.x += (e.dx || 0) * dt;
       e.y += (e.dy || 0) * dt;
@@ -11929,10 +12243,15 @@ export function stepGame(
         color: resolveFxColor(rt, decoyFx, '#a855f7'),
         effectId: decoyFx,
       });
-      rt.bossProjectiles = rt.bossProjectiles.filter((bp) => {
-        if (bp.type === 'phantom_clone') return true;
-        return Math.hypot(bp.x + bp.size / 2 - d.x, bp.y + bp.size / 2 - d.y) > 105;
-      });
+      for (let bi = rt.bossProjectiles.length - 1; bi >= 0; bi--) {
+        const bp = rt.bossProjectiles[bi];
+        if (!bp || bp.type === 'phantom_clone') continue;
+        const bdx = bp.x + bp.size * 0.5 - d.x;
+        const bdy = bp.y + bp.size * 0.5 - d.y;
+        if (bdx * bdx + bdy * bdy <= 105 * 105) {
+          swapRemove(rt.bossProjectiles, bi);
+        }
+      }
       if (
         rt.isBossLevel &&
         rt.boss.health > 0 &&
@@ -11942,12 +12261,14 @@ export function stepGame(
       ) {
         const bcx = rt.boss.x + rt.boss.size / 2;
         const bcy = rt.boss.y + rt.boss.size / 2;
-        if (Math.hypot(bcx - d.x, bcy - d.y) <= 175) {
+        const idx = bcx - d.x;
+        const idy = bcy - d.y;
+        if (idx * idx + idy * idy <= 175 * 175) {
           const owner = rt.players.find((pl) => pl.id === d.ownerId) || rt.players[0];
           registerBossInterrupt(rt, owner, 1);
         }
       }
-      rt.voidDecoys.splice(di, 1);
+      swapRemove(rt.voidDecoys, di);
     }
   }
 
@@ -11964,17 +12285,20 @@ export function stepGame(
       }
       if (z.timer > 0) {
         // Gentle inward gravity tension moving with the Tank during windup
+        const rSq = z.radius * z.radius;
         for (let ei = 0; ei < rt.enemies.length; ei++) {
           const e = rt.enemies[ei];
           if (!e) continue;
           const ex = e.x + e.size / 2;
           const ey = e.y + e.size / 2;
-          const dist = Math.hypot(z.x - ex, z.y - ey);
-          if (dist > 14 && dist <= z.radius) {
+          const dx = z.x - ex;
+          const dy = z.y - ey;
+          const dSq = dx * dx + dy * dy;
+          if (dSq > 196 && dSq <= rSq) {
+            const dist = Math.sqrt(dSq);
             const tug = Math.min(dist - 12, 46 * dt);
-            const ang = Math.atan2(z.y - ey, z.x - ex);
-            e.x = Math.max(12, Math.min(rt.arenaWidth - e.size - 12, e.x + Math.cos(ang) * tug));
-            e.y = Math.max(12, Math.min(rt.arenaHeight - e.size - 12, e.y + Math.sin(ang) * tug));
+            e.x = Math.max(12, Math.min(rt.arenaWidth - e.size - 12, e.x + (dx / dist) * tug));
+            e.y = Math.max(12, Math.min(rt.arenaHeight - e.size - 12, e.y + (dy / dist) * tug));
           }
         }
         continue;
@@ -12218,6 +12542,11 @@ export function stepGame(
             rt.bossHitCooldowns[z.ownerId] = isBowCh ? 0.28 : 0.42;
           }
         }
+      } else if (z.kind === 'sanctuary_dome') {
+        z.tickTimer = 0.14;
+        z.triggered = rt.bossProjectiles.some(
+          (bp) => Math.hypot(bp.x + bp.size / 2 - z.x, bp.y + bp.size / 2 - z.y) <= z.radius + 14
+        );
       }
     }
   }
@@ -12321,8 +12650,27 @@ export function stepGame(
         const e = rt.enemies[ei];
         if (!e) continue;
         if ((e.hitFlashTimer || 0) > 0 && pp.pierce > 2) continue;
-        if (Math.hypot(e.x + e.size / 2 - pp.x, e.y + e.size / 2 - pp.y) < pp.radius + e.size / 2) {
+        const edx = e.x + e.size * 0.5 - pp.x;
+        const edy = e.y + e.size * 0.5 - pp.y;
+        const er = pp.radius + e.size * 0.5;
+        if (edx * edx + edy * edy < er * er) {
           damageEnemy(rt, ei, pp.ownerId, projDmg, pp.angle, pp.color, isProjCrit);
+          if (
+            (pp.kind === 'ranger_arrow' || pp.kind === 'sniper_arrow') &&
+            pp.effectId?.startsWith('zodiac_')
+          ) {
+            rt.deathEffects.push({
+              type: 'zodiac_stamp',
+              x: pp.x,
+              y: pp.y,
+              radius: pp.kind === 'sniper_arrow' ? 38 : 22,
+              alpha: 1,
+              color: pp.color,
+              lifetime: 0.42,
+              maxLifetime: 0.42,
+              effectId: pp.effectId,
+            });
+          }
           pp.pierce--;
           if (pp.pierce <= 0) break;
         }
@@ -12333,7 +12681,11 @@ export function stepGame(
     if (pp.pierce > 0 && rt.oniShrines.length > 0) {
       for (let si = 0; si < rt.oniShrines.length; si++) {
         const sh = rt.oniShrines[si];
-        if (sh.active && Math.hypot(sh.x - pp.x, sh.y - pp.y) < pp.radius + sh.size * 0.7) {
+        if (!sh.active) continue;
+        const sdx = sh.x - pp.x;
+        const sdy = sh.y - pp.y;
+        const sr = pp.radius + sh.size * 0.7;
+        if (sdx * sdx + sdy * sdy < sr * sr) {
           sh.health--;
           pp.pierce--;
           soundEngine.playBossDamaged();
@@ -12349,7 +12701,11 @@ export function stepGame(
     if (pp.pierce > 0 && rt.eclipsePylons.length > 0) {
       for (let pyi = 0; pyi < rt.eclipsePylons.length; pyi++) {
         const py = rt.eclipsePylons[pyi];
-        if (py.active && Math.hypot(py.x - pp.x, py.y - pp.y) < pp.radius + py.size * 0.85) {
+        if (!py.active) continue;
+        const pdx = py.x - pp.x;
+        const pdy = py.y - pp.y;
+        const pr = pp.radius + py.size * 0.85;
+        if (pdx * pdx + pdy * pdy < pr * pr) {
           py.hp--;
           pp.pierce--;
           soundEngine.playBossDamaged();
@@ -12373,7 +12729,10 @@ export function stepGame(
     ) {
       for (const node of rt.boss.channelNodes) {
         if (node.activated) continue;
-        if (Math.hypot(node.x - pp.x, node.y - pp.y) < pp.radius + node.r) {
+        const ndx = node.x - pp.x;
+        const ndy = node.y - pp.y;
+        const nr = pp.radius + node.r;
+        if (ndx * ndx + ndy * ndy < nr * nr) {
           node.activated = true;
           pp.pierce--;
           soundEngine.playBossDamaged();
@@ -12403,7 +12762,10 @@ export function stepGame(
     ) {
       const bcx = rt.boss.x + rt.boss.size / 2;
       const bcy = rt.boss.y + rt.boss.size / 2;
-      if (Math.hypot(bcx - pp.x, bcy - pp.y) < rt.boss.size / 2 + pp.radius) {
+      const bdx = bcx - pp.x;
+      const bdy = bcy - pp.y;
+      const br = rt.boss.size * 0.5 + pp.radius;
+      if (bdx * bdx + bdy * bdy < br * br) {
         const owner = rt.players.find((pl) => pl.id === pp.ownerId) || rt.players[0];
         const isBowShot = pp.kind === 'ranger_arrow' || pp.kind === 'sniper_arrow';
         const isBowCh = rt.boss.channelKind === 'bow_weakpoint' || rt.boss.channelKind === 'sky_battery';
@@ -12422,6 +12784,19 @@ export function stepGame(
             isBowShot,
             pp.kind === 'shadow_kunai'
           );
+          if (isBowShot && pp.effectId?.startsWith('zodiac_')) {
+            rt.deathEffects.push({
+              type: 'zodiac_stamp',
+              x: pp.x,
+              y: pp.y,
+              radius: pp.kind === 'sniper_arrow' ? 44 : 26,
+              alpha: 1,
+              color: pp.color,
+              lifetime: 0.45,
+              maxLifetime: 0.45,
+              effectId: pp.effectId,
+            });
+          }
           registerBossInterrupt(
             rt,
             owner,
@@ -12522,11 +12897,26 @@ export function stepGame(
 
   // Tank 4s Frontal Greatshield actively purifies enemy ground hazard zones on contact
   if (rt.oniCursedZones.length > 0) {
-    const shieldHolders = rt.players.filter((pl) => pl.state === 'alive' && pl.frontShieldTimer > 0);
-    if (shieldHolders.length > 0) {
+    let anyFrontShield = false;
+    for (let pi = 0; pi < rt.players.length; pi++) {
+      const pl = rt.players[pi];
+      if (pl.state === 'alive' && pl.frontShieldTimer > 0) {
+        anyFrontShield = true;
+        break;
+      }
+    }
+    if (anyFrontShield) {
       for (let zi = rt.oniCursedZones.length - 1; zi >= 0; zi--) {
         const z = rt.oniCursedZones[zi];
-        if (shieldHolders.some((t) => doesFrontShieldInterceptPoint(t, z.x, z.y, z.radius * 0.6))) {
+        let intercepted = false;
+        for (let pi = 0; pi < rt.players.length; pi++) {
+          const t = rt.players[pi];
+          if (t.state === 'alive' && t.frontShieldTimer > 0 && doesFrontShieldInterceptPoint(t, z.x, z.y, z.radius * 0.6)) {
+            intercepted = true;
+            break;
+          }
+        }
+        if (intercepted) {
           z.radius -= 115 * dt;
           if (z.radius < 22) {
             rt.score += 65;
@@ -12537,15 +12927,17 @@ export function stepGame(
     }
   }
 
-  // Boss logic
+  // Boss logic (skipped in Tutorial Step 6 so Training Sentinel uses its beginner-friendly cycle)
   if (rt.isBossLevel) {
-    if (rt.bossType === 'mecha') updateMechaBoss(rt, dt);
-    else if (rt.bossType === 'void') updateVoidBoss(rt, dt);
-    else if (rt.bossType === 'eclipse') updateEclipseBoss(rt, dt);
-    else if (rt.bossType === 'invader') updateInvaderBoss(rt, dt);
-    else updateOniBoss(rt, dt);
+    if (!rt.isTutorial) {
+      if (rt.bossType === 'mecha') updateMechaBoss(rt, dt);
+      else if (rt.bossType === 'void') updateVoidBoss(rt, dt);
+      else if (rt.bossType === 'eclipse') updateEclipseBoss(rt, dt);
+      else if (rt.bossType === 'invader') updateInvaderBoss(rt, dt);
+      else updateOniBoss(rt, dt);
 
-    updateBossCounterChannel(rt, dt);
+      updateBossCounterChannel(rt, dt);
+    }
 
     const b = rt.boss;
     // Always Attackable Bosses: armed players can strike the boss in any active phase (2x DMG during weakened)
@@ -12555,7 +12947,8 @@ export function stepGame(
       b.state !== 'phase_transition' &&
       b.state !== 'dead'
     ) {
-      for (const player of rt.players) {
+      for (let pi = 0; pi < rt.players.length; pi++) {
+        const player = rt.players[pi];
         if (
           player.state === 'alive' &&
           player.hasKnife &&
@@ -12599,10 +12992,15 @@ export function stepGame(
   // Medkit pickups (+35 HP Estus Restore)
   for (let mi = rt.medkits.length - 1; mi >= 0; mi--) {
     const m = rt.medkits[mi];
-    let picked = false;
-    rt.players.forEach((p) => {
-      if (picked || p.state !== 'alive') return;
-      if (Math.hypot(p.x + p.size / 2 - (m.x + m.size / 2), p.y + p.size / 2 - (m.y + m.size / 2)) < p.size * 0.75 + m.size / 2) {
+    const mcx = m.x + m.size * 0.5;
+    const mcy = m.y + m.size * 0.5;
+    for (let pi = 0; pi < rt.players.length; pi++) {
+      const p = rt.players[pi];
+      if (p.state !== 'alive') continue;
+      const dx = p.x + p.size * 0.5 - mcx;
+      const dy = p.y + p.size * 0.5 - mcy;
+      const pickR = p.size * 0.75 + m.size * 0.5;
+      if (dx * dx + dy * dy < pickR * pickR) {
         const prevHp = p.hp;
         if (isNightmarePlus(rt) && !rt.isTutorial) {
           rt.medkitInventoryCount++;
@@ -12615,9 +13013,9 @@ export function stepGame(
         ensurePlayerStats(p).healingDone += Math.max(0, Math.round(p.hp - prevHp));
         soundEngine.playMedkit();
         rt.medkits.splice(mi, 1);
-        picked = true;
+        break;
       }
-    });
+    }
   }
 
   // Relic pickups
@@ -12628,10 +13026,15 @@ export function stepGame(
       rt.relics.splice(ri, 1);
       continue;
     }
-    let picked = false;
-    rt.players.forEach((p) => {
-      if (picked || p.state !== 'alive') return;
-      if (Math.hypot(p.x + p.size / 2 - (r.x + r.size / 2), p.y + p.size / 2 - (r.y + r.size / 2)) < p.size * 0.75 + r.size / 2) {
+    const rcx = r.x + r.size * 0.5;
+    const rcy = r.y + r.size * 0.5;
+    for (let pi = 0; pi < rt.players.length; pi++) {
+      const p = rt.players[pi];
+      if (p.state !== 'alive') continue;
+      const dx = p.x + p.size * 0.5 - rcx;
+      const dy = p.y + p.size * 0.5 - rcy;
+      const pickR = p.size * 0.75 + r.size * 0.5;
+      if (dx * dx + dy * dy < pickR * pickR) {
         soundEngine.playPowerup();
         rt.score += Math.round(160 * rt.diffSettings.scoreMultiplier);
         if (r.type === 'overdrive') {
@@ -12644,20 +13047,25 @@ export function stepGame(
           p.magnetTimer = 10.0;
           addFloatingText(rt, p.x + p.size / 2, p.y - 12, 'BLADE MAGNET!', '#c084fc', 1.15);
         } else if (r.type === 'nova') {
-          const cleared = rt.bossProjectiles.filter((bp) => bp.type !== 'phantom_clone').length;
-          rt.bossProjectiles = rt.bossProjectiles.filter((bp) => bp.type === 'phantom_clone');
+          let cleared = 0;
+          for (let bpi = rt.bossProjectiles.length - 1; bpi >= 0; bpi--) {
+            if (rt.bossProjectiles[bpi]?.type !== 'phantom_clone') {
+              swapRemove(rt.bossProjectiles, bpi);
+              cleared++;
+            }
+          }
           rt.energyWaves.push({ x: p.x + p.size / 2, y: p.y + p.size / 2, radius: 10, maxRadius: 480, alpha: 0.95, speed: 520, color: '#22d3ee' });
           rt.screenShake = Math.max(rt.screenShake, 12);
           addFloatingText(rt, p.x + p.size / 2, p.y - 14, cleared > 0 ? `NOVA! ${cleared} CLEARED` : 'NOVA PULSE!', '#22d3ee', 1.2);
         }
         rt.relics.splice(ri, 1);
-        picked = true;
+        break;
       }
-    });
+    }
   }
 
   // Combo timers
-  ([1, 2, 3, 4, 5] as const).forEach((pid) => {
+  for (let pid = 1; pid <= 5; pid++) {
     const c = rt.playerCombos[pid];
     if (c && c.timer > 0) {
       c.timer -= dt;
@@ -12666,11 +13074,12 @@ export function stepGame(
         c.timer = 0;
       }
     }
-  });
+  }
 
   // Safe zones (explicitly clear invulnerable & auto-expire after 3.5s in Online Campaign so Bug #1 never recurs)
-  rt.players.forEach((p) => {
-    if (p.state === 'spectator') return;
+  for (let pi = 0; pi < rt.players.length; pi++) {
+    const p = rt.players[pi];
+    if (p.state === 'spectator') continue;
     const sz = p.id === 1 ? rt.p1SafeZone : rt.p2SafeZone;
     const outOfBox = p.x > sz.x + sz.width || p.y > sz.y + sz.height || p.x + p.size < sz.x || p.y + p.size < sz.y;
     const expiredCampaignPad = rt.isOnlineCampaign && rt.stageElapsed > 3.5;
@@ -12679,36 +13088,50 @@ export function stepGame(
       p.safeZoneClosed = true;
       p.invulnerable = false;
     }
-  });
+  }
 
   // Co-op revive (deterministic invulnFrames instead of setTimeout; nerfed Holy Staff passive revive bonus)
-  const alivePlayers = rt.players.filter((p) => p.state === 'alive');
-  const downPlayers = rt.players.filter((p) => p.state === 'down');
-  if (rt.numPlayers >= 2 && alivePlayers.length > 0 && downPlayers.length > 0) {
-    downPlayers.forEach((downP) => {
+  const alivePlayers: Player[] = [];
+  let hasDownPlayer = false;
+  for (let pi = 0; pi < rt.players.length; pi++) {
+    const pl = rt.players[pi];
+    if (pl.state === 'alive') alivePlayers.push(pl);
+    else if (pl.state === 'down') hasDownPlayer = true;
+  }
+  if (rt.numPlayers >= 2 && alivePlayers.length > 0 && hasDownPlayer) {
+    for (let di = 0; di < rt.players.length; di++) {
+      const downP = rt.players[di];
+      if (downP.state !== 'down') continue;
       let reviving = false;
-      alivePlayers.forEach((aliveP) => {
-        const dist = Math.hypot(aliveP.x + aliveP.size / 2 - (downP.x + downP.size / 2), aliveP.y + aliveP.size / 2 - (downP.y + downP.size / 2));
-        const canRevive = !isNightmarePlus(rt) || rt.medkitInventoryCount > 0;
-        if (dist < aliveP.size * 1.25 && canRevive) {
-          reviving = true;
-          const reviveMult = aliveP.weapon === 'holy_staff' ? 1.25 : 1.0;
-          downP.reviveProgress += dt * reviveMult;
-          if (downP.reviveProgress >= REVIVE_TIME) {
-            if (isNightmarePlus(rt)) rt.medkitInventoryCount = Math.max(0, rt.medkitInventoryCount - 1);
-            downP.state = 'alive';
-            downP.invulnerable = false;
-            downP.invulnFrames = 2.0;
-            downP.reviveProgress = 0;
-            downP.hp = Math.min(downP.maxHp, 50);
-            ensurePlayerStats(aliveP).revives += 1;
-            soundEngine.playRevive();
-            addFloatingText(rt, downP.x + downP.size / 2, downP.y - 12, 'REVIVED!', '#34d399', 1.2);
+      const dcx = downP.x + downP.size * 0.5;
+      const dcy = downP.y + downP.size * 0.5;
+      const canRevive = !isNightmarePlus(rt) || rt.medkitInventoryCount > 0;
+      if (canRevive) {
+        for (let ai = 0; ai < alivePlayers.length; ai++) {
+          const aliveP = alivePlayers[ai];
+          const dx = aliveP.x + aliveP.size * 0.5 - dcx;
+          const dy = aliveP.y + aliveP.size * 0.5 - dcy;
+          const revR = aliveP.size * 1.25;
+          if (dx * dx + dy * dy < revR * revR) {
+            reviving = true;
+            const reviveMult = aliveP.weapon === 'holy_staff' ? 1.25 : 1.0;
+            downP.reviveProgress += dt * reviveMult;
+            if (downP.reviveProgress >= REVIVE_TIME) {
+              if (isNightmarePlus(rt)) rt.medkitInventoryCount = Math.max(0, rt.medkitInventoryCount - 1);
+              downP.state = 'alive';
+              downP.invulnerable = false;
+              downP.invulnFrames = 2.0;
+              downP.reviveProgress = 0;
+              downP.hp = Math.min(downP.maxHp, 50);
+              ensurePlayerStats(aliveP).revives += 1;
+              soundEngine.playRevive();
+              addFloatingText(rt, dcx, downP.y - 12, 'REVIVED!', '#34d399', 1.2);
+            }
           }
         }
-      });
+      }
       if (!reviving) downP.reviveProgress = Math.max(0, downP.reviveProgress - dt * 0.5);
-    });
+    }
   }
 
   // Boss Projectiles + Graze mechanic
@@ -12740,19 +13163,24 @@ export function stepGame(
       if (proj.timer > (proj.warningTime || 1.7)) proj.armed = true;
       if (proj.armed) {
         let exploded = false;
-        rt.players.forEach((player) => {
-          if (!exploded && player.state === 'alive') {
-            if (Math.hypot(player.x + player.size / 2 - (proj.x + proj.size / 2), player.y + player.size / 2 - (proj.y + proj.size / 2)) < 58) {
-              const shrapnelCount = rt.difficulty === 'cataclysm' ? 16 : rt.difficulty === 'hard' ? 10 : 8;
-              for (let j = 0; j < shrapnelCount; j++) {
-                const ba = (j / shrapnelCount) * Math.PI * 2;
-                pushBossProj(rt, { uid: rt.nextUid++, x: proj.x, y: proj.y, dx: Math.cos(ba) * 4.6, dy: Math.sin(ba) * 4.6, size: 14, speed: 1, color: '#f97316', damage: 22, shape: 'ember' });
-              }
-              soundEngine.playBossShoot();
-              exploded = true;
+        const pcx = proj.x + proj.size * 0.5;
+        const pcy = proj.y + proj.size * 0.5;
+        for (let pi = 0; pi < rt.players.length; pi++) {
+          const player = rt.players[pi];
+          if (player.state !== 'alive') continue;
+          const dx = player.x + player.size * 0.5 - pcx;
+          const dy = player.y + player.size * 0.5 - pcy;
+          if (dx * dx + dy * dy < 58 * 58) {
+            const shrapnelCount = rt.difficulty === 'cataclysm' ? 16 : rt.difficulty === 'hard' ? 10 : 8;
+            for (let j = 0; j < shrapnelCount; j++) {
+              const ba = (j / shrapnelCount) * Math.PI * 2;
+              pushBossProj(rt, { uid: rt.nextUid++, x: proj.x, y: proj.y, dx: Math.cos(ba) * 4.6, dy: Math.sin(ba) * 4.6, size: 14, speed: 1, color: '#f97316', damage: 22, shape: 'ember' });
             }
+            soundEngine.playBossShoot();
+            exploded = true;
+            break;
           }
-        });
+        }
         if (exploded) {
           swapRemove(rt.bossProjectiles, i);
           continue;
@@ -12812,7 +13240,9 @@ export function stepGame(
         for (let bIdx = a + 1; bIdx < alivePlayers.length; bIdx++) {
           const pa = alivePlayers[a];
           const pb = alivePlayers[bIdx];
-          if (Math.hypot(pa.x - pb.x, pa.y - pb.y) > 225) continue;
+          const abx = pa.x - pb.x;
+          const aby = pa.y - pb.y;
+          if (abx * abx + aby * aby > 225 * 225) continue;
           const beamDist = pointToSegmentDist(
             proj.x + proj.size / 2,
             proj.y + proj.size / 2,
@@ -12847,7 +13277,14 @@ export function stepGame(
     if (hasActiveFrontShield) {
       const px = proj.x + proj.size / 2;
       const py = proj.y + proj.size / 2;
-      const blocker = rt.players.find((pl) => doesFrontShieldInterceptPoint(pl, px, py, proj.size * 0.45));
+      let blocker: Player | null = null;
+      for (let bi = 0; bi < rt.players.length; bi++) {
+        const pl = rt.players[bi];
+        if (pl.frontShieldTimer > 0 && doesFrontShieldInterceptPoint(pl, px, py, proj.size * 0.45)) {
+          blocker = pl;
+          break;
+        }
+      }
       if (blocker) {
         rt.score += 25;
         addParticle(rt, {
@@ -12859,7 +13296,15 @@ export function stepGame(
           size: 4.5,
           color: '#7dd3fc',
         });
-        if (!rt.floatingTexts.some((ft) => ft.text === 'PURIFIED!' && ft.lifetime > 0.65)) {
+        let hasRecentPurifyText = false;
+        for (let fi = 0; fi < rt.floatingTexts.length; fi++) {
+          const ft = rt.floatingTexts[fi];
+          if (ft.text === 'PURIFIED!' && ft.lifetime > 0.65) {
+            hasRecentPurifyText = true;
+            break;
+          }
+        }
+        if (!hasRecentPurifyText) {
           addFloatingText(rt, blocker.x + blocker.size / 2, blocker.y - 16, 'PURIFIED!', '#38bdf8', 0.95);
         }
         swapRemove(rt.bossProjectiles, i);
@@ -12906,13 +13351,21 @@ export function stepGame(
     } else {
       e.rotation += dt * 4.5;
 
-      const zoneSlow =
-        hasHolyGroundZone &&
-        rt.skillZones.some(
-          (z) => z.kind === 'holy_ground' && Math.hypot(e.x + e.size / 2 - z.x, e.y + e.size / 2 - z.y) <= z.radius
-        )
-          ? 0.45
-          : 1;
+      let zoneSlow = 1;
+      if (hasHolyGroundZone) {
+        const ecx = e.x + e.size * 0.5;
+        const ecy = e.y + e.size * 0.5;
+        for (let zi = 0; zi < rt.skillZones.length; zi++) {
+          const z = rt.skillZones[zi];
+          if (z.kind !== 'holy_ground') continue;
+          const zdx = ecx - z.x;
+          const zdy = ecy - z.y;
+          if (zdx * zdx + zdy * zdy <= z.radius * z.radius) {
+            zoneSlow = 0.45;
+            break;
+          }
+        }
+      }
 
       if (e.type === 'charger') {
         e.chargeTimer = (e.chargeTimer || 0) - dt;
@@ -13060,12 +13513,14 @@ export function stepGame(
           }
           const hitX = e.x + e.size / 2;
           const hitY = e.y + e.size / 2;
-          const cleaveTargets = rt.enemies.filter(
-            (other) =>
-              other &&
-              other !== e &&
-              Math.hypot(other.x + other.size / 2 - hitX, other.y + other.size / 2 - hitY) <= 58
-          );
+          const cleaveTargets: Enemy[] = [];
+          for (let oi = 0; oi < rt.enemies.length; oi++) {
+            const other = rt.enemies[oi];
+            if (!other || other === e) continue;
+            const odx = other.x + other.size * 0.5 - hitX;
+            const ody = other.y + other.size * 0.5 - hitY;
+            if (odx * odx + ody * ody <= 58 * 58) cleaveTargets.push(other);
+          }
           damageEnemy(rt, i, player.id, strikeDmg, player.facingAngle, player.color, isBladeCrit, true);
           addSlashArc(rt, hitX, hitY, player.facingAngle, player.color, 58, player.skillEffectId);
           // Blade Orb Cleave AoE Splash to nearby dungeon enemies within 58px
@@ -13090,17 +13545,28 @@ export function stepGame(
           player.postDashInvulnerability <= 0 &&
           player.invulnFrames <= 0
         ) {
-          damagePlayer(rt, player, e.type === 'charger' && e.chargeState === 'lunge' ? 24 : 16);
+          if (rt.isTutorial && rt.tutorialStep === 3) {
+            player.invulnFrames = 0.6;
+            const pushAng = Math.atan2(player.y - e.y, player.x - e.x);
+            player.x = Math.max(24, Math.min(rt.arenaWidth - player.size - 24, player.x + Math.cos(pushAng) * 28));
+            player.y = Math.max(40, Math.min(rt.arenaHeight - player.size - 24, player.y + Math.sin(pushAng) * 28));
+            soundEngine.playArmorClang();
+            addFloatingText(rt, player.x + player.size / 2, player.y - 18, 'UNARMED! GRAB BLADE ORB FIRST!', '#fbbf24', 1.15);
+          } else {
+            damagePlayer(rt, player, e.type === 'charger' && e.chargeState === 'lunge' ? 24 : 16);
+          }
         }
       }
     }
   }
 
   // Knives pickup + magnet + hidden 6.5s lucky-spawn expiration
-  rt.players.forEach((player) => {
-    if (player.state !== 'alive') return;
-    rt.knives.forEach((knife) => {
-      if (knife.owner !== player.id) return;
+  for (let pi = 0; pi < rt.players.length; pi++) {
+    const player = rt.players[pi];
+    if (player.state !== 'alive') continue;
+    for (let ki = 0; ki < rt.knives.length; ki++) {
+      const knife = rt.knives[ki];
+      if (knife.owner !== player.id) continue;
       knife.bobPhase += dt * 4;
 
       if (!player.hasKnife && knife.luckyTimer && knife.luckyTimer > 0) {
@@ -13114,11 +13580,12 @@ export function stepGame(
       }
 
       if (!player.hasKnife) {
-        const dx = player.x + player.size / 2 - (knife.x + knife.size / 2);
-        const dy = player.y + player.size / 2 - (knife.y + knife.size / 2);
-        const dist = Math.hypot(dx, dy) || 1;
+        const dx = player.x + player.size * 0.5 - (knife.x + knife.size * 0.5);
+        const dy = player.y + player.size * 0.5 - (knife.y + knife.size * 0.5);
+        const distSq = dx * dx + dy * dy;
         const hasMagnet = player.magnetTimer > 0 || hasBoon(rt, 'blade_magnet');
-        if (hasMagnet || dist <= 78) {
+        if (hasMagnet || distSq <= 78 * 78) {
+          const dist = Math.sqrt(distSq) || 1;
           const pullSpeed = player.magnetTimer > 0 ? 295 : hasBoon(rt, 'blade_magnet') ? 210 : 190;
           knife.x += (dx / dist) * pullSpeed * dt;
           knife.y += (dy / dist) * pullSpeed * dt;
@@ -13143,8 +13610,8 @@ export function stepGame(
           addFloatingText(rt, player.x + player.size / 2, player.y - 10, '+2 HP GRACE', '#fde047', 0.8);
         }
       }
-    });
-  });
+    }
+  }
 
   // Online Campaign Interactive Props: Chests, Weapon Drops, Skill Scrolls, Shop Pedestals & Persistent Connected Gates
   if (rt.isOnlineCampaign) {
@@ -13157,12 +13624,16 @@ export function stepGame(
       }
       if (wd.swapLockTimer > 0) wd.swapLockTimer = Math.max(0, wd.swapLockTimer - dt);
       if (wd.swapLockTimer <= 0 && (!wd.popTimer || wd.popTimer <= 0.08)) {
-        const unarmedFinder = rt.players.find(
-          (pl) => pl.state === 'alive' && pl.weapon === 'none' && Math.hypot(pl.x + pl.size / 2 - wd.x, pl.y + pl.size / 2 - wd.y) <= 38
-        );
-        if (unarmedFinder) {
-          rt.weaponDrops.splice(wi, 1);
-          equipWeapon(rt, unarmedFinder, wd.weaponId);
+        for (let pi = 0; pi < rt.players.length; pi++) {
+          const pl = rt.players[pi];
+          if (pl.state !== 'alive' || pl.weapon !== 'none') continue;
+          const wdx = pl.x + pl.size * 0.5 - wd.x;
+          const wdy = pl.y + pl.size * 0.5 - wd.y;
+          if (wdx * wdx + wdy * wdy <= 38 * 38) {
+            rt.weaponDrops.splice(wi, 1);
+            equipWeapon(rt, pl, wd.weaponId);
+            break;
+          }
         }
       }
     }
@@ -13181,20 +13652,26 @@ export function stepGame(
       const slot = sd.skillSlot || 2;
       const wDef = WEAPONS_CATALOG.find((w) => w.id === tw);
       const sk = wDef?.skills[slot - 1];
-      const holderNeedsIt = rt.players.some(
-        (tm) =>
-          tm.state === 'alive' &&
-          tm.weapon === tw &&
-          canAddScrollToBag(tm, tw, slot) &&
-          !hasLearnedSlot(tm, tw, slot)
-      );
-      const picker = rt.players.find((pl) => {
-        if (pl.state !== 'alive') return false;
-        if (!canAddScrollToBag(pl, tw, slot)) return false;
-        if (Math.hypot(pl.x + pl.size / 2 - sd.x, pl.y + pl.size / 2 - sd.y) > 40) return false;
-        if (holderNeedsIt && pl.weapon !== tw) return false;
-        return true;
-      });
+      let holderNeedsIt = false;
+      for (let pi = 0; pi < rt.players.length; pi++) {
+        const tm = rt.players[pi];
+        if (tm.state === 'alive' && tm.weapon === tw && canAddScrollToBag(tm, tw, slot) && !hasLearnedSlot(tm, tw, slot)) {
+          holderNeedsIt = true;
+          break;
+        }
+      }
+      let picker: Player | null = null;
+      for (let pi = 0; pi < rt.players.length; pi++) {
+        const pl = rt.players[pi];
+        if (pl.state !== 'alive') continue;
+        if (holderNeedsIt && pl.weapon !== tw) continue;
+        const sdx = pl.x + pl.size * 0.5 - sd.x;
+        const sdy = pl.y + pl.size * 0.5 - sd.y;
+        if (sdx * sdx + sdy * sdy > 40 * 40) continue;
+        if (!canAddScrollToBag(pl, tw, slot)) continue;
+        picker = pl;
+        break;
+      }
       if (picker && addScrollToBag(rt, picker, tw, slot)) {
         rt.scrollDrops.splice(si, 1);
         soundEngine.playPowerup();
@@ -13219,12 +13696,17 @@ export function stepGame(
         ld.lockTimer = Math.max(0, ld.lockTimer - dt);
         continue;
       }
-      const picker = rt.players.find((pl) => {
-        if (pl.state !== 'alive') return false;
-        if (Math.hypot(pl.x + pl.size / 2 - ld.x, pl.y + pl.size / 2 - ld.y) > 40) return false;
-        if (ld.lootItem && !canAddLootToBag(pl, ld.lootItem)) return false;
-        return true;
-      });
+      let picker: Player | null = null;
+      for (let pi = 0; pi < rt.players.length; pi++) {
+        const pl = rt.players[pi];
+        if (pl.state !== 'alive') continue;
+        const ldx = pl.x + pl.size * 0.5 - ld.x;
+        const ldy = pl.y + pl.size * 0.5 - ld.y;
+        if (ldx * ldx + ldy * ldy > 40 * 40) continue;
+        if (ld.lootItem && !canAddLootToBag(pl, ld.lootItem)) continue;
+        picker = pl;
+        break;
+      }
       if (picker) {
         if (ld.recallRelic) {
           rt.lootDrops.splice(li, 1);
@@ -13469,10 +13951,17 @@ export function stepGame(
         };
       }
     }
-  } else {
+  } else if (!rt.gameOver) {
     // Game Over check (Co-op / Solo non-PvP modes)
-    const activePlayers = rt.players.filter((p) => p.state !== 'spectator');
-    if (!rt.gameOver && activePlayers.every((p) => p.state === 'down')) {
+    let hasNonDownActive = false;
+    for (let pi = 0; pi < rt.players.length; pi++) {
+      const p = rt.players[pi];
+      if (p.state !== 'spectator' && p.state !== 'down') {
+        hasNonDownActive = true;
+        break;
+      }
+    }
+    if (!hasNonDownActive) {
       rt.gameOver = true;
       soundEngine.stopMusic();
       soundEngine.playLose();
@@ -13600,6 +14089,7 @@ export function stepGame(
       rt.timeScale = 1;
       if (rt.bossType === 'invader' && rt.isOnlineCampaign) {
         rt.isBossLevel = false;
+        rt.invaderStairsCount = 0;
         rt.invaderHands = [];
         rt.invaderEyeCharge = 0;
         rt.bossProjectiles = [];
@@ -13781,145 +14271,183 @@ function stepTutorial(rt: GameRuntime, dt: number) {
   p.safeZoneClosed = true;
   p.inSafeZone = false;
 
-  if (rt.tutorialStep === 1) {
-    // Drill 1: Grab Blade Orb & Slice 2 Training Dummies
-    while (rt.enemies.length < 2) {
-      spawnTrainingDummy(rt, 220 + Math.random() * 360, 150 + Math.random() * 140);
-    }
-    if (rt.kills >= 2) {
-      soundEngine.playParry();
-      addFloatingText(rt, p.x + p.size / 2, p.y - 24, 'DRILL 1 COMPLETE!', '#34d399', 1.2);
+  if (rt.tutorialStepDelayTimer > 0) {
+    rt.tutorialStepDelayTimer = Math.max(0, rt.tutorialStepDelayTimer - dt);
+    if (rt.tutorialStepDelayTimer <= 0) {
       advanceTutorialStep(rt);
     }
+    return;
+  }
+
+  if (rt.tutorialStep === 1) {
+    // Drill 1: Movement — walk onto 2 highlighted beacons
+    const px = p.x + p.size / 2;
+    const py = p.y + p.size / 2;
+    for (const b of rt.tutorialBeacons) {
+      if (!b.reached && Math.hypot(px - b.x, py - b.y) <= 44) {
+        b.reached = true;
+        soundEngine.playPowerup();
+        rt.energyWaves.push({ x: b.x, y: b.y, radius: 10, maxRadius: 95, alpha: 0.9, speed: 320, color: '#34d399' });
+        addFloatingText(rt, b.x, b.y - 18, 'BEACON REACHED!', '#34d399', 1.1);
+      }
+    }
+    if (rt.tutorialBeacons.length > 0 && rt.tutorialBeacons.every((b) => b.reached)) {
+      soundEngine.playParry();
+      addFloatingText(rt, p.x + p.size / 2, p.y - 24, 'MOVEMENT MASTERED!', '#34d399', 1.2);
+      rt.tutorialStepDelayTimer = 0.65;
+    }
   } else if (rt.tutorialStep === 2) {
-    // Drill 2: Clean Dodge 3 Orb Waves without taking damage
+    // Drill 2: Dash & Clean Dodge
+    if (p.dashTimeLeft > 0 && !rt.tutorialCounterDone) {
+      rt.tutorialCounterDone = true;
+      rt.tutorialDashDodges++;
+      addFloatingText(rt, p.x + p.size / 2, p.y - 22, `DASH I-FRAMES! (${rt.tutorialDashDodges}/3)`, '#38bdf8', 1.1);
+    } else if (p.dashTimeLeft <= 0) {
+      rt.tutorialCounterDone = false;
+    }
+    if (p.hp < p.maxHp) p.hp = p.maxHp;
+
     rt.tutorialFireTimer -= dt;
     if (rt.tutorialFireTimer <= 0) {
-      if (rt.bossProjectiles.length > 0) {
-        if (!p.cleanDodgeFailed) {
-          awardCleanDodge(rt, p);
-        }
-        p.cleanDodgeFailed = false;
+      if (rt.bossProjectiles.length > 0 && !p.cleanDodgeFailed) {
+        awardCleanDodge(rt, p);
+        rt.tutorialDashDodges = Math.max(rt.tutorialDashDodges, Math.max(0, rt.grazes - rt.tutorialGrazesStart));
       }
-      rt.tutorialFireTimer = 1.65;
+      p.cleanDodgeFailed = false;
+      rt.tutorialFireTimer = 1.45;
       const ox = 400;
-      const oy = 150;
+      const oy = 140;
       for (let i = 0; i < 6; i++) {
-        const ang = (i / 6) * Math.PI * 2 + rt.elapsedSeconds * 0.4;
+        const ang = (i / 6) * Math.PI * 2 + rt.elapsedSeconds * 0.35;
         pushBossProj(rt, {
           uid: rt.nextUid++,
           x: ox,
           y: oy,
-          dx: Math.cos(ang) * 2.8,
-          dy: Math.sin(ang) * 2.8,
+          dx: Math.cos(ang) * 2.5,
+          dy: Math.sin(ang) * 2.5,
           size: 16,
           speed: 1,
           color: '#38bdf8',
-          damage: 10,
+          damage: 8,
           shape: 'orb',
         });
       }
       soundEngine.playBossShoot();
     }
-    if (rt.grazes - rt.tutorialGrazesStart >= 3) {
+    const dodgeProg = Math.max(rt.tutorialDashDodges, Math.max(0, rt.grazes - rt.tutorialGrazesStart));
+    if (dodgeProg >= 3) {
       soundEngine.playParry();
-      addFloatingText(rt, p.x + p.size / 2, p.y - 24, 'DRILL 2 COMPLETE!', '#34d399', 1.2);
-      advanceTutorialStep(rt);
+      addFloatingText(rt, p.x + p.size / 2, p.y - 24, 'DODGE MASTERED!', '#34d399', 1.2);
+      rt.tutorialStepDelayTimer = 0.65;
     }
   } else if (rt.tutorialStep === 3) {
-    // Drill 3: Test All 4 Classes, Passives & [E] Skills
-    if (rt.enemies.length < 1) {
-      spawnTrainingDummy(rt, 400, 190);
-    }
-    rt.tutorialFireTimer -= dt;
-    if (rt.tutorialFireTimer <= 0) {
-      rt.tutorialFireTimer = 1.65;
-      for (let i = 0; i < 4; i++) {
-        const ang = (i / 4) * Math.PI * 2 + rt.elapsedSeconds * 0.5;
-        pushBossProj(rt, {
-          uid: rt.nextUid++,
-          x: 400,
-          y: 160,
-          dx: Math.cos(ang) * 2.6,
-          dy: Math.sin(ang) * 2.6,
-          size: 15,
-          speed: 1,
-          color: '#c084fc',
-          damage: 10,
-          shape: 'shard',
-        });
+    // Drill 3: Pick Up Blade Orb First to Attack!
+    while (rt.enemies.length < 1 && rt.kills - rt.tutorialKillsStart < 2) {
+      spawnTrainingDummy(rt, 310 + Math.random() * 180, 165);
+      if (rt.enemies[rt.enemies.length - 1]) {
+        rt.enemies[rt.enemies.length - 1].speed = 0.25;
       }
+    }
+    if (rt.kills - rt.tutorialKillsStart >= 2) {
+      soundEngine.playParry();
+      addFloatingText(rt, p.x + p.size / 2, p.y - 24, 'BLADE COMBAT COMPLETE!', '#34d399', 1.2);
+      rt.tutorialStepDelayTimer = 0.7;
+    }
+  } else if (rt.tutorialStep === 4) {
+    // Drill 4: Cast Skills [E / Q / R / F]
+    while (rt.enemies.length < 2) {
+      spawnTrainingDummy(rt, rt.enemies.length === 0 ? 270 : 510, 185);
     }
     if (rt.tutorialSkillUses >= 2) {
       soundEngine.playParry();
-      addFloatingText(rt, p.x + p.size / 2, p.y - 24, 'DRILL 3 COMPLETE!', '#34d399', 1.2);
-      advanceTutorialStep(rt);
+      addFloatingText(rt, p.x + p.size / 2, p.y - 24, 'SKILLS MASTERED!', '#34d399', 1.2);
+      rt.tutorialStepDelayTimer = 0.75;
     }
-  } else if (rt.tutorialStep === 4) {
-    // Drill 4: 100-HP & Attack-Dependent Damage Tiers + Estus Healing
-    if (rt.medkits.length === 0) {
-      rt.medkits.push({ x: 180, y: 420, size: 24, bob: 0 });
-    }
-    rt.tutorialFireTimer -= dt;
-    if (rt.tutorialFireTimer <= 0) {
-      rt.tutorialFireTimer = 2.1;
-      const cycle = Math.floor(rt.elapsedSeconds / 2.1) % 3;
-      const dx = p.x + p.size / 2 - 400;
-      const dy = p.y + p.size / 2 - 120;
-      const ang = Math.atan2(dy, dx);
-      if (cycle === 0) {
-        pushBossProj(rt, { uid: rt.nextUid++, x: 400, y: 120, dx: Math.cos(ang) * 3.8, dy: Math.sin(ang) * 3.8, size: 15, speed: 1, color: '#38bdf8', damage: 12, shape: 'orb' });
-        addFloatingText(rt, 400, 100, 'LIGHT ORB (12 DMG)', '#38bdf8', 0.85);
-      } else if (cycle === 1) {
-        pushBossProj(rt, { uid: rt.nextUid++, x: 400, y: 120, dx: Math.cos(ang) * 3.4, dy: Math.sin(ang) * 3.4, size: 20, speed: 1, color: '#f97316', damage: 24, shape: 'ember' });
-        addFloatingText(rt, 400, 100, 'HEAVY EMBER (24 DMG)', '#f97316', 0.85);
-      } else {
-        rt.telegraphLines.push({
-          x1: 400,
-          y1: 120,
-          x2: 400 + Math.cos(ang) * 760,
-          y2: 120 + Math.sin(ang) * 760,
-          timer: 1.35,
-          maxTimer: 1.35,
-          width: 14,
-          color: '#ef4444',
-          kind: 'railgun',
-          triggered: false,
-        });
-        addFloatingText(rt, 400, 100, 'RAILGUN LOCK (36 DMG)', '#ef4444', 0.85);
+  } else if (rt.tutorialStep === 5) {
+    // Drill 5: Chests [E], Coins, Loot Bag [I] & Souls
+    const ch = rt.chests[0];
+    if (ch) {
+      if (ch.opened && rt.tutorialChestStage === 0) {
+        rt.tutorialChestStage = 1;
       }
-      soundEngine.playBossShoot();
+      if (ch.entries?.some((e) => e.claimed) && rt.tutorialChestStage < 2) {
+        rt.tutorialChestStage = 2;
+        soundEngine.playParry();
+        addFloatingText(rt, p.x + p.size / 2, p.y - 26, 'LOOT BECOMES SOULS ON WIN/EXTRACT!', '#c084fc', 1.15);
+        rt.tutorialStepDelayTimer = 1.3;
+      }
+    }
+  } else if (rt.tutorialStep === 6) {
+    // Drill 6: Boss Shielded vs WEAKENED (2X Critical Damage!)
+    const b = rt.boss;
+    if (b.health <= 0 || b.state === 'dead') {
+      b.state = 'dead';
+      b.health = 0;
+      rt.bossProjectiles = [];
+      rt.bossDeadTimer += dt;
+      if (rt.bossDeadTimer === dt) {
+        soundEngine.playParry();
+        addFloatingText(rt, b.x + b.size / 2, b.y - 16, 'WEAKENED STRIKE VICTORY!', '#22d3ee', 1.3);
+      }
+      if (rt.bossDeadTimer >= 1.1) {
+        rt.isBossLevel = false;
+        rt.bossDeadTimer = 0;
+        advanceTutorialStep(rt);
+      }
+      return;
+    }
+
+    b.flashIntensity = Math.max(0, b.flashIntensity - dt * 5);
+    b.stateTimer -= dt;
+    if (b.state === 'attacking') {
+      b.attackLabel = 'GUARDED · DODGE ORBS & WAIT';
+      rt.tutorialFireTimer -= dt;
+      if (rt.tutorialFireTimer <= 0) {
+        rt.tutorialFireTimer = 1.25;
+        const bcx = b.x + b.size / 2;
+        const bcy = b.y + b.size / 2;
+        const aim = Math.atan2(p.y + p.size / 2 - bcy, p.x + p.size / 2 - bcx);
+        for (let i = -2; i <= 2; i++) {
+          const ang = aim + i * 0.28;
+          pushBossProj(rt, {
+            uid: rt.nextUid++,
+            x: bcx,
+            y: bcy,
+            dx: Math.cos(ang) * 2.7,
+            dy: Math.sin(ang) * 2.7,
+            size: 16,
+            speed: 1,
+            color: '#f97316',
+            damage: 10,
+            shape: 'orb',
+          });
+        }
+        soundEngine.playBossShoot();
+      }
+      if (b.stateTimer <= 0) {
+        b.state = 'weakened';
+        b.stateTimer = 5.0;
+        b.weakenedHits = 0;
+        b.maxWeakenedHits = 99;
+        b.attackLabel = 'WEAKENED · 2X CRITICAL DMG!';
+        rt.bossProjectiles = [];
+        p.hasKnife = true;
+        soundEngine.playParry();
+        addFloatingText(rt, b.x + b.size / 2, b.y - 24, 'BOSS WEAKENED! ATTACK NOW (2X DMG)!', '#22d3ee', 1.28);
+      }
+    } else if (b.state === 'weakened') {
+      b.attackLabel = 'WEAKENED · ATTACK NOW (2X DMG!)';
+      if (b.stateTimer <= 0) {
+        b.state = 'attacking';
+        b.stateTimer = 2.8;
+        b.attackLabel = 'GUARDED · DODGE ORBS & WAIT';
+        rt.tutorialFireTimer = 0.65;
+      }
     }
   } else {
-    // Drill 5: Inventory [I], Rare Scrolls, Drop, Flask [C] & Multi-HP Elites
-    if (p.weapon === 'none') {
-      p.learnedSkills.tank_shield = [1, 2, 3, 4];
-      p.scrollBag = [
-        { id: rt.nextUid++, targetWeapon: 'warrior_greatsword', skillSlot: 2 },
-        { id: rt.nextUid++, targetWeapon: 'assassin_blades', skillSlot: 3 },
-      ];
-      rt.isOnlineCampaign = true;
-      equipWeapon(rt, p, 'tank_shield');
-    }
-    if (p.potions <= 0) {
-      p.potions = 2;
-    }
-    while (rt.enemies.length < 1) {
-      rt.enemies.push({
-        id: rt.nextUid++,
-        type: 'bouncer',
-        x: 400 + (Math.random() - 0.5) * 220,
-        y: 165,
-        size: 38,
-        speed: 0.75,
-        dx: 0.7,
-        dy: 0.5,
-        rotation: 0,
-        hp: 3,
-        maxHp: 3,
-        isElite: true,
-        hitFlashTimer: 0,
-      });
+    // Drill 7: Graduation / Free Sandbox
+    while (rt.enemies.length < 2) {
+      spawnTrainingDummy(rt, 240 + Math.random() * 320, 170 + Math.random() * 60);
     }
   }
 }
@@ -13935,30 +14463,57 @@ const STAGE_LABELS: Record<StageKey, string> = {
   invaderBoss: 'INVADER · DREAD WARDEN KRAX',
 };
 
-const TUTORIAL_STATIC_META: Record<number, { title: string; obj: string; total: number }> = {
+const TUTORIAL_STATIC_META: Record<
+  number,
+  { title: string; obj: string; hint: string; keyHint: string; total: number }
+> = {
   1: {
-    title: 'DRILL 1 · BLADE EXECUTION',
-    obj: 'Grab the glowing Blade Orb & slice 2 Training Dummies',
+    title: 'STEP 1 · MOVEMENT',
+    obj: 'Walk into both glowing green floor beacons.',
+    hint: 'Use movement keys or the mobile thumbstick to steer your hero around the room.',
+    keyHint: 'WASD / Arrows / Left Stick',
     total: 2,
   },
   2: {
-    title: 'DRILL 2 · CLEAN DODGE',
-    obj: 'Dodge 3 orb waves cleanly without taking a hit to Empower your Blade',
+    title: 'STEP 2 · DASH & DODGE',
+    obj: 'Press Dash right as blue orbs approach to dodge safely (3 times).',
+    hint: 'Dashing grants brief invulnerability! Staying close without getting hit builds Clean Dodges.',
+    keyHint: 'SPACE / Dash Button',
     total: 3,
   },
   3: {
-    title: 'DRILL 3 · CLASSES & CAMPAIGN WEAPONS',
-    obj: 'Switch Classes or Campaign Weapons below & press [E] / [Q] / [R] / [F]',
+    title: 'STEP 3 · PICK UP BLADE ORB',
+    obj: 'Grab your glowing Blade Orb FIRST, then slice 2 Training Dummies.',
+    hint: 'You cannot melee while unarmed! Walk into your Blade Orb to arm yourself, then run through enemies.',
+    keyHint: 'Walk to Blade Orb → Strike Dummy',
     total: 2,
   },
   4: {
-    title: 'DRILL 4 · 100 HP & DAMAGE TIERS',
-    obj: 'Light (12) / Heavy (24) / Railgun (36) · Grab Estus (+35 HP)',
-    total: 1,
+    title: 'STEP 4 · ACTIVE SKILLS',
+    obj: 'Cast 2 weapon or class skills against the dummies.',
+    hint: 'Every Hero Class & Weapon unlocks up to 4 skills. Try different classes & weapons below!',
+    keyHint: '[E] [Q] [R] [F] Skill Slots',
+    total: 2,
   },
   5: {
-    title: 'DRILL 5 · INVENTORY [I], DROP & ELITES',
-    obj: 'Press [I] to open Minecraft Inventory (Drop weapon / Learn Scrolls) & [C] for Flasks',
+    title: 'STEP 5 · CHESTS, COINS, LOOT & SOULS',
+    obj: 'Walk to the Chest, press [E] / Chest Button, then claim Loot inside.',
+    hint: 'Chests give Coins (Dungeon Shops) + Loot & Scrolls (Bag [I]). Loot converts into Souls when you Win or Extract!',
+    keyHint: '[E] Open Chest · [I] Open Bag',
+    total: 2,
+  },
+  6: {
+    title: 'STEP 6 · BOSS WEAKENED WINDOW',
+    obj: 'Dodge the boss attacks, then rush in when it turns cyan WEAKENED (2X DMG)!',
+    hint: 'Bosses resist heavy bursts while guarded, then expose a glowing WEAKENED window taking 2X Critical Damage!',
+    keyHint: 'Dodge Guarded → Punish Weakened',
+    total: 1,
+  },
+  7: {
+    title: 'STEP 7 · READY FOR THE DUNGEON!',
+    obj: 'Basics complete! Test any hero/weapon freely or jump into Campaign.',
+    hint: 'Use [C] Crimson Flask to heal during tough runs and spend Souls in the Main Menu Soul Armory.',
+    keyHint: '[C] Flask · [I] Bag · [E/Q/R/F] Skills',
     total: 1,
   },
 };
@@ -13993,7 +14548,21 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
       : 'YAMATA-ONI';
 
   let coopPrompt: string | null = null;
-  if (rt.isBossLevel && rt.bossType === 'invader' && rt.enemies.some((e) => e.bladeOnly)) {
+  if (rt.isTutorial) {
+    if (rt.tutorialStep === 3 && !rt.players[0]?.hasKnife) {
+      coopPrompt = 'STEP 3: WALK INTO YOUR GLOWING BLADE ORB TO ARM UP BEFORE STRIKING!';
+    } else if (rt.tutorialStep === 5) {
+      coopPrompt =
+        rt.tutorialChestStage === 0
+          ? 'CHESTS NEVER AUTO-OPEN: WALK UP & PRESS [E] (OR TAP CHEST BUTTON)!'
+          : 'CLAIM YOUR ASTRAL SHARD & SCROLL! LOOT BECOMES SOULS IN THE SOUL ARMORY!';
+    } else if (rt.tutorialStep === 6 && rt.isBossLevel) {
+      coopPrompt =
+        rt.boss.state === 'weakened'
+          ? 'BOSS WEAKENED! RUSH IN WITH YOUR BLADE & SKILLS FOR 2X CRITICAL DAMAGE!'
+          : 'BOSS IS GUARDED — DODGE THE ORBS UNTIL IT ENTERS THE CYAN WEAKENED STATE!';
+    }
+  } else if (rt.isBossLevel && rt.bossType === 'invader' && rt.enemies.some((e) => e.bladeOnly)) {
     coopPrompt = 'WARD ACTIVE! GRAB BLADE ORBS TO SLICE BOUNCERS — THEN UNLEASH SKILLS!';
   } else if (rt.isBossLevel && rt.bossType === 'eclipse' && rt.numPlayers >= 2) {
     if (rt.boss.state === 'weakened' && rt.eclipseMarkedBy) {
@@ -14041,13 +14610,23 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
   const tm = {
     title: tutBase.title,
     obj: tutBase.obj,
+    hint: tutBase.hint,
+    keyHint: tutBase.keyHint,
     prog:
       rt.tutorialStep === 1
-        ? Math.min(2, rt.kills)
+        ? rt.tutorialBeacons.filter((b) => b.reached).length
         : rt.tutorialStep === 2
-        ? Math.min(3, Math.max(0, rt.grazes - rt.tutorialGrazesStart))
+        ? Math.min(3, Math.max(rt.tutorialDashDodges, Math.max(0, rt.grazes - rt.tutorialGrazesStart)))
         : rt.tutorialStep === 3
+        ? Math.min(2, Math.max(0, rt.kills - rt.tutorialKillsStart))
+        : rt.tutorialStep === 4
         ? Math.min(2, rt.tutorialSkillUses)
+        : rt.tutorialStep === 5
+        ? Math.min(2, rt.tutorialChestStage)
+        : rt.tutorialStep === 6
+        ? rt.boss.health <= 0
+          ? 1
+          : 0
         : 1,
     total: tutBase.total,
   };
@@ -14056,15 +14635,19 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
     const px = pl.x + pl.size / 2;
     const py = pl.y + pl.size / 2;
     let nearbyChestId: number | null = null;
-    if (pl.state === 'alive') {
-      let bestDist = 72;
-      for (const ch of rt.chests) {
-        const d = Math.hypot(px - ch.x, py - ch.y);
-        if (d <= 72 && (!ch.opened || ch.entries?.some((e) => e.ownerId === pl.id && !e.claimed) || ch.entries?.some((e) => !e.claimed))) {
-          if (d < bestDist) {
-            bestDist = d;
-            nearbyChestId = ch.id;
-          }
+    if (pl.state === 'alive' && rt.chests.length > 0) {
+      let bestDistSq = 72 * 72;
+      for (let ci = 0; ci < rt.chests.length; ci++) {
+        const ch = rt.chests[ci];
+        const cdx = px - ch.x;
+        const cdy = py - ch.y;
+        const dSq = cdx * cdx + cdy * cdy;
+        if (
+          dSq <= bestDistSq &&
+          (!ch.opened || ch.entries?.some((e) => !e.claimed))
+        ) {
+          bestDistSq = dSq;
+          nearbyChestId = ch.id;
         }
       }
     }
@@ -14085,8 +14668,8 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
       isBot: pl.isBot,
       heroClass: pl.heroClass,
       weapon: pl.weapon,
-      scrollBag: pl.scrollBag.map((s) => ({ ...s })),
-      lootBag: pl.lootBag.map((l) => ({ ...l })),
+      scrollBag: pl.scrollBag.length > 0 ? pl.scrollBag.map((s) => ({ ...s })) : [],
+      lootBag: pl.lootBag.length > 0 ? pl.lootBag.map((l) => ({ ...l })) : [],
       recallRelics: pl.recallRelics || 0,
       skillLevels: skillLevelsCopy,
       nearbyChestId,
@@ -14196,7 +14779,7 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
         : `FLOOR ${rt.floorNumber} · ${(rt.floorGrid[rt.currentRoomKey]?.label || rt.roomKind.toUpperCase())}`
       : stageLabels[rt.stage],
     waveText: rt.isTutorial
-      ? `DRILL ${rt.tutorialStep}/5`
+      ? `DRILL ${rt.tutorialStep}/7`
       : rt.isTeamworkPractice
       ? 'TEAMWORK DRILL'
       : rt.isBossLevel
@@ -14285,6 +14868,9 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
     tutorialWeapon: rt.tutorialWeapon,
     tutorialTitle: tm.title,
     tutorialObjective: tm.obj,
+    tutorialHint: tm.hint,
+    tutorialKeyHint: tm.keyHint,
+    tutorialCompleted: rt.tutorialStep >= 7,
     tutorialProgress: tm.prog,
     tutorialTotal: tm.total,
     players: activePlayerHuds,

@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Store,
+  Swords,
   Wind,
   X,
 } from 'lucide-react';
@@ -665,6 +666,7 @@ export const MobileControls: React.FC<MobileControlsProps> = React.memo(({
 
     if (action === 'bag') {
       if (!customizing && (!isOnlineCampaign || !onOpenInventory)) return null;
+      const bagCap = MAX_INVENTORY_SLOTS;
       return (
         <button
           key={slotId}
@@ -686,7 +688,7 @@ export const MobileControls: React.FC<MobileControlsProps> = React.memo(({
         >
           <Briefcase className="w-4 h-4 text-amber-300 shrink-0" />
           <span className="tabular-nums">
-            {(p1.lootBag?.length || 0) + (p1.scrollBag?.length || 0)}/{MAX_INVENTORY_SLOTS}
+            {(p1.lootBag?.length || 0) + (p1.scrollBag?.length || 0)}/{bagCap}
           </span>
         </button>
       );
@@ -1259,24 +1261,26 @@ export const MobileControls: React.FC<MobileControlsProps> = React.memo(({
         }`}
         style={{ touchAction: 'none' }}
       >
-        {/* Top utility row: Interact/Chest/Shop + Bag + Flask */}
+        {/* Top utility row: Interact/Chest/Shop + Bag + Flask + Mount */}
         <div className={`flex items-center gap-2 ${layout.leftHanded ? 'flex-row-reverse' : ''}`}>
           {renderSlotButton(ALL_SLOT_IDS[0])}
           {renderSlotButton(ALL_SLOT_IDS[1])}
           {renderSlotButton(ALL_SLOT_IDS[2])}
+          {renderSlotButton(ALL_SLOT_IDS[3])}
         </div>
 
         {/* Middle Skills Row (S2, S3, S4) */}
         <div className={`flex items-center gap-2 ${layout.leftHanded ? 'flex-row-reverse' : ''}`}>
-          {renderSlotButton(ALL_SLOT_IDS[3])}
           {renderSlotButton(ALL_SLOT_IDS[4])}
           {renderSlotButton(ALL_SLOT_IDS[5])}
+          {renderSlotButton(ALL_SLOT_IDS[6])}
         </div>
 
-        {/* Bottom Primary Thumb Row: Skill 1 + Dash */}
-        <div className={`flex items-end gap-3 ${layout.leftHanded ? 'flex-row-reverse' : ''}`}>
-          {renderSlotButton(ALL_SLOT_IDS[6])}
+        {/* Bottom Primary Thumb Row: Basic Attack + Skill 1 + Dash */}
+        <div className={`flex items-end gap-2.5 ${layout.leftHanded ? 'flex-row-reverse' : ''}`}>
           {renderSlotButton(ALL_SLOT_IDS[7])}
+          {renderSlotButton(ALL_SLOT_IDS[8])}
+          {renderSlotButton(ALL_SLOT_IDS[9])}
         </div>
       </div>
     </>

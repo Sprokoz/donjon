@@ -527,6 +527,22 @@ export const TitleMenu: React.FC<TitleMenuProps> = ({
               </button>
             )}
 
+            {onOpenAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onOpenAdmin();
+                }}
+                className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-xs font-semibold text-amber-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                title="Admin Developer Console (Password Protected)"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-amber-300" />
+                <span>Admin</span>
+              </button>
+            )}
+
             {/* Clean More / Utilities Dropdown */}
             <div ref={moreMenuRef} className="relative">
               <button
@@ -1248,7 +1264,8 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
   const isOnlineCampaign = isOnline && isCampaignMode;
   const isPracticeMode = mode === 'teamwork_practice';
   const isBossRushMode = mode === 'boss_rush';
-  const isMultiOnline = isOnline && (isCampaignMode || isPracticeMode || isBossRushMode || isPvpMode);
+  const isMultiOnline =
+    isOnline && (isCampaignMode || isPracticeMode || isBossRushMode || isPvpMode);
   const usesWeaponLoadout = isCampaignMode || isPracticeMode || isPvpMode;
   const isOnlineConnected = onlineStatus === 'connected';
   const maxOnlineSlots = isMultiOnline ? 5 : 2;
@@ -1583,7 +1600,7 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                 >
                   {onlineRole === 'host'
                     ? isMultiOnline
-                      ? `Party ${connectedCount}/5 · ${DIFFICULTY_SETTINGS[difficulty].label}`
+                      ? `Party ${connectedCount}/${maxOnlineSlots} · ${DIFFICULTY_SETTINGS[difficulty].label}`
                       : isOnlineConnected
                       ? '2/2 Joined · Ready Check'
                       : onlineStatus === 'creating'
@@ -1817,7 +1834,9 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
 
                 <div
                   className={`grid gap-2.5 ${
-                    maxOnlineSlots >= 5
+                    maxOnlineSlots >= 7
+                      ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-7'
+                      : maxOnlineSlots >= 5
                       ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
                       : 'grid-cols-1 sm:grid-cols-2'
                   }`}
@@ -2389,7 +2408,7 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
             )}
           </div>
         ) : (
-          /* SOLO, 2P LOCAL, OR 1-5P ONLINE BOSS RUSH: Choose Weapon Class with ALL 4 Skills Unlocked! */
+          /* BOSS RUSH: Choose Weapon Class & Armor Coat (All 4 Skills Unlocked) */
           <div className={`grid gap-5 ${!isOnline && numPlayers === 2 ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
             {(isOnline ? [localPlayerId] : ([1, ...(numPlayers === 2 ? [2] : [])] as PlayerId[])).map((pid) => {
               const selectedColor = playerColors[pid] || COLOR_OPTIONS[Math.max(0, pid - 1)] || COLOR_OPTIONS[0];
@@ -2547,7 +2566,7 @@ export const HeroSetup: React.FC<HeroSetupProps> = ({
                     </div>
                   </div>
 
-                  {/* Ready Button for Local Online Player in Online Boss Rush */}
+                  {/* Ready Button for Local Online Player */}
                   {isOnline && localEditablePid === pid && (
                     <button
                       type="button"

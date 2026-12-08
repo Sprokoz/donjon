@@ -49,6 +49,7 @@ import {
   GateDir,
   getDifficultyLootMultiplier,
   getGateHallwayBounds,
+  getScrollUpgradeSummary,
   GroundLootDrop,
   HERO_CLASSES,
   HeroClassId,
@@ -75,6 +76,9 @@ import {
   PlayerProjectile,
   PvpHudState,
   PvpPlayerStanding,
+  RECALL_SHARDS_REQUIRED,
+  computeRecallYieldMultiplier,
+  normalizeRelicQualities,
   RelicDrop,
   RelicType,
   RoomKind,
@@ -159,6 +163,13 @@ export interface GameRuntime {
   lastKilledPos: { x: number; y: number } | null;
   finalVote: FinalVoteState | null;
   finalVoteResolveDelay: number;
+  recallCraftAnimTimer: number;
+  recallCraftInitiatorName: string | null;
+  recallCraftShardsUsed?: number;
+  recallChannelTimer: number;
+  recallChannelMax: number;
+  pendingRecallQuality?: number;
+  extractionLootMultiplier?: number;
   pingByPlayer: Record<number, number | null>;
   playerNames: Record<number, string>;
   playerColors: Record<number, string>;
@@ -308,6 +319,7 @@ const MAX_BOSS_PROJECTILES = 160;
 const MAX_SLASH_ARCS = 30;
 const MAX_ENERGY_WAVES = 24;
 const MAX_DEATH_EFFECTS = 44;
+const MAX_ZODIAC_STAMPS = 8;
 const MAX_COMIC_SLASHES = 12;
 const MAX_VOID_RIFTS = 12;
 const MAX_PLAYER_PROJECTILES = 88;
@@ -596,6 +608,8 @@ function createPlayer(
     scrollBag: [],
     lootBag: [],
     recallRelics: 0,
+    recallRelicQualities: [],
+    recallShards: 0,
     potions: usesWeapons ? 1 : 0,
     potionCooldownTimer: 0,
     swapCooldownTimer: 0,
@@ -989,6 +1003,13 @@ export function createInitialGameRuntime(params: {
     lastKilledPos: null,
     finalVote: null,
     finalVoteResolveDelay: 0,
+    recallCraftAnimTimer: 0,
+    recallCraftInitiatorName: null,
+    recallCraftShardsUsed: RECALL_SHARDS_REQUIRED,
+    recallChannelTimer: 0,
+    recallChannelMax: 2.4,
+    pendingRecallQuality: RECALL_SHARDS_REQUIRED,
+    extractionLootMultiplier: 1,
     pingByPlayer: { 1: 1 },
     playerNames: { ...(params.playerNames || {}) },
     playerColors: { ...params.playerColors },
@@ -1263,7 +1284,7 @@ function purgePartyLootIfCheated(rt: GameRuntime) {
   rt.players.forEach((pl) => {
     if (pl.lootBag.length > 0) pl.lootBag = [];
   });
-  rt.lootDrops = rt.lootDrops.filter((ld) => Boolean(ld.recallRelic));
+  rt.lootDrops = rt.lootDrops.filter((ld) => Boolean(ld.recallRelic || ld.recallShard));
   rt.chests.forEach((ch) => {
     if (ch.entries && ch.entries.length > 0) {
       ch.entries = ch.entries.filter((e) => e.kind !== 'loot');
@@ -1362,7 +1383,11 @@ export function adminUnlockAllSkillsAndLoot(rt: GameRuntime) {
     p.potions = 2;
     p.potionCooldownTimer = 0;
     p.coins += 5000;
-    p.recallRelics = Math.max(3, p.recallRelics || 0);
+    if (p.id === 1) {
+      p.recallRelics = Math.max(3, p.recallRelics || 0);
+      p.recallRelicQualities = normalizeRelicQualities(p.recallRelics, p.recallRelicQualities);
+      p.recallShards = Math.max(RECALL_SHARDS_REQUIRED, p.recallShards || 0);
+    }
     if (p.weapon === 'none') {
       equipWeapon(rt, p, fallbackWeapons[idx % fallbackWeapons.length]);
     }
@@ -3452,6 +3477,57 @@ function getOwnerSkillEffect(rt: GameRuntime, ownerId: PlayerId): SkillEffectId 
   return pl?.skillEffectId || rt.playerSkillEffects?.[ownerId] || null;
 }
 
+function pushZodiacStamp(
+  rt: GameRuntime,
+  x: number,
+  y: number,
+  radius: number,
+  color: string,
+  lifetime: number,
+  effectId: SkillEffectId,
+  dedupeDistSq = 0
+) {
+  let stampCount = 0;
+  let oldestStampIdx = -1;
+  for (let i = 0; i < rt.deathEffects.length; i++) {
+    const d = rt.deathEffects[i];
+    if (d.type !== 'zodiac_stamp') continue;
+    stampCount++;
+    if (oldestStampIdx === -1) oldestStampIdx = i;
+    if (
+      dedupeDistSq > 0 &&
+      d.effectId === effectId &&
+      d.lifetime > (d.maxLifetime || 0.45) * 0.55
+    ) {
+      const dx = d.x - x;
+      const dy = d.y - y;
+      if (dx * dx + dy * dy <= dedupeDistSq) {
+        d.lifetime = Math.max(d.lifetime, lifetime);
+        d.alpha = 1;
+        if (radius > (d.radius || 0)) d.radius = radius;
+        return;
+      }
+    }
+  }
+  if (stampCount >= MAX_ZODIAC_STAMPS && oldestStampIdx !== -1) {
+    rt.deathEffects.splice(oldestStampIdx, 1);
+  }
+  if (rt.deathEffects.length >= MAX_DEATH_EFFECTS) {
+    rt.deathEffects.shift();
+  }
+  rt.deathEffects.push({
+    type: 'zodiac_stamp',
+    x,
+    y,
+    radius,
+    alpha: 1,
+    color,
+    lifetime,
+    maxLifetime: lifetime,
+    effectId,
+  });
+}
+
 function trimFxArrays(rt: GameRuntime) {
   if (rt.dustParticles.length > MAX_PARTICLES) rt.dustParticles.splice(0, rt.dustParticles.length - MAX_PARTICLES);
   if (rt.slashArcs.length > MAX_SLASH_ARCS) rt.slashArcs.splice(0, rt.slashArcs.length - MAX_SLASH_ARCS);
@@ -3735,11 +3811,18 @@ export function equipWeapon(
       p.skillCooldowns[2] || 0,
       p.skillCooldowns[3] || 0,
     ];
+    let dropX = dropPos ? dropPos.x : p.x + p.size / 2;
+    let dropY = dropPos ? dropPos.y : p.y + p.size / 2;
+    const overlapChest = rt.chests.find((ch) => Math.hypot(ch.x - dropX, ch.y - dropY) < 30);
+    if (overlapChest) {
+      dropX = Math.max(70, Math.min(rt.arenaWidth - 70, overlapChest.x + (dropX >= overlapChest.x ? 42 : -42)));
+      dropY = Math.max(80, Math.min(rt.arenaHeight - 80, overlapChest.y + 32));
+    }
     rt.weaponDrops.push({
       id: rt.nextUid++,
       weaponId: oldId,
-      x: dropPos ? dropPos.x : p.x + p.size / 2,
-      y: dropPos ? dropPos.y : p.y + p.size / 2,
+      x: dropX,
+      y: dropY,
       size: 28,
       bob: 0,
       swapLockTimer: 0.85,
@@ -3832,11 +3915,18 @@ export function dropEquippedWeapon(rt: GameRuntime, p: Player) {
     p.skillCooldowns[3] || 0,
   ];
 
+  let dropX = Math.max(60, Math.min(rt.arenaWidth - 60, p.x + p.size / 2 + Math.cos(p.facingAngle) * 28));
+  let dropY = Math.max(70, Math.min(rt.arenaHeight - 70, p.y + p.size / 2 + Math.sin(p.facingAngle) * 28));
+  const overlapChest = rt.chests.find((ch) => Math.hypot(ch.x - dropX, ch.y - dropY) < 30);
+  if (overlapChest) {
+    dropX = Math.max(70, Math.min(rt.arenaWidth - 70, overlapChest.x + (dropX >= overlapChest.x ? 42 : -42)));
+    dropY = Math.max(80, Math.min(rt.arenaHeight - 80, overlapChest.y + 32));
+  }
   rt.weaponDrops.push({
     id: rt.nextUid++,
     weaponId: oldId,
-    x: Math.max(60, Math.min(rt.arenaWidth - 60, p.x + p.size / 2 + Math.cos(p.facingAngle) * 24)),
-    y: Math.max(70, Math.min(rt.arenaHeight - 70, p.y + p.size / 2 + Math.sin(p.facingAngle) * 24)),
+    x: dropX,
+    y: dropY,
     size: 28,
     bob: 0,
     swapLockTimer: 0.95,
@@ -3949,7 +4039,7 @@ export function useBagScroll(rt: GameRuntime, p: Player, scrollId: number): bool
     p.y - 18,
     newlyUnlocked
       ? `LEARNED ${wDef?.shortTag || ''} [${sk?.keyLabel || ''}]: ${sk?.name.toUpperCase() || 'SKILL'}!`
-      : `UPGRADED ${wDef?.shortTag || ''} [${sk?.keyLabel || ''}] -> LV.${upgradedLevel ?? 2} (+${Math.round(((upgradedLevel ?? 2) - 1) * 35)}% DMG)!`,
+      : `UPGRADED ${wDef?.shortTag || ''} [${sk?.keyLabel || ''}] -> LV.${upgradedLevel ?? 2} (${getScrollUpgradeSummary(item.targetWeapon, item.skillSlot, upgradedLevel ?? 2)})!`,
     wDef?.accent || '#c084fc',
     1.22
   );
@@ -4034,20 +4124,37 @@ export function dropBagLoot(rt: GameRuntime, p: Player, lootUid: number, dropAll
 }
 
 export function dropRecallRelic(rt: GameRuntime, p: Player): boolean {
-  if (p.state !== 'alive' || (p.recallRelics || 0) <= 0) return false;
-  p.recallRelics--;
+  if (p.id !== 1 || p.state !== 'alive' || (p.recallRelics || 0) <= 0) return false;
+  const qs = normalizeRelicQualities(p.recallRelics || 0, p.recallRelicQualities);
+  if (qs.length <= 0) return false;
+  let minIdx = 0;
+  for (let i = 1; i < qs.length; i++) {
+    if (qs[i] < qs[minIdx]) minIdx = i;
+  }
+  const droppedQuality = qs.splice(minIdx, 1)[0];
+  p.recallRelicQualities = qs;
+  p.recallRelics = qs.length;
   const dropX = Math.max(60, Math.min(rt.arenaWidth - 60, p.x + p.size / 2 + Math.cos(p.facingAngle) * 28));
   const dropY = Math.max(70, Math.min(rt.arenaHeight - 70, p.y + p.size / 2 + Math.sin(p.facingAngle) * 28));
   rt.lootDrops.push({
     id: rt.nextUid++,
     recallRelic: true,
+    relicQuality: droppedQuality,
     x: dropX,
     y: dropY,
     bob: 0,
     lockTimer: 0.95,
   });
   soundEngine.playUiClick();
-  addFloatingText(rt, p.x + p.size / 2, p.y - 16, 'DROPPED RECALL RELIC', '#22d3ee', 1.0);
+  const yieldPct = Math.round(computeRecallYieldMultiplier(droppedQuality) * 100);
+  addFloatingText(
+    rt,
+    p.x + p.size / 2,
+    p.y - 16,
+    droppedQuality < RECALL_SHARDS_REQUIRED ? `DROPPED UNSTABLE RELIC (${yieldPct}%)` : 'DROPPED RECALL RELIC',
+    droppedQuality < RECALL_SHARDS_REQUIRED ? '#f59e0b' : '#22d3ee',
+    1.0
+  );
   return true;
 }
 
@@ -4222,8 +4329,34 @@ export function claimChestEntry(
     return { ok: false, reason: 'scroll_bag_full' };
   }
 
+  if (entry.kind === 'recall_shard') {
+    if (p.id !== 1) {
+      addFloatingText(rt, p.x + p.size / 2, p.y - 18, 'HOST ONLY RELIC SHARD!', '#f43f5e', 1.1);
+      return { ok: false, reason: 'not_owner' };
+    }
+    p.recallShards = (p.recallShards || 0) + 1;
+    entry.claimed = true;
+    soundEngine.playPowerup();
+    addFloatingText(
+      rt,
+      p.x + p.size / 2,
+      p.y - 20,
+      `+1 RELIC SHARD (${p.recallShards}/${RECALL_SHARDS_REQUIRED})!`,
+      '#22d3ee',
+      1.18
+    );
+    return { ok: true };
+  }
+
   if (entry.kind === 'recall_relic') {
-    p.recallRelics = (p.recallRelics || 0) + 1;
+    if (p.id !== 1) {
+      addFloatingText(rt, p.x + p.size / 2, p.y - 18, 'HOST ONLY RECALL RELIC!', '#f43f5e', 1.1);
+      return { ok: false, reason: 'not_owner' };
+    }
+    const qs = normalizeRelicQualities(p.recallRelics || 0, p.recallRelicQualities);
+    qs.push(RECALL_SHARDS_REQUIRED);
+    p.recallRelicQualities = qs;
+    p.recallRelics = qs.length;
     entry.claimed = true;
     soundEngine.playBoonSelect();
     addFloatingText(rt, p.x + p.size / 2, p.y - 20, '+1 RECALL RELIC (EXTRACT VOTE [I])!', '#22d3ee', 1.18);
@@ -4253,19 +4386,121 @@ export function claimChestEntry(
   return { ok: false, reason: 'not_found' };
 }
 
+export function isActiveFightInProgress(rt: GameRuntime): boolean {
+  if (rt.isBossLevel) return true;
+  if (rt.enemies.length > 0) return true;
+  if (rt.isOnlineCampaign) {
+    const room = rt.floorGrid[rt.currentRoomKey];
+    if (room && (room.kind === 'combat' || room.kind === 'start') && !room.cleared) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function craftRecallRelic(rt: GameRuntime, p: Player): boolean {
+  if (!rt.isOnlineCampaign || rt.gameOver || rt.victory || (rt.recallChannelTimer || 0) > 0) return false;
+  if (p.id !== 1 || p.state !== 'alive') {
+    addFloatingText(rt, p.x + p.size / 2, p.y - 18, 'ONLY HOST CAN CRAFT RELIC!', '#f43f5e', 1.1);
+    return false;
+  }
+  const availableShards = Math.floor(p.recallShards || 0);
+  if (availableShards < 1) {
+    addFloatingText(
+      rt,
+      p.x + p.size / 2,
+      p.y - 18,
+      `NEED AT LEAST 1 SHARD (0/${RECALL_SHARDS_REQUIRED})!`,
+      '#94a3b8',
+      1.1
+    );
+    return false;
+  }
+  const usedShards = Math.min(RECALL_SHARDS_REQUIRED, availableShards);
+  const isUnstable = usedShards < RECALL_SHARDS_REQUIRED;
+  const yieldPct = Math.round(computeRecallYieldMultiplier(usedShards) * 100);
+  p.recallShards = Math.max(0, availableShards - usedShards);
+  const qs = normalizeRelicQualities(p.recallRelics || 0, p.recallRelicQualities);
+  qs.push(usedShards);
+  p.recallRelicQualities = qs;
+  p.recallRelics = qs.length;
+  rt.recallCraftAnimTimer = 2.6;
+  rt.recallCraftInitiatorName = p.name || 'HOST';
+  rt.recallCraftShardsUsed = usedShards;
+  soundEngine.playCoopResonance();
+  const primaryCol = isUnstable ? '#f59e0b' : '#22d3ee';
+  const secondaryCol = isUnstable ? '#fb7185' : '#fde047';
+  rt.players.forEach((pl) => {
+    if (pl.state === 'spectator') return;
+    const pcx = pl.x + pl.size / 2;
+    const pcy = pl.y + pl.size / 2;
+    rt.energyWaves.push({ x: pcx, y: pcy, radius: 14, maxRadius: 170, alpha: 0.96, speed: 340, color: primaryCol });
+    rt.energyWaves.push({ x: pcx, y: pcy, radius: 10, maxRadius: 120, alpha: 0.92, speed: 260, color: secondaryCol });
+    for (let k = 0; k < 14; k++) {
+      const a = (k / 14) * Math.PI * 2;
+      addParticle(rt, {
+        x: pcx,
+        y: pcy,
+        dx: Math.cos(a) * 140,
+        dy: Math.sin(a) * 140 - 30,
+        alpha: 1,
+        size: 3.5,
+        color: k % 2 === 0 ? primaryCol : secondaryCol,
+      });
+    }
+  });
+  showPhaseAnnounce(
+    rt,
+    isUnstable
+      ? `${(p.name || 'HOST').toUpperCase()} FORGED UNSTABLE RELIC (${usedShards}/${RECALL_SHARDS_REQUIRED} · ${yieldPct}% LOOT & SOULS)!`
+      : `${(p.name || 'HOST').toUpperCase()} FORGED A RECALL RELIC!`,
+    primaryCol,
+    3.0
+  );
+  return true;
+}
+
 export function initiateRecallVote(rt: GameRuntime, p: Player): boolean {
-  if (!rt.isOnlineCampaign || rt.gameOver || rt.victory || rt.finalVote?.active) return false;
-  if ((p.recallRelics || 0) <= 0) return false;
-  p.recallRelics--;
+  if (!rt.isOnlineCampaign || rt.gameOver || rt.victory || rt.finalVote?.active || (rt.recallChannelTimer || 0) > 0) {
+    return false;
+  }
+  if (p.id !== 1) {
+    addFloatingText(rt, p.x + p.size / 2, p.y - 20, 'ONLY HOST CAN RECALL PARTY!', '#f43f5e', 1.15);
+    return false;
+  }
+  if (isActiveFightInProgress(rt)) {
+    soundEngine.playUiClick();
+    addFloatingText(rt, p.x + p.size / 2, p.y - 22, 'CANNOT RECALL IN FIGHT!', '#f43f5e', 1.2);
+    showPhaseAnnounce(rt, 'CANNOT RECALL DURING ACTIVE FIGHT!', '#f43f5e', 2.2);
+    return false;
+  }
+  const qs = normalizeRelicQualities(p.recallRelics || 0, p.recallRelicQualities);
+  if (qs.length <= 0) return false;
+  let bestIdx = 0;
+  for (let i = 1; i < qs.length; i++) {
+    if (qs[i] > qs[bestIdx]) bestIdx = i;
+  }
+  const consumedQuality = qs.splice(bestIdx, 1)[0];
+  p.recallRelicQualities = qs;
+  p.recallRelics = qs.length;
+  const yieldMult = computeRecallYieldMultiplier(consumedQuality);
+  const yieldPct = Math.round(yieldMult * 100);
+  rt.pendingRecallQuality = consumedQuality;
   soundEngine.playCoopResonance();
   const activeParty = rt.players.filter((pl) => pl.state !== 'spectator' && !pl.isBot);
   if (activeParty.length <= 1) {
     rt.finalVote = null;
-    rt.extracted = true;
-    rt.victory = true;
-    soundEngine.stopMusic();
-    soundEngine.playVictory();
-    rt.pendingEvent = { type: 'VICTORY' };
+    rt.extractionLootMultiplier = yieldMult;
+    rt.recallChannelTimer = 2.4;
+    rt.recallChannelMax = 2.4;
+    showPhaseAnnounce(
+      rt,
+      yieldPct < 100
+        ? `UNSTABLE RECALL (${yieldPct}% LOOT & SOULS)!`
+        : 'RECALLING — RETURNING WITH LOOT!',
+      yieldPct < 100 ? '#f59e0b' : '#22d3ee',
+      2.6
+    );
     return true;
   }
   rt.finalVote = {
@@ -4275,9 +4510,17 @@ export function initiateRecallVote(rt: GameRuntime, p: Player): boolean {
     loopLevel: rt.loopLevel,
     voteKind: 'recall',
     initiatorName: p.name,
+    recallYieldPct: yieldPct,
   };
   rt.finalVoteResolveDelay = 0;
-  showPhaseAnnounce(rt, `${(p.name || `P${p.id}`).toUpperCase()} ACTIVATED A RECALL RELIC!`, '#22d3ee', 2.8);
+  showPhaseAnnounce(
+    rt,
+    yieldPct < 100
+      ? `${(p.name || `P${p.id}`).toUpperCase()} ACTIVATED UNSTABLE RELIC (${yieldPct}% LOOT & SOULS)!`
+      : `${(p.name || `P${p.id}`).toUpperCase()} ACTIVATED A RECALL RELIC!`,
+    yieldPct < 100 ? '#f59e0b' : '#22d3ee',
+    2.8
+  );
   return true;
 }
 
@@ -4535,18 +4778,18 @@ function populateChestEntries(rt: GameRuntime, ch: ChestDrop) {
     }
   }
 
-  // 2. Single-Chest Skill Scroll Roll (does NOT multiply by party count; assigned to individual random players)
+  // 2. Single-Chest Skill Scroll Roll (20% rarer; does NOT multiply by party count)
   const scrollChance =
     ch.rarity === 'mythical'
-      ? 0.88
+      ? 0.7
       : ch.rarity === 'legendary'
-      ? 0.68
+      ? 0.54
       : ch.rarity === 'epic'
-      ? 0.44
+      ? 0.35
       : ch.rewardKind === 'treasure'
-      ? 0.36
-      : 0.24;
-  if (ch.bonusScrollWeapon || Math.random() < scrollChance) {
+      ? 0.29
+      : 0.19;
+  if ((ch.bonusScrollWeapon && Math.random() < 0.8) || Math.random() < scrollChance) {
     const sOwner = shuffledParty[Math.floor(Math.random() * shuffledParty.length)];
     const pickedScroll =
       ch.bonusScrollWeapon && Math.random() < 0.55
@@ -4564,7 +4807,7 @@ function populateChestEntries(rt: GameRuntime, ch: ChestDrop) {
 
     // Occasional 2nd scroll in Epic+ chests for another player
     const secondScrollChance =
-      ch.rarity === 'mythical' ? 0.45 : ch.rarity === 'legendary' ? 0.28 : ch.rarity === 'epic' ? 0.14 : 0;
+      ch.rarity === 'mythical' ? 0.36 : ch.rarity === 'legendary' ? 0.22 : ch.rarity === 'epic' ? 0.11 : 0;
     if (Math.random() < secondScrollChance) {
       const sOwner2 = shuffledParty[(shuffledParty.indexOf(sOwner) + 1) % partyCount];
       const picked2 = pickScrollForPlayer(sOwner2, rt);
@@ -4634,26 +4877,28 @@ function populateChestEntries(rt: GameRuntime, ch: ChestDrop) {
     }
   }
 
-  // 4. Recall Relic (shared chest roll assigned to 1 random player)
-  const recallChance =
-    ch.rarity === 'mythical'
-      ? 0.78
-      : ch.rarity === 'legendary'
-      ? 0.52
-      : ch.rarity === 'epic'
-      ? 0.34
-      : ch.rewardKind === 'treasure'
-      ? 0.34
-      : 0.2;
-  if (Math.random() < recallChance) {
-    const rOwner = shuffledParty[Math.floor(Math.random() * partyCount)];
-    entries.push({
-      id: rt.nextUid++,
-      ownerId: rOwner.id,
-      ownerName: rOwner.name || `P${rOwner.id}`,
-      kind: 'recall_relic',
-      claimed: false,
-    });
+  // 4. Recall Relic Shards (rare, strictly Host-only — 10 shards craft 1 Recall Relic)
+  const hostPlayer = targetParty.find((pl) => pl.id === 1);
+  if (!isLootBlockedByCheats(rt) && hostPlayer) {
+    const shardChance =
+      ch.rarity === 'mythical'
+        ? 0.38
+        : ch.rarity === 'legendary'
+        ? 0.25
+        : ch.rarity === 'epic'
+        ? 0.15
+        : ch.rewardKind === 'treasure'
+        ? 0.14
+        : 0.08;
+    if (Math.random() < shardChance) {
+      entries.push({
+        id: rt.nextUid++,
+        ownerId: hostPlayer.id,
+        ownerName: hostPlayer.name || 'Host',
+        kind: 'recall_shard',
+        claimed: false,
+      });
+    }
   }
 
   // 5. Bonus Crimson Flask(s)
@@ -4703,7 +4948,7 @@ function spawnRoomChest(
       rarityCoinMult
   );
 
-  const scrollRollChance = rewardKind === 'treasure' ? 0.24 : 0.1;
+  const scrollRollChance = rewardKind === 'treasure' ? 0.19 : 0.08;
   const scrollPick = Math.random() < scrollRollChance ? pickSpecificScrollTarget(rt) : undefined;
   const weaponId = rewardKind === 'weapon' ? pickRandomWeaponId(rt, true) : undefined;
 
@@ -5577,7 +5822,7 @@ function enterDungeonGate(rt: GameRuntime, gate: DungeonGate) {
     rt.floorMapRev++;
     spawnRoomChest(rt, Math.round(rt.arenaWidth / 2 - 110), Math.round(rt.arenaHeight / 2), 'treasure');
     spawnRoomChest(rt, Math.round(rt.arenaWidth / 2 + 110), Math.round(rt.arenaHeight / 2), 'coins');
-    if (Math.random() < 0.25) {
+    if (Math.random() < 0.2) {
       const vaultScroll = pickSpecificScrollTarget(rt);
       spawnSkillScroll(
         rt,
@@ -6772,10 +7017,14 @@ function purgeEnemyEffectsInRadius(
 
     // === TANK SHIELD (WIDE FRONTLINE SHIELD + ALBION-STYLE VACUUM PULL + BASTION DOME) ===
     if (p.weapon === 'tank_shield') {
+      const tankSlotLv = Math.max(1, getSkillLevel(p, 'tank_shield', slot));
+      const lvBonus = Math.max(0, tankSlotLv - 1);
       if (slot === 1) {
         aimTankAtThreat(rt, p);
         soundEngine.playParry();
-        p.frontShieldTimer = 4.0;
+        const wallDur = 4.0 + lvBonus * 0.4;
+        const stunDur = 1.6 + lvBonus * 0.25;
+        p.frontShieldTimer = wallDur;
         p.hasShield = true;
         if (p.sealed) {
           p.sealed = false;
@@ -6787,7 +7036,7 @@ function purgeEnemyEffectsInRadius(
         const { purgedCount, cleansedCount } = purgeEnemyEffectsInRadius(rt, sx, sy, 155, 280);
         rt.enemies.forEach((e) => {
           if (!e.bladeOnly && Math.hypot(e.x + e.size / 2 - sx, e.y + e.size / 2 - sy) <= 165) {
-            e.stunTimer = Math.max(e.stunTimer || 0, 1.6);
+            e.stunTimer = Math.max(e.stunTimer || 0, stunDur);
           }
         });
         const total = purgedCount + cleansedCount;
@@ -6795,7 +7044,7 @@ function purgeEnemyEffectsInRadius(
           rt,
           cx,
           p.y - 18,
-          total > 0 ? `FRONTLINE AEGIS 4s (PURGED ${total})` : 'FRONTLINE AEGIS (280px SHIELD)!',
+          total > 0 ? `FRONTLINE AEGIS ${wallDur.toFixed(1)}s (PURGED ${total})` : `FRONTLINE AEGIS (${wallDur.toFixed(1)}s)!`,
           '#38bdf8',
           1.18
         );
@@ -6823,7 +7072,8 @@ function purgeEnemyEffectsInRadius(
         addFloatingText(rt, cx, p.y - 22, 'MOBILE VORTEX! (0.8s)', '#38bdf8', 1.15);
       } else if (slot === 3) {
         soundEngine.playShockwave();
-        p.fortifyTimer = 4.5;
+        const domeDur = 4.5 + lvBonus * 0.45;
+        p.fortifyTimer = domeDur;
         p.hasShield = true;
         rt.screenShake = Math.max(rt.screenShake, 14);
         rt.energyWaves.push({ x: cx, y: cy, radius: 14, maxRadius: 290, alpha: 0.96, speed: 640, color: fxCol('#22d3ee'), effectId: fxId });
@@ -6834,8 +7084,8 @@ function purgeEnemyEffectsInRadius(
           x: cx,
           y: cy,
           radius: 280,
-          timer: 4.5,
-          maxTimer: 4.5,
+          timer: domeDur,
+          maxTimer: domeDur,
           tickTimer: 0.5,
           color: fxCol('#22d3ee'),
           effectId: fxId,
@@ -6846,7 +7096,7 @@ function purgeEnemyEffectsInRadius(
         for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
           const e = rt.enemies[ei];
           if (e && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 280) {
-            if (!e.bladeOnly) e.stunTimer = Math.max(e.stunTimer || 0, 2.4);
+            if (!e.bladeOnly) e.stunTimer = Math.max(e.stunTimer || 0, 2.4 + lvBonus * 0.25);
             damageEnemy(rt, ei, p.id, domeDmg, Math.PI / 2, fxCol('#22d3ee'));
           }
         }
@@ -6865,6 +7115,8 @@ function purgeEnemyEffectsInRadius(
         addFloatingText(rt, cx, p.y - 20, total > 0 ? `BASTION DOME! (PURGED ${total})` : 'BASTION DOME!', '#22d3ee', 1.18);
       } else {
         soundEngine.playShockwave();
+        const sancDur = 5.0 + lvBonus * 0.5;
+        const colStun = 3.8 + lvBonus * 0.35;
         rt.screenShake = Math.max(rt.screenShake, 24);
         rt.energyWaves.push({ x: cx, y: cy, radius: 22, maxRadius: 400, alpha: 0.98, speed: 700, color: fxCol('#38bdf8'), effectId: fxId });
         rt.energyWaves.push({ x: cx, y: cy, radius: 14, maxRadius: 320, alpha: 0.9, speed: 560, color: '#ffffff', effectId: fxId });
@@ -6875,8 +7127,8 @@ function purgeEnemyEffectsInRadius(
           x: cx,
           y: cy,
           radius: 345,
-          timer: 5.0,
-          maxTimer: 5.0,
+          timer: sancDur,
+          maxTimer: sancDur,
           tickTimer: 0.5,
           color: fxCol('#38bdf8'),
           effectId: fxId,
@@ -6887,7 +7139,7 @@ function purgeEnemyEffectsInRadius(
         for (let ei = rt.enemies.length - 1; ei >= 0; ei--) {
           const e = rt.enemies[ei];
           if (e && Math.hypot(e.x + e.size / 2 - cx, e.y + e.size / 2 - cy) <= 400) {
-            if (!e.bladeOnly) e.stunTimer = 3.8;
+            if (!e.bladeOnly) e.stunTimer = colStun;
             damageEnemy(rt, ei, p.id, colDmg, Math.PI / 2, fxCol('#38bdf8'));
           }
         }
@@ -8023,29 +8275,47 @@ function updatePlayer(
       interacted = true;
     }
 
-    if (!interacted && rt.isOnlineCampaign && rt.chests.length > 0) {
-      const nearChest = rt.chests.find((ch) => Math.hypot(ch.x - pcx, ch.y - pcy) <= 58);
-      if (nearChest) {
-        if (!nearChest.opened) {
-          nearChest.opened = true;
-          nearChest.openAnim = 0;
-          nearChest.lootSpawned = false;
-          soundEngine.playUiClick();
-        }
-        interacted = true;
-      }
-    }
+    const nearChest =
+      rt.isOnlineCampaign && rt.chests.length > 0
+        ? rt.chests.reduce<{ chest: ChestDrop; dist: number } | null>((best, ch) => {
+            const d = Math.hypot(ch.x - pcx, ch.y - pcy);
+            if (d <= 58 && (!best || d < best.dist)) return { chest: ch, dist: d };
+            return best;
+          }, null)
+        : null;
 
-    if (!interacted && rt.isOnlineCampaign && rt.weaponDrops.length > 0) {
-      const dropIdx = rt.weaponDrops.findIndex(
-        (w) => w.swapLockTimer <= 0 && Math.hypot(w.x - pcx, w.y - pcy) <= 44
-      );
-      if (dropIdx !== -1) {
-        const drop = rt.weaponDrops[dropIdx];
-        rt.weaponDrops.splice(dropIdx, 1);
-        equipWeapon(rt, p, drop.weaponId, { x: drop.x, y: drop.y });
-        interacted = true;
+    const nearDrop =
+      rt.isOnlineCampaign && rt.weaponDrops.length > 0
+        ? rt.weaponDrops.reduce<{ idx: number; drop: WeaponDrop; dist: number } | null>((best, w, idx) => {
+            if (w.swapLockTimer > 0) return best;
+            const d = Math.hypot(w.x - pcx, w.y - pcy);
+            if (d <= 48 && (!best || d < best.dist)) return { idx, drop: w, dist: d };
+            return best;
+          }, null)
+        : null;
+
+    // Prioritize weapon pickup/swap when standing directly over a drop under/near a chest or closer to the drop
+    const pickWeaponFirst =
+      !interacted &&
+      nearDrop !== null &&
+      (!nearChest ||
+        p.weapon === 'none' ||
+        nearDrop.dist <= 36 ||
+        nearDrop.dist <= nearChest.dist + 8 ||
+        nearChest.chest.opened);
+
+    if (pickWeaponFirst && nearDrop) {
+      rt.weaponDrops.splice(nearDrop.idx, 1);
+      equipWeapon(rt, p, nearDrop.drop.weaponId, { x: nearDrop.drop.x, y: nearDrop.drop.y });
+      interacted = true;
+    } else if (!interacted && nearChest) {
+      if (!nearChest.chest.opened) {
+        nearChest.chest.opened = true;
+        nearChest.chest.openAnim = 0;
+        nearChest.chest.lootSpawned = false;
+        soundEngine.playUiClick();
       }
+      interacted = true;
     }
 
     if (!interacted && p.skillCooldowns[0] <= 0) {
@@ -8459,17 +8729,16 @@ function handleBossHit(
   }
   addSlashArc(rt, cx, cy, player.facingAngle, isWeakened ? '#22d3ee' : player.color, crossDetonated ? 84 : isWeakened ? 68 : 54, player.skillEffectId);
   if (isWeakened && player.skillEffectId?.startsWith('zodiac_')) {
-    rt.deathEffects.push({
-      type: 'zodiac_stamp',
-      x: cx,
-      y: cy,
-      radius: crossDetonated ? 82 : 66,
-      alpha: 1,
-      color: resolveFxColor(rt, player.skillEffectId, '#22d3ee'),
-      lifetime: 0.45,
-      maxLifetime: 0.45,
-      effectId: player.skillEffectId,
-    });
+    pushZodiacStamp(
+      rt,
+      cx,
+      cy,
+      crossDetonated ? 82 : 66,
+      resolveFxColor(rt, player.skillEffectId, '#22d3ee'),
+      0.45,
+      player.skillEffectId,
+      20 * 20
+    );
   }
 
   const bossAccent =
@@ -11166,7 +11435,7 @@ function spawnInvaderBouncers(rt: GameRuntime, isP2: boolean) {
   const cx = b.x + b.size / 2;
   const cy = b.y + b.size / 2;
   const activeCnt = Math.max(1, rt.players.filter((pl) => pl.state === 'alive').length);
-  const targetCount = Math.min(6, (isP2 ? 5 : 4) + (activeCnt >= 3 ? 1 : 0));
+  const targetCount = Math.min(5, (isP2 ? 4 : 3) + (activeCnt >= 4 ? 1 : 0));
   const currentBladeOnly = rt.enemies.filter((e) => e.bladeOnly).length;
   const toSpawn = Math.max(0, targetCount - currentBladeOnly);
   const { spd: diffSpd } = getDiffScale(rt);
@@ -11176,7 +11445,7 @@ function spawnInvaderBouncers(rt: GameRuntime, isP2: boolean) {
     const sx = Math.max(40, Math.min(rt.arenaWidth - 78, cx + Math.cos(ang) * spawnDist - 18));
     const sy = Math.max(40, Math.min(rt.arenaHeight - 78, cy + Math.sin(ang) * spawnDist - 18));
     const moveAng = ang + Math.PI * 0.35 + (Math.random() - 0.5) * 0.4;
-    const moveSpd = (isP2 ? 3.85 : 3.1) * Math.min(1.35, diffSpd);
+    const moveSpd = (isP2 ? 3.25 : 2.65) * Math.min(1.25, diffSpd);
     rt.enemies.push({
       id: rt.nextUid++,
       type: 'bouncer',
@@ -11343,22 +11612,22 @@ function updateInvaderBoss(rt: GameRuntime, dt: number) {
           const dist = Math.hypot(pl.x + pl.size / 2 - h.targetX, pl.y + pl.size / 2 - h.targetY);
           const hittable = !pl.dashImmune && pl.cloakTimer <= 0 && !pl.invulnerable && pl.postDashInvulnerability <= 0 && pl.invulnFrames <= 0;
           if (hittable && dist <= h.slamRadius) {
-            damagePlayer(rt, pl, isP2 ? 36 : 26);
+            damagePlayer(rt, pl, isP2 ? 28 : 20);
           }
         });
-        const burstCount = isP2 ? 14 : 10;
+        const burstCount = isP2 ? 10 : 7;
         for (let k = 0; k < burstCount; k++) {
           const ba = (k / burstCount) * Math.PI * 2 + hIdx * 0.22;
           pushBossProj(rt, {
             uid: rt.nextUid++,
             x: h.targetX,
             y: h.targetY,
-            dx: Math.cos(ba) * (isP2 ? 5.2 : 4.2) * diffSpd,
-            dy: Math.sin(ba) * (isP2 ? 5.2 : 4.2) * diffSpd,
+            dx: Math.cos(ba) * (isP2 ? 4.6 : 3.7) * diffSpd,
+            dy: Math.sin(ba) * (isP2 ? 4.6 : 3.7) * diffSpd,
             size: 14,
             speed: 1,
             color: isP2 ? '#fb923c' : '#f43f5e',
-            damage: 17,
+            damage: 14,
             shape: 'ember',
           });
         }
@@ -11476,7 +11745,7 @@ function updateInvaderBoss(rt: GameRuntime, dt: number) {
       b.x = Math.max(120, Math.min(rt.arenaWidth - b.size - 120, b.x));
 
       if (b.attackPattern === 'hand_slam' || b.attackPattern === 'warden_cataclysm') {
-        const slamIv = isP2 ? 0.92 : 1.1;
+        const slamIv = isP2 ? 1.05 : 1.25;
         if (Math.floor(b.attackTimer / slamIv) > Math.floor((b.attackTimer - dt) / slamIv)) {
           const idleHands = rt.invaderHands.filter((h) => h.state === 'idle');
           const handsToLaunch = isP2 ? idleHands : idleHands.slice(0, 1);
@@ -11485,13 +11754,13 @@ function updateInvaderBoss(rt: GameRuntime, dt: number) {
             const tp = targets[idx % Math.max(1, targets.length)] || rt.players[0];
             h.startX = h.x;
             h.startY = h.y;
-            const leadX = (tp.vx || 0) * 18;
-            const leadY = (tp.vy || 0) * 18;
+            const leadX = (tp.vx || 0) * 14;
+            const leadY = (tp.vy || 0) * 14;
             h.targetX = Math.max(70, Math.min(rt.arenaWidth - 70, tp.x + tp.size / 2 + leadX + (idx === 1 ? 48 : 0)));
             h.targetY = Math.max(90, Math.min(rt.arenaHeight - 70, tp.y + tp.size / 2 + leadY));
-            h.maxTimer = isP2 ? 0.6 : 0.78;
+            h.maxTimer = isP2 ? 0.76 : 0.96;
             h.timer = h.maxTimer;
-            h.slamRadius = isP2 ? 114 : 96;
+            h.slamRadius = isP2 ? 104 : 88;
             h.state = 'telegraph';
           });
         }
@@ -11499,23 +11768,23 @@ function updateInvaderBoss(rt: GameRuntime, dt: number) {
 
       if (b.attackPattern === 'eye_laser' || b.attackPattern === 'warden_cataclysm') {
         rt.invaderEyeCharge = 0.65 + Math.sin(b.animationTimer * 18) * 0.35;
-        const laserIv = isP2 ? 0.72 : 0.92;
+        const laserIv = isP2 ? 0.85 : 1.08;
         if (Math.floor(b.attackTimer / laserIv) > Math.floor((b.attackTimer - dt) / laserIv)) {
-          spawnRailgunTelegraphs(rt, cx, cy, isP2 ? 5 : 3, isP2 ? 0.72 : 0.88);
-          const fanCount = isP2 ? 11 : 7;
+          spawnRailgunTelegraphs(rt, cx, cy, isP2 ? 4 : 3, isP2 ? 0.8 : 0.95);
+          const fanCount = isP2 ? 9 : 6;
           for (let fi = 0; fi < fanCount; fi++) {
-            const spread = (fi - (fanCount - 1) / 2) * 0.13;
+            const spread = (fi - (fanCount - 1) / 2) * 0.14;
             const fa = rt.invaderEyeAngle + spread;
             pushBossProj(rt, {
               uid: rt.nextUid++,
               x: cx,
               y: cy,
-              dx: Math.cos(fa) * (isP2 ? 6.1 : 5.4) * diffSpd,
-              dy: Math.sin(fa) * (isP2 ? 6.1 : 5.4) * diffSpd,
+              dx: Math.cos(fa) * (isP2 ? 5.4 : 4.7) * diffSpd,
+              dy: Math.sin(fa) * (isP2 ? 5.4 : 4.7) * diffSpd,
               size: 13,
               speed: 1,
               color: isP2 ? '#fbbf24' : '#f43f5e',
-              damage: 17,
+              damage: 14,
               shape: 'shard',
             });
           }
@@ -11525,21 +11794,21 @@ function updateInvaderBoss(rt: GameRuntime, dt: number) {
 
       if (b.attackPattern === 'optic_sweep') {
         rt.invaderEyeCharge = 0.92;
-        rt.invaderEyeAngle += dt * (isP2 ? 1.45 : 1.05);
-        const sweepIv = isP2 ? 0.18 : 0.24;
+        rt.invaderEyeAngle += dt * (isP2 ? 1.15 : 0.85);
+        const sweepIv = isP2 ? 0.22 : 0.28;
         if (Math.floor(b.attackTimer / sweepIv) > Math.floor((b.attackTimer - dt) / sweepIv)) {
           for (let lane = -1; lane <= 1; lane++) {
-            const la = rt.invaderEyeAngle + lane * 0.22;
+            const la = rt.invaderEyeAngle + lane * 0.24;
             pushBossProj(rt, {
               uid: rt.nextUid++,
               x: cx + Math.cos(la) * 28,
               y: cy + Math.sin(la) * 28,
-              dx: Math.cos(la) * (isP2 ? 6.6 : 5.8) * diffSpd,
-              dy: Math.sin(la) * (isP2 ? 6.6 : 5.8) * diffSpd,
+              dx: Math.cos(la) * (isP2 ? 5.8 : 5.0) * diffSpd,
+              dy: Math.sin(la) * (isP2 ? 5.8 : 5.0) * diffSpd,
               size: 13,
               speed: 1,
               color: lane === 0 ? '#fef08a' : '#f43f5e',
-              damage: 16,
+              damage: 14,
               shape: 'shard',
             });
           }
@@ -11908,17 +12177,7 @@ function damageEnemy(
   soundEngine.playSlash(comboVal);
   addSlashArc(rt, ecx, ecy, fxAngle, fxColor, 42, ownerFx);
   if (ownerFx?.startsWith('zodiac_')) {
-    rt.deathEffects.push({
-      type: 'zodiac_stamp',
-      x: ecx,
-      y: ecy,
-      radius: e.isElite ? 44 : 30,
-      alpha: 1,
-      color: fxColor,
-      lifetime: 0.45,
-      maxLifetime: 0.45,
-      effectId: ownerFx,
-    });
+    pushZodiacStamp(rt, ecx, ecy, e.isElite ? 44 : 30, fxColor, 0.45, ownerFx, 36 * 36);
   }
   addFloatingText(
     rt,
@@ -11967,7 +12226,7 @@ function damageEnemy(
       killer.potions = Math.min(2, killer.potions + 1);
     }
     addFloatingText(rt, ecx, ecy - 22, `ELITE LOOT: +${perPlayer}g & +1 FLASK!`, '#fbbf24', 1.2);
-    if (Math.random() < 0.08) {
+    if (Math.random() < 0.064) {
       spawnSkillScroll(rt, ecx, ecy);
     }
   }
@@ -11995,6 +12254,64 @@ export function stepGame(
   if (rt.pendingEvent) return;
   const dt = Math.max(0, Math.min(Number.isFinite(rawDt) ? rawDt : 0.016, 0.05));
 
+  if (rt.recallCraftAnimTimer > 0) {
+    rt.recallCraftAnimTimer = Math.max(0, rt.recallCraftAnimTimer - dt);
+    if (rt.recallCraftAnimTimer <= 0) {
+      rt.recallCraftInitiatorName = null;
+      rt.recallCraftShardsUsed = RECALL_SHARDS_REQUIRED;
+    }
+  }
+
+  // Whole-party Recall Extraction channel animation
+  if (rt.recallChannelTimer > 0) {
+    rt.recallChannelTimer = Math.max(0, rt.recallChannelTimer - dt);
+    rt.players.forEach((pl) => {
+      if (pl.state === 'spectator') return;
+      pl.invulnerable = true;
+      pl.vx = 0;
+      pl.vy = 0;
+      if (Math.random() < 0.35) {
+        const a = Math.random() * Math.PI * 2;
+        addParticle(rt, {
+          x: pl.x + pl.size / 2 + Math.cos(a) * 22,
+          y: pl.y + pl.size / 2 + Math.sin(a) * 22,
+          dx: Math.cos(a) * 18,
+          dy: -55 - Math.random() * 65,
+          alpha: 0.95,
+          size: 3,
+          color: Math.random() < 0.5 ? '#22d3ee' : '#fde047',
+        });
+      }
+    });
+    updateCamera(rt, dt);
+    for (let i = rt.energyWaves.length - 1; i >= 0; i--) {
+      const ew = rt.energyWaves[i];
+      ew.radius += ew.speed * dt;
+      ew.alpha = Math.max(0, 1 - ew.radius / Math.max(1, ew.maxRadius));
+      if (ew.radius >= ew.maxRadius) rt.energyWaves.splice(i, 1);
+    }
+    for (let i = rt.dustParticles.length - 1; i >= 0; i--) {
+      const pt = rt.dustParticles[i];
+      pt.x += pt.dx * dt;
+      pt.y += pt.dy * dt;
+      pt.alpha -= dt * 1.6;
+      if (pt.alpha <= 0) rt.dustParticles.splice(i, 1);
+    }
+    if (rt.phaseAnnounceTimer > 0) {
+      rt.phaseAnnounceTimer -= dt;
+      if (rt.phaseAnnounceTimer <= 0) rt.phaseAnnounce = null;
+    }
+    if (rt.recallChannelTimer <= 0) {
+      rt.finalVote = null;
+      rt.extracted = true;
+      rt.victory = true;
+      soundEngine.stopMusic();
+      soundEngine.playVictory();
+      rt.pendingEvent = { type: 'VICTORY' };
+    }
+    return;
+  }
+
   // Post-Eclipse / Recall Relic Extraction Vote handling in Online Campaign
   if (rt.finalVote && rt.finalVote.active) {
     rt.finalVote.timer = Math.max(0, rt.finalVote.timer - dt);
@@ -12014,14 +12331,39 @@ export function stepGame(
       });
       if (rt.finalVote.voteKind === 'recall') {
         if (endCount > deeperCount) {
+          const quality = rt.pendingRecallQuality ?? RECALL_SHARDS_REQUIRED;
+          const mult = computeRecallYieldMultiplier(quality);
+          const yieldPct = Math.round(mult * 100);
+          rt.extractionLootMultiplier = mult;
           rt.finalVote = null;
-          rt.extracted = true;
-          rt.victory = true;
-          soundEngine.stopMusic();
-          soundEngine.playVictory();
-          rt.pendingEvent = { type: 'VICTORY' };
+          rt.recallChannelTimer = 2.4;
+          rt.recallChannelMax = 2.4;
+          soundEngine.playCoopResonance();
+          rt.players.forEach((pl) => {
+            if (pl.state === 'spectator') return;
+            pl.invulnerable = true;
+            rt.energyWaves.push({
+              x: pl.x + pl.size / 2,
+              y: pl.y + pl.size / 2,
+              radius: 14,
+              maxRadius: 185,
+              alpha: 0.96,
+              speed: 320,
+              color: yieldPct < 100 ? '#f59e0b' : '#22d3ee',
+            });
+          });
+          showPhaseAnnounce(
+            rt,
+            yieldPct < 100
+              ? `UNSTABLE RECALL (${yieldPct}% LOOT & SOULS)!`
+              : 'RECALLING PARTY — RETURNING WITH LOOT!',
+            yieldPct < 100 ? '#f59e0b' : '#22d3ee',
+            2.6
+          );
         } else {
           rt.finalVote = null;
+          rt.pendingRecallQuality = RECALL_SHARDS_REQUIRED;
+          rt.extractionLootMultiplier = 1;
           showPhaseAnnounce(rt, 'RECALL VOTE DECLINED — PRESS ON!', '#38bdf8', 2.4);
         }
       } else if (deeperCount > endCount) {
@@ -12659,17 +13001,16 @@ export function stepGame(
             (pp.kind === 'ranger_arrow' || pp.kind === 'sniper_arrow') &&
             pp.effectId?.startsWith('zodiac_')
           ) {
-            rt.deathEffects.push({
-              type: 'zodiac_stamp',
-              x: pp.x,
-              y: pp.y,
-              radius: pp.kind === 'sniper_arrow' ? 38 : 22,
-              alpha: 1,
-              color: pp.color,
-              lifetime: 0.42,
-              maxLifetime: 0.42,
-              effectId: pp.effectId,
-            });
+            pushZodiacStamp(
+              rt,
+              pp.x,
+              pp.y,
+              pp.kind === 'sniper_arrow' ? 38 : 22,
+              pp.color,
+              0.42,
+              pp.effectId,
+              pp.kind === 'sniper_arrow' ? 28 * 28 : 44 * 44
+            );
           }
           pp.pierce--;
           if (pp.pierce <= 0) break;
@@ -12785,17 +13126,16 @@ export function stepGame(
             pp.kind === 'shadow_kunai'
           );
           if (isBowShot && pp.effectId?.startsWith('zodiac_')) {
-            rt.deathEffects.push({
-              type: 'zodiac_stamp',
-              x: pp.x,
-              y: pp.y,
-              radius: pp.kind === 'sniper_arrow' ? 44 : 26,
-              alpha: 1,
-              color: pp.color,
-              lifetime: 0.45,
-              maxLifetime: 0.45,
-              effectId: pp.effectId,
-            });
+            pushZodiacStamp(
+              rt,
+              pp.x,
+              pp.y,
+              pp.kind === 'sniper_arrow' ? 44 : 26,
+              pp.color,
+              0.45,
+              pp.effectId,
+              pp.kind === 'sniper_arrow' ? 28 * 28 : 48 * 48
+            );
           }
           registerBossInterrupt(
             rt,
@@ -13700,6 +14040,7 @@ export function stepGame(
       for (let pi = 0; pi < rt.players.length; pi++) {
         const pl = rt.players[pi];
         if (pl.state !== 'alive') continue;
+        if ((ld.recallRelic || ld.recallShard) && pl.id !== 1) continue;
         const ldx = pl.x + pl.size * 0.5 - ld.x;
         const ldy = pl.y + pl.size * 0.5 - ld.y;
         if (ldx * ldx + ldy * ldy > 40 * 40) continue;
@@ -13708,11 +14049,36 @@ export function stepGame(
         break;
       }
       if (picker) {
-        if (ld.recallRelic) {
+        if (ld.recallShard) {
+          const cnt = Math.max(1, ld.shardCount || 1);
           rt.lootDrops.splice(li, 1);
           soundEngine.playPowerup();
-          picker.recallRelics = (picker.recallRelics || 0) + 1;
-          addFloatingText(rt, ld.x, ld.y - 18, '+1 RECALL RELIC!', '#22d3ee', 1.15);
+          picker.recallShards = (picker.recallShards || 0) + cnt;
+          addFloatingText(
+            rt,
+            ld.x,
+            ld.y - 18,
+            `+${cnt} RELIC SHARD (${picker.recallShards}/${RECALL_SHARDS_REQUIRED})`,
+            '#22d3ee',
+            1.15
+          );
+        } else if (ld.recallRelic) {
+          const pickedQ = Math.max(1, Math.min(RECALL_SHARDS_REQUIRED, Math.round(ld.relicQuality ?? RECALL_SHARDS_REQUIRED)));
+          rt.lootDrops.splice(li, 1);
+          soundEngine.playPowerup();
+          const qs = normalizeRelicQualities(picker.recallRelics || 0, picker.recallRelicQualities);
+          qs.push(pickedQ);
+          picker.recallRelicQualities = qs;
+          picker.recallRelics = qs.length;
+          const yieldPct = Math.round(computeRecallYieldMultiplier(pickedQ) * 100);
+          addFloatingText(
+            rt,
+            ld.x,
+            ld.y - 18,
+            pickedQ < RECALL_SHARDS_REQUIRED ? `+1 UNSTABLE RELIC (${yieldPct}%)!` : '+1 RECALL RELIC!',
+            pickedQ < RECALL_SHARDS_REQUIRED ? '#f59e0b' : '#22d3ee',
+            1.15
+          );
         } else if (isLootBlockedByCheats(rt)) {
           rt.lootDrops.splice(li, 1);
           addFloatingText(rt, ld.x, ld.y - 18, 'CHEATS ACTIVE · NO LOOT!', '#f43f5e', 1.05);
@@ -14117,13 +14483,15 @@ export function stepGame(
           ttl: 0.7,
         });
         spawnRoomChest(rt, cx - 50, cy, 'treasure');
-        spawnSkillScroll(rt, cx + 50, cy, undefined, undefined, {
-          popFromX: cx,
-          popFromY: cy,
-          popDuration: 0.55,
-          popArcHeight: 44,
-          lockTimer: 0.55,
-        });
+        if (Math.random() < 0.8) {
+          spawnSkillScroll(rt, cx + 50, cy, undefined, undefined, {
+            popFromX: cx,
+            popFromY: cy,
+            popDuration: 0.55,
+            popArcHeight: 44,
+            lockTimer: 0.55,
+          });
+        }
         const room = rt.floorGrid[rt.currentRoomKey];
         if (room) {
           room.cleared = true;
@@ -14186,13 +14554,15 @@ export function stepGame(
           ttl: 0.7,
         });
         spawnRoomChest(rt, cx - 55, cy, 'weapon');
-        spawnSkillScroll(rt, cx + 55, cy, undefined, undefined, {
-          popFromX: cx,
-          popFromY: cy,
-          popDuration: 0.58,
-          popArcHeight: 46,
-          lockTimer: 0.58,
-        });
+        if (Math.random() < 0.8) {
+          spawnSkillScroll(rt, cx + 55, cy, undefined, undefined, {
+            popFromX: cx,
+            popFromY: cy,
+            popDuration: 0.58,
+            popArcHeight: 46,
+            lockTimer: 0.58,
+          });
+        }
         const room = rt.floorGrid[rt.currentRoomKey];
         if (room) {
           room.cleared = true;
@@ -14671,6 +15041,8 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
       scrollBag: pl.scrollBag.length > 0 ? pl.scrollBag.map((s) => ({ ...s })) : [],
       lootBag: pl.lootBag.length > 0 ? pl.lootBag.map((l) => ({ ...l })) : [],
       recallRelics: pl.recallRelics || 0,
+      recallRelicQualities: normalizeRelicQualities(pl.recallRelics || 0, pl.recallRelicQualities),
+      recallShards: pl.recallShards || 0,
       skillLevels: skillLevelsCopy,
       nearbyChestId,
       potions: pl.potions,
@@ -14809,9 +15181,17 @@ export function extractHudSnapshot(rt: GameRuntime): HudSnapshot {
           loopLevel: rt.finalVote.loopLevel,
           voteKind: rt.finalVote.voteKind,
           initiatorName: rt.finalVote.initiatorName,
+          recallYieldPct: rt.finalVote.recallYieldPct,
         }
       : null,
     extracted: rt.extracted,
+    extractionYieldPct: Math.round((rt.extractionLootMultiplier ?? 1) * 100),
+    inActiveFight: isActiveFightInProgress(rt),
+    recallCraftAnimTimer: rt.recallCraftAnimTimer || 0,
+    recallCraftInitiatorName: rt.recallCraftInitiatorName || null,
+    recallCraftShardsUsed: rt.recallCraftShardsUsed ?? RECALL_SHARDS_REQUIRED,
+    recallChannelTimer: rt.recallChannelTimer || 0,
+    recallChannelMax: rt.recallChannelMax || 2.4,
     chests: rt.chests.map((c) => ({
       ...c,
       entries: c.entries ? c.entries.map((e) => ({ ...e, lootItem: e.lootItem ? { ...e.lootItem } : undefined })) : [],
@@ -14898,6 +15278,8 @@ export interface OnlineCheckpointPlayerData {
   scrollBag: SkillScrollItem[];
   lootBag?: LootItem[];
   recallRelics?: number;
+  recallRelicQualities?: number[];
+  recallShards?: number;
   learnedSkills: Partial<Record<WeaponClassId, number[]>>;
   skillLevels?: Partial<Record<WeaponClassId, [number, number, number, number]>>;
   potions: number;
@@ -14957,6 +15339,8 @@ export function createOnlineCampaignCheckpoint(
         scrollBag: p.scrollBag.map((s) => ({ ...s })),
         lootBag: p.lootBag.map((l) => ({ ...l })),
         recallRelics: p.recallRelics || 0,
+        recallRelicQualities: normalizeRelicQualities(p.recallRelics || 0, p.recallRelicQualities),
+        recallShards: p.recallShards || 0,
         learnedSkills,
         skillLevels,
         potions: p.potions,
@@ -15043,6 +15427,8 @@ export function applyOnlineCheckpointToRuntime(rt: GameRuntime, cp: OnlineCampai
     pl.scrollBag = Array.isArray(saved.scrollBag) ? saved.scrollBag.map((s) => ({ ...s })) : [];
     pl.lootBag = Array.isArray(saved.lootBag) ? saved.lootBag.map((l) => ({ ...l })) : [];
     pl.recallRelics = saved.recallRelics || 0;
+    pl.recallRelicQualities = normalizeRelicQualities(pl.recallRelics, saved.recallRelicQualities);
+    pl.recallShards = saved.recallShards || 0;
     if (saved.weapon && saved.weapon !== 'none') {
       equipWeapon(rt, pl, saved.weapon);
     }
@@ -15112,6 +15498,8 @@ export function kickOnlinePlayerSlot(rt: GameRuntime, playerId: PlayerId): void 
   slot.scrollBag = [];
   slot.lootBag = [];
   slot.recallRelics = 0;
+  slot.recallRelicQualities = [];
+  slot.recallShards = 0;
   slot.hasKnife = false;
   slot.vx = 0;
   slot.vy = 0;

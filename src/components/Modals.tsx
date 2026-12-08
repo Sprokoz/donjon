@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RotateCcw, Home, Play, Sparkles, Trophy, Volume2, VolumeX, Skull, Flame, AlertTriangle, Shield, Swords, Zap, Clock, HeartPulse, X, Maximize2, Minimize2, Gamepad2, CheckCircle2, Briefcase, Coins, FlaskConical, ScrollText, Store, Trash2, Wifi, RefreshCw, SlidersHorizontal, Keyboard, Map as MapIcon, Users, Eye, Lightbulb, Lock, Smartphone, Crosshair, Film, Pause, Gem, PackageOpen, KeyRound, Unlock } from 'lucide-react';
-import { BoonDef, CheatsConfig, ChestDrop, ChestLootEntry, ChestRarity, ControlsConfig, DEFAULT_CHEATS, DEFAULT_HUD_SETTINGS, DIFFICULTY_SETTINGS, DifficultyKey, FinalVoteState, GAME_VERSION, getDifficultyLootMultiplier, HERO_CLASSES, HudSettings, LOOT_RARITY_META, LootItem, MAX_INVENTORY_SLOTS, PlayerControls, PlayerHudState, PlayerId, RunSummary, ShopItem, SkillEffectId, SkillScrollItem, StageKey, WEAPONS_CATALOG, WeaponClassId } from '../game/types';
+import { BoonDef, CheatsConfig, ChestDrop, ChestLootEntry, ChestRarity, computeRecallYieldMultiplier, ControlsConfig, DEFAULT_CHEATS, DEFAULT_HUD_SETTINGS, DIFFICULTY_SETTINGS, DifficultyKey, FinalVoteState, GAME_VERSION, getDifficultyLootMultiplier, getScrollUpgradeSummary, HERO_CLASSES, HudSettings, LOOT_RARITY_META, LootItem, MAX_INVENTORY_SLOTS, normalizeRelicQualities, PlayerControls, PlayerHudState, PlayerId, RECALL_SHARDS_REQUIRED, RunSummary, ShopItem, SkillEffectId, SkillScrollItem, StageKey, WEAPONS_CATALOG, WeaponClassId } from '../game/types';
 import { COSMETICS_CATALOG, SKILL_EFFECTS_CATALOG, SoulsProfile } from '../game/cosmetics';
 import { formatDuration } from './PixelHeart';
 import { soundEngine } from '../game/soundEngine';
@@ -1886,11 +1886,18 @@ export const EndScreenModal: React.FC<EndScreenModalProps> = ({
             {isPvp
               ? `${pvpWinnerName} claimed 1st Place in the Separate-Dungeon Point Race!`
               : summary.extracted
-              ? 'Your party channeled the Recall Relic and extracted with carried dungeon loot.'
+              ? summary.extractionYieldPct !== undefined && summary.extractionYieldPct < 100
+                ? `Your party extracted with an Unstable Recall Relic (${summary.extractionYieldPct}% yield).`
+                : 'Your party channeled the Recall Relic and extracted with carried dungeon loot.'
               : summary.victory
               ? 'All four lords of ash—including the Twin Sovereigns—have fallen before your blade.'
               : 'Your party fell in the dark. Any carried dungeon loot was dropped on the floor.'}
           </p>
+          {summary.extracted && summary.extractionYieldPct !== undefined && summary.extractionYieldPct < 100 && !summary.cheated && (
+            <div className="mt-2 py-1.5 px-3 rounded border border-amber-500/70 bg-amber-950/55 text-amber-200 font-mono-num text-[11px] font-bold">
+              INCOMPLETE RELIC EXTRACTION · {summary.extractionYieldPct}% LOOT &amp; SOULS YIELD APPLIED
+            </div>
+          )}
           {summary.cheated && (
             <div className="mt-2 py-1.5 px-3 rounded border border-red-600/80 bg-red-950/60 text-red-300 font-souls text-xs font-bold tracking-widest">
               SHAME ON YOU · FORBIDDEN ARTS INVOKED
@@ -1930,6 +1937,11 @@ export const EndScreenModal: React.FC<EndScreenModalProps> = ({
               <span className="flex items-center gap-1.5 text-xs font-bold text-amber-200 uppercase tracking-wide">
                 <Sparkles className="w-4 h-4 text-amber-400" />
                 Souls Banked
+                {summary.extracted && summary.extractionYieldPct !== undefined && summary.extractionYieldPct < 100 && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-900/80 border border-amber-500/60 text-[9px] font-mono-num text-amber-200">
+                    {summary.extractionYieldPct}% RELIC
+                  </span>
+                )}
               </span>
               <span className="font-mono-num text-lg font-extrabold text-amber-300 tabular-nums">
                 +{(summary.soulsEarned || 0).toLocaleString()} SOULS
@@ -1981,6 +1993,11 @@ export const EndScreenModal: React.FC<EndScreenModalProps> = ({
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-200 uppercase tracking-wide">
                 <Gem className="w-4 h-4 text-emerald-400" />
                 Extracted Loot ({sellableCount})
+                {summary.extracted && summary.extractionYieldPct !== undefined && summary.extractionYieldPct < 100 && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-950/90 border border-amber-500/60 text-[9px] font-mono-num text-amber-200">
+                    {summary.extractionYieldPct}% VALUE
+                  </span>
+                )}
               </span>
               <span className="font-mono-num text-sm font-extrabold text-amber-300 tabular-nums">
                 Value: +{sellableTotal} Souls
@@ -2413,6 +2430,13 @@ export const FinalBossVoteModal: React.FC<FinalBossVoteModalProps> = ({
           </div>
         </div>
 
+        {isRecall && finalVote.recallYieldPct !== undefined && finalVote.recallYieldPct < 100 && (
+          <div className="rounded border border-amber-500/75 bg-amber-950/45 px-3 py-2 font-mono-num text-[11px] text-amber-200 leading-snug">
+            <span className="font-extrabold text-amber-300">UNSTABLE RECALL RELIC ({finalVote.recallYieldPct}% YIELD):</span>{' '}
+            Extracting now forfeits {100 - finalVote.recallYieldPct}% of your Run Souls and Bag Loot value!
+          </div>
+        )}
+
         {/* Two Vote Choices */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <button
@@ -2560,11 +2584,13 @@ interface InventoryModalProps {
   partyPlayers?: PlayerHudState[];
   onSelectPlayer?: (pid: PlayerId) => void;
   isOnlineCampaign: boolean;
+  inActiveFight?: boolean;
   onDropWeapon?: () => void;
   onUseScroll?: (scrollId: number) => void;
   onDropScroll?: (scrollId: number, dropAll?: boolean) => void;
   onDropLoot?: (lootUid: number, dropAll?: boolean) => void;
   onDropRecallRelic?: () => void;
+  onCraftRecallRelic?: () => void;
   onStartRecallVote?: () => void;
   onUsePotion?: () => void;
   onClose: () => void;
@@ -2590,11 +2616,13 @@ const AlbionInventoryPanel: React.FC<
   partyPlayers,
   onSelectPlayer,
   isOnlineCampaign,
+  inActiveFight = false,
   onDropWeapon,
   onUseScroll,
   onDropScroll,
   onDropLoot,
   onDropRecallRelic,
+  onCraftRecallRelic,
   onStartRecallVote,
   onUsePotion,
   onClose,
@@ -2603,6 +2631,11 @@ const AlbionInventoryPanel: React.FC<
 }) => {
   const [selectedGear, setSelectedGear] = useState<'weapon' | 'potion' | 'relic' | 'class'>('weapon');
   const [selectedSlotKey, setSelectedSlotKey] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'scroll'; scrollId: number }
+    | { kind: 'relic' }
+    | null
+  >(null);
 
   const wDef =
     player.weapon !== 'none'
@@ -2613,6 +2646,16 @@ const AlbionInventoryPanel: React.FC<
   const scrollBag = player.scrollBag || [];
   const lootBag = player.lootBag || [];
   const recallRelics = player.recallRelics || 0;
+  const recallRelicQualities = normalizeRelicQualities(recallRelics, player.recallRelicQualities);
+  const recallShards = player.recallShards || 0;
+  const craftableShards = Math.min(RECALL_SHARDS_REQUIRED, Math.floor(recallShards));
+  const craftYieldPct = craftableShards > 0 ? Math.round(computeRecallYieldMultiplier(craftableShards) * 100) : 0;
+  const isCraftIncomplete = craftableShards > 0 && craftableShards < RECALL_SHARDS_REQUIRED;
+  const bestRelicYieldPct =
+    recallRelicQualities.length > 0
+      ? Math.round(computeRecallYieldMultiplier(Math.max(...recallRelicQualities)) * 100)
+      : 100;
+  const isHost = player.id === 1;
   const usedSlots = scrollBag.length + lootBag.length;
   const capacityPct = Math.min(100, Math.round((usedSlots / MAX_INVENTORY_SLOTS) * 100));
   const totalLootSouls = lootBag.reduce((acc, it) => acc + it.soulValue * (it.quantity || 1), 0);
@@ -2735,26 +2778,37 @@ const AlbionInventoryPanel: React.FC<
               </div>
             </button>
 
-            {/* Slot 3: Recall Relic */}
+            {/* Slot 3: Recall Relic & Shards */}
             <button
               type="button"
-              onClick={() => setSelectedGear('relic')}
+              onClick={() => {
+                setSelectedGear('relic');
+                if (recallShards > 0 || recallRelics > 0) {
+                  setConfirmAction({ kind: 'relic' });
+                }
+              }}
               className={`rounded border-2 bg-gradient-to-b from-[#2b2119] to-[#1a130e] p-1.5 flex items-center gap-2 text-left cursor-pointer transition-all ${
                 selectedGear === 'relic'
                   ? 'ring-2 ring-cyan-300 border-cyan-400'
                   : recallRelics > 0
-                  ? 'border-cyan-500/70 hover:border-cyan-300'
+                  ? bestRelicYieldPct < 100
+                    ? 'border-amber-500/80 hover:border-amber-300'
+                    : 'border-cyan-500/70 hover:border-cyan-300'
+                  : recallShards >= 1 && isHost
+                  ? isCraftIncomplete
+                    ? 'border-amber-500/75 hover:border-amber-300'
+                    : 'border-cyan-400/80 hover:border-cyan-300'
                   : 'border-[#5a432d] hover:border-[#9e7850]'
               }`}
-              title="Recall Relic · Start party Extraction Vote"
+              title={`Recall Relic (Host Only) · Relics: ${recallRelics} · Shards: ${recallShards}/${RECALL_SHARDS_REQUIRED}${craftableShards > 0 ? ` · Forge at ${craftYieldPct}% Yield` : ''}`}
             >
               <div className="w-8 h-8 rounded bg-[#140f0b] border border-[#4c3826] flex items-center justify-center shrink-0 text-sm text-cyan-300">
                 ◈
               </div>
               <div className="min-w-0 leading-tight">
                 <div className="font-mono-num text-[9px] font-bold text-cyan-200/80 uppercase">Relic</div>
-                <div className="font-mono-num text-[11px] font-extrabold text-cyan-300 tabular-nums">
-                  x{recallRelics}
+                <div className="font-mono-num text-[10px] font-extrabold text-cyan-300 tabular-nums truncate">
+                  x{recallRelics} <span className="text-amber-300">({recallShards}/{RECALL_SHARDS_REQUIRED})</span>
                 </div>
               </div>
             </button>
@@ -2904,24 +2958,52 @@ const AlbionInventoryPanel: React.FC<
             {selectedGear === 'relic' && (
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 font-mono-num text-[10px]">
-                  <div className="font-bold text-cyan-300">Recall Relics (◈ {recallRelics})</div>
-                  <div className="text-[#c5ad8b] text-[9px]">Starts Extraction Vote to bank loot safely.</div>
+                  <div className="font-bold text-cyan-300">
+                    Recall Relics (◈ {recallRelics}
+                    {recallRelics > 0 ? ` · Best ${bestRelicYieldPct}%` : ''}) · Shards (✧ {recallShards}/{RECALL_SHARDS_REQUIRED})
+                  </div>
+                  <div className={`text-[9px] ${isCraftIncomplete && isHost ? 'text-amber-300 font-semibold' : 'text-[#c5ad8b]'}`}>
+                    {!isHost
+                      ? 'Host Only: Only Host can forge or trigger Recall.'
+                      : inActiveFight
+                      ? 'Blocked during active fight — clear room first.'
+                      : isCraftIncomplete
+                      ? `Incomplete Forge (${craftableShards}/10): Yields only ${craftYieldPct}% Loot & Souls!`
+                      : `Craft 10 Shards for 100% Loot & Souls, or fewer Shards at reduced yield.`}
+                  </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  {isHost && onCraftRecallRelic && recallShards >= 1 && (
+                    <button
+                      type="button"
+                      disabled={player.state !== 'alive'}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        setConfirmAction({ kind: 'relic' });
+                      }}
+                      className={`px-2 py-1 rounded border disabled:bg-[#19130f] disabled:text-[#7a644e] text-white font-mono-num text-[9px] font-bold cursor-pointer whitespace-nowrap ${
+                        isCraftIncomplete
+                          ? 'bg-amber-700 hover:bg-amber-600 border-amber-400'
+                          : 'bg-emerald-700 hover:bg-emerald-600 border-emerald-400'
+                      }`}
+                    >
+                      {isCraftIncomplete ? `CRAFT ${craftYieldPct}%` : 'CRAFT 100%'}
+                    </button>
+                  )}
                   {onStartRecallVote && (
                     <button
                       type="button"
-                      disabled={recallRelics <= 0 || player.state !== 'alive'}
+                      disabled={!isHost || recallRelics <= 0 || player.state !== 'alive' || inActiveFight}
                       onClick={() => {
                         soundEngine.playUiClick();
-                        onStartRecallVote();
+                        setConfirmAction({ kind: 'relic' });
                       }}
                       className="px-2 py-1 rounded border bg-cyan-700 hover:bg-cyan-600 disabled:bg-[#19130f] disabled:border-[#4b3827] disabled:text-[#7a644e] border-cyan-400 text-white font-mono-num text-[9px] font-bold cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                     >
-                      EXTRACT
+                      {!isHost ? 'HOST ONLY' : inActiveFight ? 'IN FIGHT' : 'EXTRACT'}
                     </button>
                   )}
-                  {onDropRecallRelic && recallRelics > 0 && (
+                  {isHost && onDropRecallRelic && recallRelics > 0 && (
                     <button
                       type="button"
                       disabled={player.state !== 'alive'}
@@ -3009,7 +3091,11 @@ const AlbionInventoryPanel: React.FC<
                   <button
                     key={key}
                     type="button"
-                    onClick={() => setSelectedSlotKey(isSelected ? null : key)}
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setSelectedSlotKey(key);
+                      setConfirmAction({ kind: 'scroll', scrollId: sc.id });
+                    }}
                     className={`aspect-square rounded border-2 bg-gradient-to-b from-[#2f241d] to-[#19120d] relative flex items-center justify-center cursor-pointer transition-transform hover:scale-[1.04] ${
                       isSelected ? 'ring-2 ring-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.6)]' : ''
                     }`}
@@ -3131,6 +3217,9 @@ const AlbionInventoryPanel: React.FC<
             const curLv = player.skillLevels?.[sc.targetWeapon]?.[sc.skillSlot - 1] ?? (alreadyLearned ? 1 : 0);
             const isMaxLv = curLv >= 5;
             const qty = Math.max(1, sc.quantity || 1);
+            const upgSummary = alreadyLearned
+              ? getScrollUpgradeSummary(sc.targetWeapon, sc.skillSlot, Math.min(5, curLv + 1))
+              : sk?.desc || 'Learn Skill Permanently for this Weapon';
             return (
               <>
                 <div className="min-w-0 flex-1 space-y-0.5">
@@ -3146,8 +3235,8 @@ const AlbionInventoryPanel: React.FC<
                     {isMaxLv
                       ? 'Already Max Level (Lv.5) — Drop to share with party'
                       : alreadyLearned
-                      ? `Upgrade Lv.${curLv} -> Lv.${curLv + 1} (+35% Skill DMG)`
-                      : 'Learn Skill Permanently for this Weapon'}
+                      ? `Lv.${curLv} -> Lv.${curLv + 1}: ${upgSummary}`
+                      : `Learn: ${upgSummary}`}
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -3155,10 +3244,7 @@ const AlbionInventoryPanel: React.FC<
                     <button
                       type="button"
                       disabled={isMaxLv || player.state !== 'alive'}
-                      onClick={() => {
-                        if (qty <= 1 && !isMaxLv) setSelectedSlotKey(null);
-                        onUseScroll(sc.id);
-                      }}
+                      onClick={() => setConfirmAction({ kind: 'scroll', scrollId: sc.id })}
                       className={`px-2.5 py-1.5 rounded border font-mono-num text-[10px] font-bold whitespace-nowrap ${
                         isMaxLv
                           ? 'bg-[#19130e] border-[#443324] text-[#7a644e] cursor-not-allowed'
@@ -3203,11 +3289,297 @@ const AlbionInventoryPanel: React.FC<
             );
           })() : (
             <div className="font-mono-num text-[10px] text-[#cbb491] w-full text-center">
-              Click any item or scroll slot to inspect, learn/upgrade skills, or drop. Matching items stack automatically ({usedSlots}/{MAX_INVENTORY_SLOTS} slots).
+              Click any scroll or relic slot to open its confirmation window. Matching items stack automatically ({usedSlots}/{MAX_INVENTORY_SLOTS} slots).
             </div>
           )}
         </div>
       </div>
+
+      {/* Confirmation Pop-up Window for Interactive Inventory Items (Scrolls & Recall Relic/Shards) */}
+      {confirmAction && (
+        <div
+          className="fixed inset-0 z-55 bg-black/76 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setConfirmAction(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-lg border-2 border-[#c9a56d] bg-gradient-to-b from-[#2b2017] to-[#19120d] text-[#f7ebd4] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.92)] space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {confirmAction.kind === 'scroll' ? (() => {
+              const sc = scrollBag.find((s) => s.id === confirmAction.scrollId);
+              if (!sc) {
+                return (
+                  <div className="space-y-3">
+                    <div className="font-mono-num text-xs text-stone-300">Scroll no longer in bag.</div>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAction(null)}
+                      className="w-full py-2 rounded border border-[#6e5236] bg-[#2f2318] text-xs font-bold cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                );
+              }
+              const twDef = WEAPONS_CATALOG.find((w) => w.id === sc.targetWeapon);
+              const sk = twDef?.skills[sc.skillSlot - 1];
+              const alreadyLearned = (player.learnedSkills?.[sc.targetWeapon] || [1]).includes(sc.skillSlot);
+              const curLv = player.skillLevels?.[sc.targetWeapon]?.[sc.skillSlot - 1] ?? (alreadyLearned ? 1 : 0);
+              const isMaxLv = curLv >= 5;
+              const qty = Math.max(1, sc.quantity || 1);
+              const nextLv = Math.min(5, curLv + 1);
+              const upgSummary = getScrollUpgradeSummary(sc.targetWeapon, sc.skillSlot, nextLv);
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className="w-10 h-10 rounded border-2 bg-[#120d09] flex items-center justify-center text-xl shrink-0"
+                        style={{ borderColor: twDef?.accent || '#c084fc' }}
+                      >
+                        📜
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-mono-num text-[10px] font-bold uppercase" style={{ color: twDef?.accent || '#c084fc' }}>
+                          {twDef?.name} · Skill [{sk?.keyLabel || sc.skillSlot}] {qty > 1 ? `(x${qty})` : ''}
+                        </div>
+                        <div className="text-sm font-extrabold text-[#fff4dd] truncate">
+                          {sk?.name || `Skill ${sc.skillSlot}`}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAction(null)}
+                      className="w-6 h-6 rounded bg-[#2a1e15] border border-[#5d432b] text-[#dfc7a1] flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="rounded border border-[#5a422b] bg-[#140e0a] p-2.5 space-y-1 font-mono-num text-[11px]">
+                    {isMaxLv ? (
+                      <div className="text-amber-300 font-bold">
+                        Already Max Level (Lv.5)! Drop it to share with your party.
+                      </div>
+                    ) : alreadyLearned ? (
+                      <>
+                        <div className="text-amber-300 font-bold">
+                          Upgrade Skill: Lv.{curLv} → Lv.{nextLv}
+                        </div>
+                        <div className="text-emerald-300 text-[10px]">{upgSummary}</div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-emerald-300 font-bold">
+                          Unlock [{sk?.keyLabel || sc.skillSlot}] {sk?.name}
+                        </div>
+                        <div className="text-[#d6be9a] text-[10px]">{sk?.desc || 'Permanently unlocks this weapon skill.'}</div>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    {onUseScroll && !isMaxLv && (
+                      <button
+                        type="button"
+                        disabled={player.state !== 'alive'}
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onUseScroll(sc.id);
+                          setConfirmAction(null);
+                          if (qty <= 1) setSelectedSlotKey(null);
+                        }}
+                        className={`w-full py-2 rounded border font-mono-num text-xs font-extrabold uppercase tracking-wider cursor-pointer disabled:opacity-40 ${
+                          alreadyLearned
+                            ? 'bg-amber-600 hover:bg-amber-500 border-amber-300 text-white'
+                            : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-300 text-white'
+                        }`}
+                      >
+                        {alreadyLearned ? `Use Scroll (Upgrade to Lv.${nextLv})` : 'Use Scroll (Learn Skill)'}
+                      </button>
+                    )}
+                    <div className="flex items-center gap-2">
+                      {onDropScroll && (
+                        <button
+                          type="button"
+                          disabled={player.state !== 'alive'}
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            onDropScroll(sc.id, false);
+                            setConfirmAction(null);
+                            if (qty <= 1) setSelectedSlotKey(null);
+                          }}
+                          className="flex-1 py-1.5 rounded border bg-rose-950/85 hover:bg-rose-800 border-rose-500/80 text-rose-100 font-mono-num text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                        >
+                          Drop 1
+                        </button>
+                      )}
+                      {onDropScroll && qty > 1 && (
+                        <button
+                          type="button"
+                          disabled={player.state !== 'alive'}
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            onDropScroll(sc.id, true);
+                            setConfirmAction(null);
+                            setSelectedSlotKey(null);
+                          }}
+                          className="flex-1 py-1.5 rounded border bg-rose-950/85 hover:bg-rose-800 border-rose-500/80 text-rose-100 font-mono-num text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                        >
+                          Drop All ({qty})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAction(null)}
+                        className="flex-1 py-1.5 rounded border border-[#6e5236] bg-[#2a1f16] hover:bg-[#3a2b1e] text-[#ebd7b7] font-mono-num text-[11px] font-bold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </>
+              );
+            })() : (
+              <>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-10 h-10 rounded border-2 border-cyan-400 bg-[#120d09] flex items-center justify-center text-xl text-cyan-300 shrink-0">
+                      ◈
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-mono-num text-[10px] font-bold uppercase text-cyan-300">
+                        Party Extraction · Host Only
+                      </div>
+                      <div className="text-sm font-extrabold text-[#fff4dd]">
+                        Recall Relic &amp; Shards
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAction(null)}
+                    className="w-6 h-6 rounded bg-[#2a1e15] border border-[#5d432b] text-[#dfc7a1] flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="rounded border border-[#5a422b] bg-[#140e0a] p-2.5 space-y-1.5 font-mono-num text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-cyan-300 font-bold">◈ Recall Relics: {recallRelics}</span>
+                    <span className="text-amber-300 font-bold">✧ Shards: {recallShards}/{RECALL_SHARDS_REQUIRED}</span>
+                  </div>
+                  {recallRelicQualities.length > 0 && (
+                    <div className="text-[10px] text-cyan-200">
+                      Held Yield:{' '}
+                      <span className="font-bold text-amber-200">
+                        {recallRelicQualities
+                          .map((q) => `${Math.round(computeRecallYieldMultiplier(q) * 100)}%`)
+                          .join(', ')}
+                      </span>
+                    </div>
+                  )}
+                  <div className="text-[10px] text-[#cbb491] leading-snug">
+                    10/10 Shards forges a full 100% Recall Relic. You may also forge early with 1–9 Shards, but your party keeps fewer Souls &amp; Bag Loot (e.g. 5 Shards = 50%, 4 Shards = 40%).
+                  </div>
+                  {isHost && isCraftIncomplete && (
+                    <div className="rounded border border-amber-500/70 bg-amber-950/50 px-2 py-1.5 text-[10px] text-amber-200 leading-snug">
+                      <span className="font-bold text-amber-300">
+                        Incomplete Forge Warning ({craftableShards}/{RECALL_SHARDS_REQUIRED} Shards):
+                      </span>{' '}
+                      Extracting with this relic only awards{' '}
+                      <span className="font-extrabold text-rose-300">{craftYieldPct}% Loot &amp; Souls</span>!
+                    </div>
+                  )}
+                  {!isHost && (
+                    <div className="text-[10px] font-bold text-rose-300">
+                      Host Only: Only the room Host can craft or use Recall Relics.
+                    </div>
+                  )}
+                  {isHost && inActiveFight && (
+                    <div className="text-[10px] font-bold text-rose-300">
+                      Blocked in Fight: Clear the current room or boss before recalling!
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  {isHost && onCraftRecallRelic && (
+                    <button
+                      type="button"
+                      disabled={recallShards < 1 || player.state !== 'alive'}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onCraftRecallRelic();
+                        setConfirmAction(null);
+                      }}
+                      className={`w-full py-2 rounded border disabled:bg-[#19130f] disabled:border-[#4b3827] disabled:text-[#7a644e] text-white font-mono-num text-xs font-extrabold uppercase tracking-wider cursor-pointer disabled:cursor-not-allowed ${
+                        isCraftIncomplete
+                          ? 'bg-amber-600 hover:bg-amber-500 border-amber-300'
+                          : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-300'
+                      }`}
+                    >
+                      {recallShards < 1
+                        ? `Need Shards (${recallShards}/${RECALL_SHARDS_REQUIRED})`
+                        : isCraftIncomplete
+                        ? `Forge Unstable Relic (${craftableShards}/${RECALL_SHARDS_REQUIRED} · ${craftYieldPct}% Yield)`
+                        : `Craft Recall Relic (${craftableShards}/${RECALL_SHARDS_REQUIRED} Shards)`}
+                    </button>
+                  )}
+                  {onStartRecallVote && (
+                    <button
+                      type="button"
+                      disabled={!isHost || recallRelics <= 0 || player.state !== 'alive' || inActiveFight}
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onStartRecallVote();
+                        setConfirmAction(null);
+                      }}
+                      className="w-full py-2 rounded border bg-cyan-600 hover:bg-cyan-500 disabled:bg-[#19130f] disabled:border-[#4b3827] disabled:text-[#7a644e] border-cyan-300 text-white font-mono-num text-xs font-extrabold uppercase tracking-wider cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {!isHost
+                        ? 'Host Only'
+                        : inActiveFight
+                        ? 'Cannot Recall in Combat'
+                        : bestRelicYieldPct < 100
+                        ? `Activate Recall (${bestRelicYieldPct}% Loot & Souls)`
+                        : 'Activate Recall (Extract Party)'}
+                    </button>
+                  )}
+                  <div className="flex items-center gap-2">
+                    {isHost && onDropRecallRelic && recallRelics > 0 && (
+                      <button
+                        type="button"
+                        disabled={player.state !== 'alive'}
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onDropRecallRelic();
+                          setConfirmAction(null);
+                        }}
+                        className="flex-1 py-1.5 rounded border bg-rose-950/85 hover:bg-rose-800 border-rose-500/80 text-rose-100 font-mono-num text-[11px] font-bold cursor-pointer"
+                      >
+                        Drop Relic
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAction(null)}
+                      className="flex-1 py-1.5 rounded border border-[#6e5236] bg-[#2a1f16] hover:bg-[#3a2b1e] text-[#ebd7b7] font-mono-num text-[11px] font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -3240,6 +3612,7 @@ interface ChestLootModalProps {
   playerColors: Record<number, string>;
   difficulty?: DifficultyKey;
   isOnlineCampaign?: boolean;
+  inActiveFight?: boolean;
   onSelectPlayer?: (pid: PlayerId) => void;
   onClaimEntry: (entryId: number, swapDropLootUid?: number) => void;
   onDropWeapon?: () => void;
@@ -3247,6 +3620,7 @@ interface ChestLootModalProps {
   onDropScroll?: (scrollId: number, dropAll?: boolean) => void;
   onDropLoot?: (lootUid: number, dropAll?: boolean) => void;
   onDropRecallRelic?: () => void;
+  onCraftRecallRelic?: () => void;
   onStartRecallVote?: () => void;
   onUsePotion?: () => void;
   onClose: () => void;
@@ -3259,6 +3633,7 @@ export const ChestLootModal: React.FC<ChestLootModalProps> = ({
   playerColors,
   difficulty = 'medium',
   isOnlineCampaign = true,
+  inActiveFight = false,
   onSelectPlayer,
   onClaimEntry,
   onDropWeapon,
@@ -3266,6 +3641,7 @@ export const ChestLootModal: React.FC<ChestLootModalProps> = ({
   onDropScroll,
   onDropLoot,
   onDropRecallRelic,
+  onCraftRecallRelic,
   onStartRecallVote,
   onUsePotion,
   onClose,
@@ -3343,16 +3719,25 @@ export const ChestLootModal: React.FC<ChestLootModalProps> = ({
         isMine && already
           ? curLv >= 5
             ? 'Max Lv.5 · Store in 40-Slot Bag'
-            : `Skill Upgrade Lv.${curLv} -> Lv.${curLv + 1}`
-          : 'Weapon Skill Scroll';
+            : `Lv.${curLv} -> Lv.${curLv + 1}: ${getScrollUpgradeSummary(entry.targetWeapon, entry.skillSlot, curLv + 1)}`
+          : `Learn [${sk?.keyLabel || entry.skillSlot}] ${sk?.name || 'Skill'}`;
       borderColor = wDef?.accent || '#c084fc';
       accentColor = borderColor;
       iconText = '📜';
       cornerTag = sk?.keyLabel || `${entry.skillSlot}`;
       bottomTag = '1';
+    } else if (entry.kind === 'recall_shard') {
+      const count = Math.max(1, entry.shardCount || 1);
+      title = count > 1 ? `Relic Shards ×${count}` : 'Relic Shard';
+      subtitle = `Host Craft Material (${localPlayer.recallShards || 0}/${RECALL_SHARDS_REQUIRED})`;
+      borderColor = '#f59e0b';
+      accentColor = '#fde047';
+      iconText = '✧';
+      cornerTag = 'SHD';
+      bottomTag = `${count}`;
     } else if (entry.kind === 'recall_relic') {
       title = 'Recall Relic';
-      subtitle = 'Triggers Party Extraction Vote';
+      subtitle = 'Host Only · Triggers Party Extraction';
       borderColor = '#22d3ee';
       accentColor = '#22d3ee';
       iconText = '◈';
@@ -3511,43 +3896,54 @@ export const ChestLootModal: React.FC<ChestLootModalProps> = ({
                 <span className="uppercase tracking-wider">
                   Your Share ({myEntries.filter((e) => !e.claimed).length} Left)
                 </span>
-                {myEntries.some((e) => !e.claimed && e.kind !== 'weapon') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      let simUsed = usedSlots;
-                      const seenLootKeys = new Set(
-                        lootBag.map((x) => `${x.templateId}:${x.soulValue}`)
-                      );
-                      const seenScrollKeys = new Set(
-                        scrollBag.map((s) => `${s.targetWeapon}:${s.skillSlot}`)
-                      );
-                      for (const e of myEntries) {
-                        if (e.claimed || e.kind === 'weapon') continue;
-                        if (e.kind === 'loot' && e.lootItem) {
-                          const lKey = `${e.lootItem.templateId}:${e.lootItem.soulValue}`;
-                          if (!seenLootKeys.has(lKey)) {
-                            if (simUsed >= MAX_INVENTORY_SLOTS) continue;
-                            seenLootKeys.add(lKey);
-                            simUsed += 1;
+                {myEntries.some((e) => !e.claimed && (e.kind !== 'weapon' || localPlayer.weapon === 'none')) && (() => {
+                  const willTakeWeapon = localPlayer.weapon === 'none' && myEntries.some((e) => !e.claimed && e.kind === 'weapon');
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        let simUsed = usedSlots;
+                        let simArmed = localPlayer.weapon !== 'none';
+                        const seenLootKeys = new Set(
+                          lootBag.map((x) => `${x.templateId}:${x.soulValue}`)
+                        );
+                        const seenScrollKeys = new Set(
+                          scrollBag.map((s) => `${s.targetWeapon}:${s.skillSlot}`)
+                        );
+                        for (const e of myEntries) {
+                          if (e.claimed) continue;
+                          if (e.kind === 'weapon') {
+                            if (simArmed) continue;
+                            simArmed = true;
+                          } else if (e.kind === 'loot' && e.lootItem) {
+                            const lKey = `${e.lootItem.templateId}:${e.lootItem.soulValue}`;
+                            if (!seenLootKeys.has(lKey)) {
+                              if (simUsed >= MAX_INVENTORY_SLOTS) continue;
+                              seenLootKeys.add(lKey);
+                              simUsed += 1;
+                            }
+                          } else if (e.kind === 'skill_scroll' && e.targetWeapon && e.skillSlot) {
+                            const sKey = `${e.targetWeapon}:${e.skillSlot}`;
+                            if (!seenScrollKeys.has(sKey) && simUsed < MAX_INVENTORY_SLOTS) {
+                              seenScrollKeys.add(sKey);
+                              simUsed += 1;
+                            }
                           }
-                        } else if (e.kind === 'skill_scroll' && e.targetWeapon && e.skillSlot) {
-                          const sKey = `${e.targetWeapon}:${e.skillSlot}`;
-                          if (!seenScrollKeys.has(sKey) && simUsed < MAX_INVENTORY_SLOTS) {
-                            seenScrollKeys.add(sKey);
-                            simUsed += 1;
-                          }
+                          onClaimEntry(e.id);
                         }
-                        onClaimEntry(e.id);
+                      }}
+                      className="px-2.5 py-1 rounded border bg-emerald-800 hover:bg-emerald-700 border-emerald-500 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                      title={
+                        willTakeWeapon
+                          ? 'Collect all items and equip available weapon'
+                          : 'Collect Coins, Potions, Shards, Scrolls & Loot without swapping your equipped Weapon'
                       }
-                    }}
-                    className="px-2.5 py-1 rounded border bg-emerald-800 hover:bg-emerald-700 border-emerald-500 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap"
-                    title="Collect Coins, Potions, Scrolls & Loot without swapping your equipped Weapon"
-                  >
-                    TAKE ALL (NO WPN SWAP)
-                  </button>
-                )}
+                    >
+                      {willTakeWeapon ? 'TAKE ALL (+WPN)' : 'TAKE ALL (NO WPN SWAP)'}
+                    </button>
+                  );
+                })()}
               </div>
 
               {myEntries.length === 0 ? (
@@ -3708,11 +4104,13 @@ export const ChestLootModal: React.FC<ChestLootModalProps> = ({
           partyPlayers={partyPlayers}
           onSelectPlayer={onSelectPlayer}
           isOnlineCampaign={isOnlineCampaign}
+          inActiveFight={inActiveFight}
           onDropWeapon={onDropWeapon}
           onUseScroll={onUseScroll}
           onDropScroll={onDropScroll}
           onDropLoot={onDropLoot}
           onDropRecallRelic={onDropRecallRelic}
+          onCraftRecallRelic={onCraftRecallRelic}
           onStartRecallVote={onStartRecallVote}
           onUsePotion={onUsePotion}
           onClose={onClose}

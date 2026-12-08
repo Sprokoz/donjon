@@ -260,22 +260,48 @@ export interface LootItem {
   quantity?: number;
 }
 
+export const RECALL_SHARDS_REQUIRED = 10;
+
+export function computeRecallYieldMultiplier(shardsUsed: number): number {
+  const clamped = Math.max(1, Math.min(RECALL_SHARDS_REQUIRED, Math.round(shardsUsed)));
+  return clamped / RECALL_SHARDS_REQUIRED;
+}
+
+export function normalizeRelicQualities(relicCount: number, qualities?: number[]): number[] {
+  const count = Math.max(0, Math.floor(relicCount || 0));
+  const out: number[] = [];
+  if (Array.isArray(qualities)) {
+    for (let i = 0; i < Math.min(count, qualities.length); i++) {
+      const q = Math.max(1, Math.min(RECALL_SHARDS_REQUIRED, Math.round(qualities[i] || RECALL_SHARDS_REQUIRED)));
+      out.push(q);
+    }
+  }
+  while (out.length < count) {
+    out.push(RECALL_SHARDS_REQUIRED);
+  }
+  return out;
+}
+
 export interface ChestLootEntry {
   id: number;
   ownerId: PlayerId;
   ownerName: string;
-  kind: 'loot' | 'weapon' | 'skill_scroll' | 'recall_relic' | 'potion';
+  kind: 'loot' | 'weapon' | 'skill_scroll' | 'recall_relic' | 'recall_shard' | 'potion';
   claimed: boolean;
   lootItem?: LootItem;
   weaponId?: Exclude<WeaponId, 'none'>;
   targetWeapon?: WeaponClassId;
   skillSlot?: 2 | 3 | 4;
+  shardCount?: number;
 }
 
 export interface GroundLootDrop {
   id: number;
   lootItem?: LootItem;
   recallRelic?: boolean;
+  relicQuality?: number;
+  recallShard?: boolean;
+  shardCount?: number;
   x: number;
   y: number;
   bob: number;
@@ -358,6 +384,8 @@ export interface Player {
   scrollBag: SkillScrollItem[];
   lootBag: LootItem[];
   recallRelics: number;
+  recallRelicQualities?: number[];
+  recallShards: number;
   potions: number;
   potionCooldownTimer: number;
   swapCooldownTimer: number;
@@ -1412,6 +1440,7 @@ export interface FinalVoteState {
   loopLevel: number;
   voteKind?: 'endgame' | 'recall';
   initiatorName?: string;
+  recallYieldPct?: number;
 }
 
 export interface LobbyPlayerInfo {
@@ -1447,6 +1476,8 @@ export interface PlayerHudState {
   scrollBag: SkillScrollItem[];
   lootBag?: LootItem[];
   recallRelics?: number;
+  recallRelicQualities?: number[];
+  recallShards?: number;
   potions: number;
   potionCooldown: number;
   potionCooldownExact?: number;
@@ -1573,6 +1604,13 @@ export interface HudSnapshot {
   shopNpcName?: string | null;
   finalVote?: FinalVoteState | null;
   extracted?: boolean;
+  extractionYieldPct?: number;
+  inActiveFight?: boolean;
+  recallCraftAnimTimer?: number;
+  recallCraftInitiatorName?: string | null;
+  recallCraftShardsUsed?: number;
+  recallChannelTimer?: number;
+  recallChannelMax?: number;
   bossesDefeatedCount: number;
   gatesActive: boolean;
   bossType: BossType;
@@ -1649,6 +1687,7 @@ export const DEFAULT_CHEATS: CheatsConfig = {
 export interface RunSummary {
   victory: boolean;
   extracted?: boolean;
+  extractionYieldPct?: number;
   score: number;
   elapsedSeconds: number;
   maxCombo: number;
@@ -1929,7 +1968,7 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     oniPhase2HP: 65,
     eclipseHP: 155,
     eclipsePhase2HP: 78,
-    invaderHP: 165,
+    invaderHP: 115,
     scoreMultiplier: 1.0,
     bulletSpeedMult: 0.96,
     cadenceMult: 0.96,
@@ -1950,7 +1989,7 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     oniPhase2HP: 112,
     eclipseHP: 265,
     eclipsePhase2HP: 132,
-    invaderHP: 240,
+    invaderHP: 170,
     scoreMultiplier: 1.5,
     bulletSpeedMult: 1.04,
     cadenceMult: 1.05,
@@ -1971,7 +2010,7 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     oniPhase2HP: 140,
     eclipseHP: 330,
     eclipsePhase2HP: 165,
-    invaderHP: 310,
+    invaderHP: 215,
     scoreMultiplier: 2.5,
     bulletSpeedMult: 1.12,
     cadenceMult: 1.14,
@@ -1992,7 +2031,7 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyKey, DifficultyConfig> = {
     oniPhase2HP: 188,
     eclipseHP: 440,
     eclipsePhase2HP: 220,
-    invaderHP: 415,
+    invaderHP: 290,
     scoreMultiplier: 3.5,
     bulletSpeedMult: 1.28,
     cadenceMult: 1.28,
@@ -2295,6 +2334,45 @@ export const WEAPONS_CATALOG: WeaponDef[] = [
     ],
   },
 ];
+
+export function getScrollUpgradeSummary(
+  weaponId: WeaponClassId,
+  skillSlot: 1 | 2 | 3 | 4 | number,
+  nextLevel?: number
+): string {
+  const isFirstLearn = nextLevel === 1;
+  if (weaponId === 'holy_staff') {
+    if (skillSlot === 1) return isFirstLearn ? 'Unlock Sanctuary Hymn Heal' : '+35% Sanctuary Heal & Revive Power';
+    if (skillSlot === 2) return isFirstLearn ? 'Unlock Consecrated Ground Pool' : '+35% Sanctum Heal & Holy Burn';
+    if (skillSlot === 3) return isFirstLearn ? 'Unlock Hollow Light Beam' : '+35% Single-Target Light Beam DMG';
+    return isFirstLearn ? 'Unlock Seraphic Revival Dawn' : '+35% Party Heal & Revive Power';
+  }
+  if (weaponId === 'tank_shield') {
+    if (skillSlot === 1) return isFirstLearn ? 'Unlock Frontline Aegis Wall' : '+0.4s Shield Wall & +0.25s Stun';
+    if (skillSlot === 2) return isFirstLearn ? 'Unlock Aegis Vacuum Pull' : '+35% Vortex Pull Crush DMG';
+    if (skillSlot === 3) return isFirstLearn ? 'Unlock Bastion Sanctuary Dome' : '+0.45s Dome & +35% Slam DMG';
+    return isFirstLearn ? 'Unlock Colossus Sanctuary Slam' : '+0.5s Sanctuary, +0.35s Stun & +35% DMG';
+  }
+  if (weaponId === 'warrior_greatsword') {
+    if (skillSlot === 1) return isFirstLearn ? 'Unlock Crescent Cleave' : '+35% Crescent Wave DMG';
+    if (skillSlot === 2) return isFirstLearn ? 'Unlock Whirlwind Tempest' : '+35% Whirlwind Spin DMG';
+    if (skillSlot === 3) return isFirstLearn ? 'Unlock Bloodlust Roar' : '+35% Earthsplitter Wave DMG';
+    return isFirstLearn ? 'Unlock Cataclysm Splitter' : '+35% Cataclysm Beam DMG';
+  }
+  if (weaponId === 'assassin_blades') {
+    if (skillSlot === 1) return isFirstLearn ? 'Unlock Shadow Execution' : '+35% Shadow Cloak Strike DMG';
+    if (skillSlot === 2) return isFirstLearn ? 'Unlock Fan of Knives' : '+35% Kunai Fan DMG';
+    if (skillSlot === 3) return isFirstLearn ? 'Unlock Phantom Blink' : '+35% Slash Trail DMG';
+    return isFirstLearn ? 'Unlock Phantom Rush 10x' : '+35% Surge Dash DMG';
+  }
+  if (weaponId === 'ranger_bow') {
+    if (skillSlot === 1) return isFirstLearn ? 'Unlock Storm Volley' : '+35% Storm Arrow DMG';
+    if (skillSlot === 2) return isFirstLearn ? 'Unlock Frost Snare Trap' : '+35% Frost Trap & Shard DMG';
+    if (skillSlot === 3) return isFirstLearn ? 'Unlock Piercing Railshot' : '+35% Sniper Railshot DMG';
+    return isFirstLearn ? 'Unlock Tempest Arrow Rain' : '+35% Arrow Storm DMG';
+  }
+  return isFirstLearn ? 'Learn Skill' : '+35% Skill Power';
+}
 
 export type MobileButtonActionId =
   | 'dash'

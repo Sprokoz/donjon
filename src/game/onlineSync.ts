@@ -39,6 +39,7 @@ import {
   InvaderHandState,
   Knife,
   LobbyPlayerInfo,
+  LOOT_CATALOG,
   LootItem,
   Medkit,
   OniCursedZone,
@@ -51,6 +52,8 @@ import {
   PlayerProjectile,
   PvpHudState,
   PvpPlayerStanding,
+  RECALL_SHARDS_REQUIRED,
+  normalizeRelicQualities,
   RelicDrop,
   RoomKind,
   RunSummary,
@@ -148,6 +151,8 @@ export interface SyncedPlayer {
   scrollBag: SkillScrollItem[];
   lootBag: LootItem[];
   recallRelics: number;
+  recallRelicQualities?: number[];
+  recallShards: number;
   potions: number;
   potionCooldownTimer: number;
   coins: number;
@@ -243,6 +248,12 @@ export interface SyncedRuntimeSnapshot {
   shopItems: ShopItem[];
   finalVote: FinalVoteState | null;
   extracted?: boolean;
+  extractionYieldPct?: number;
+  recallCraftAnimTimer?: number;
+  recallCraftInitiatorName?: string | null;
+  recallCraftShardsUsed?: number;
+  recallChannelTimer?: number;
+  recallChannelMax?: number;
   pingByPlayer: Record<number, number | null>;
   playerColors: Record<number, string>;
   playerClasses: Record<number, HeroClassId>;
@@ -357,7 +368,7 @@ export type OnlineMessage =
       summary?: RunSummary | null;
       pausedBy?: PlayerId;
     }
-  | { type: 'cmd'; action: 'skip_intro' | 'pause' | 'resume' | 'leave' | 'use_potion' | 'drop_weapon' | 'resync_me' | 'optimize_all' | 'drop_recall_relic' | 'start_recall_vote' }
+  | { type: 'cmd'; action: 'skip_intro' | 'pause' | 'resume' | 'leave' | 'use_potion' | 'drop_weapon' | 'resync_me' | 'optimize_all' | 'drop_recall_relic' | 'start_recall_vote' | 'craft_recall_relic' }
   | { type: 'cmd'; action: 'use_scroll' | 'drop_scroll'; scrollId: number; dropAll?: boolean }
   | { type: 'cmd'; action: 'open_chest'; chestId: number }
   | { type: 'cmd'; action: 'claim_chest_entry'; chestId: number; entryId: number; swapDropLootUid?: number }
@@ -409,6 +420,34 @@ function r3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
+const LOOT_TEMPLATE_BY_ID = new Map(LOOT_CATALOG.map((t) => [t.id, t]));
+
+function compactLootItem(it: LootItem): LootItem {
+  if (LOOT_TEMPLATE_BY_ID.has(it.templateId)) {
+    return {
+      uid: it.uid,
+      templateId: it.templateId,
+      rarity: it.rarity,
+      soulValue: it.soulValue,
+      quantity: it.quantity,
+    } as LootItem;
+  }
+  return { ...it };
+}
+
+function hydrateLootItem(raw: LootItem): LootItem {
+  const tpl = LOOT_TEMPLATE_BY_ID.get(raw.templateId);
+  if (tpl) {
+    return {
+      ...raw,
+      name: raw.name || tpl.name,
+      icon: raw.icon || tpl.icon,
+      desc: raw.desc || tpl.desc,
+    };
+  }
+  return { ...raw };
+}
+
 export function serializeRuntimeForSync(
   rt: GameRuntime,
   optimizeConnection = false,
@@ -449,7 +488,7 @@ export function serializeRuntimeForSync(
       openAnim: r2(c.openAnim),
       entries: (c.entries || []).map((e) => ({
         ...e,
-        lootItem: e.lootItem ? { ...e.lootItem } : undefined,
+        lootItem: e.lootItem ? compactLootItem(e.lootItem) : undefined,
       })),
     })),
     weaponDrops: rt.weaponDrops.map((w) => ({
@@ -472,7 +511,7 @@ export function serializeRuntimeForSync(
       y: r0(ld.y),
       bob: r2(ld.bob),
       lockTimer: r2(ld.lockTimer),
-      lootItem: ld.lootItem ? { ...ld.lootItem } : undefined,
+      lootItem: ld.lootItem ? compactLootItem(ld.lootItem) : undefined,
     })),
     coinBursts: rt.coinBursts.slice(-6).map((cb) => ({
       id: cb.id,
@@ -510,9 +549,16 @@ export function serializeRuntimeForSync(
           loopLevel: rt.finalVote.loopLevel,
           voteKind: rt.finalVote.voteKind,
           initiatorName: rt.finalVote.initiatorName,
+          recallYieldPct: rt.finalVote.recallYieldPct,
         }
       : null,
     extracted: Boolean(rt.extracted),
+    extractionYieldPct: Math.round((rt.extractionLootMultiplier ?? 1) * 100),
+    recallCraftAnimTimer: rt.recallCraftAnimTimer ? r2(rt.recallCraftAnimTimer) : 0,
+    recallCraftInitiatorName: rt.recallCraftInitiatorName || null,
+    recallCraftShardsUsed: rt.recallCraftShardsUsed ?? RECALL_SHARDS_REQUIRED,
+    recallChannelTimer: rt.recallChannelTimer ? r2(rt.recallChannelTimer) : 0,
+    recallChannelMax: rt.recallChannelMax ? r2(rt.recallChannelMax) : 0,
     pingByPlayer: { ...rt.pingByPlayer },
     playerColors: { ...rt.playerColors },
     playerClasses: { ...rt.playerClasses },
@@ -540,8 +586,10 @@ export function serializeRuntimeForSync(
       skillEffectId: p.skillEffectId ?? null,
       weapon: p.weapon,
       scrollBag: p.scrollBag.map((s) => ({ ...s })),
-      lootBag: (p.lootBag || []).map((it) => ({ ...it })),
+      lootBag: (p.lootBag || []).map(compactLootItem),
       recallRelics: p.recallRelics || 0,
+      recallRelicQualities: normalizeRelicQualities(p.recallRelics || 0, p.recallRelicQualities),
+      recallShards: p.recallShards || 0,
       potions: p.potions,
       potionCooldownTimer: r1(p.potionCooldownTimer),
       coins: p.coins,
@@ -960,8 +1008,10 @@ function hydratePlayer(sp: SyncedPlayer, prev?: Player): Player {
     cosmeticId: sp.cosmeticId ?? null,
     skillEffectId: sp.skillEffectId ?? null,
     scrollBag: Array.isArray(sp.scrollBag) ? sp.scrollBag.map((s) => ({ ...s })) : [],
-    lootBag: Array.isArray(sp.lootBag) ? sp.lootBag.map((it) => ({ ...it })) : [],
+    lootBag: Array.isArray(sp.lootBag) ? sp.lootBag.map(hydrateLootItem) : [],
     recallRelics: sp.recallRelics ?? 0,
+    recallRelicQualities: normalizeRelicQualities(sp.recallRelics ?? 0, sp.recallRelicQualities),
+    recallShards: sp.recallShards ?? 0,
     potions: sp.potions ?? 0,
     potionCooldownTimer: sp.potionCooldownTimer ?? 0,
     frontShieldTimer: sp.frontShieldTimer ?? 0,
@@ -1358,6 +1408,13 @@ export function advanceGuestDisplayRuntime(
     sa.alpha = Math.max(0, sa.alpha - clampedDt * 2.2);
   });
 
+  if (rt.recallCraftAnimTimer && rt.recallCraftAnimTimer > 0) {
+    rt.recallCraftAnimTimer = Math.max(0, rt.recallCraftAnimTimer - clampedDt);
+  }
+  if (rt.recallChannelTimer && rt.recallChannelTimer > 0) {
+    rt.recallChannelTimer = Math.max(0, rt.recallChannelTimer - clampedDt);
+  }
+
   rt.ambientMotes.forEach((m) => {
     m.x += m.vx * clampedDt;
     m.y += m.vy * clampedDt;
@@ -1422,14 +1479,14 @@ export function applySyncedSnapshotToGuest(
         ...c,
         entries: (c.entries || []).map((e) => ({
           ...e,
-          lootItem: e.lootItem ? { ...e.lootItem } : undefined,
+          lootItem: e.lootItem ? hydrateLootItem(e.lootItem) : undefined,
         })),
       })),
       weaponDrops: snap.weaponDrops.map((w) => ({ ...w })),
       scrollDrops: snap.scrollDrops.map((sd) => ({ ...sd })),
       lootDrops: (snap.lootDrops || []).map((ld) => ({
         ...ld,
-        lootItem: ld.lootItem ? { ...ld.lootItem } : undefined,
+        lootItem: ld.lootItem ? hydrateLootItem(ld.lootItem) : undefined,
       })),
       coinBursts: (snap.coinBursts || []).map((b) => ({ ...b })),
       skillZones: snap.skillZones.map((sz) => ({ ...sz })),
@@ -1440,6 +1497,12 @@ export function applySyncedSnapshotToGuest(
       finalVote: snap.finalVote ? { ...snap.finalVote, votes: { ...snap.finalVote.votes } } : null,
       finalVoteResolveDelay: 0,
       extracted: Boolean(snap.extracted),
+      extractionLootMultiplier: (snap.extractionYieldPct ?? 100) / 100,
+      recallCraftAnimTimer: snap.recallCraftAnimTimer ?? 0,
+      recallCraftInitiatorName: snap.recallCraftInitiatorName ?? null,
+      recallCraftShardsUsed: snap.recallCraftShardsUsed ?? RECALL_SHARDS_REQUIRED,
+      recallChannelTimer: snap.recallChannelTimer ?? 0,
+      recallChannelMax: snap.recallChannelMax ?? 0,
       pingByPlayer: { ...snap.pingByPlayer },
       playerColors: { ...snap.playerColors },
       playerClasses: { ...snap.playerClasses },
@@ -1586,14 +1649,14 @@ export function applySyncedSnapshotToGuest(
     ...c,
     entries: (c.entries || []).map((e) => ({
       ...e,
-      lootItem: e.lootItem ? { ...e.lootItem } : undefined,
+      lootItem: e.lootItem ? hydrateLootItem(e.lootItem) : undefined,
     })),
   }));
   displayRt.weaponDrops = snap.weaponDrops.map((w) => ({ ...w }));
   displayRt.scrollDrops = snap.scrollDrops.map((sd) => ({ ...sd }));
   displayRt.lootDrops = (snap.lootDrops || []).map((ld) => ({
     ...ld,
-    lootItem: ld.lootItem ? { ...ld.lootItem } : undefined,
+    lootItem: ld.lootItem ? hydrateLootItem(ld.lootItem) : undefined,
   }));
   displayRt.coinBursts = (snap.coinBursts || []).map((b) => ({ ...b }));
   displayRt.skillZones = snap.skillZones.map((sz) => ({ ...sz }));
@@ -1602,6 +1665,12 @@ export function applySyncedSnapshotToGuest(
   displayRt.shopItems = snap.shopItems.map((s) => ({ ...s, purchasedBy: [...s.purchasedBy] }));
   displayRt.finalVote = snap.finalVote ? { ...snap.finalVote, votes: { ...snap.finalVote.votes } } : null;
   displayRt.extracted = Boolean(snap.extracted);
+  displayRt.extractionLootMultiplier = (snap.extractionYieldPct ?? 100) / 100;
+  displayRt.recallCraftAnimTimer = snap.recallCraftAnimTimer ?? 0;
+  displayRt.recallCraftInitiatorName = snap.recallCraftInitiatorName ?? null;
+  displayRt.recallCraftShardsUsed = snap.recallCraftShardsUsed ?? RECALL_SHARDS_REQUIRED;
+  displayRt.recallChannelTimer = snap.recallChannelTimer ?? 0;
+  displayRt.recallChannelMax = snap.recallChannelMax ?? 0;
   displayRt.pingByPlayer = { ...snap.pingByPlayer };
   displayRt.playerColors = { ...snap.playerColors };
   displayRt.playerClasses = { ...snap.playerClasses };
@@ -1956,6 +2025,7 @@ interface GuestSlot {
   lastHeardAt: number;
   lastPingSentAt: number;
   lastCtrlSyncFallbackAt: number;
+  forceCtrlSyncUntil?: number;
   graceTimer: number | null;
   explicitLeft: boolean;
 }
@@ -2023,6 +2093,9 @@ export class OnlineSession {
   private lowBandwidth = false;
   private syncSeq = 0;
   private lastReceivedSyncSeq = 0;
+  private lastSyncReceivedAt = 0;
+  private lastAutoResyncSentAt = 0;
+  private syncMonitorActive = false;
   private lastStreamHealAt = 0;
   private lastPingKeepaliveAt = 0;
   private reconnecting = false;
@@ -2142,9 +2215,26 @@ export class OnlineSession {
     return true;
   }
 
-  resetSyncSeq() {
+  resetSyncSeq(monitorActive = false) {
     this.syncSeq = 0;
     this.lastReceivedSyncSeq = 0;
+    this.lastSyncReceivedAt = monitorActive ? performance.now() : 0;
+    this.lastAutoResyncSentAt = 0;
+    this.syncMonitorActive = monitorActive;
+  }
+
+  setSyncMonitorActive(active: boolean) {
+    this.syncMonitorActive = active;
+    if (active && this.lastSyncReceivedAt <= 0) {
+      this.lastSyncReceivedAt = performance.now();
+    }
+  }
+
+  forceCtrlSync(playerId: PlayerId, durationMs = 6000) {
+    const slot = this.guests.get(playerId);
+    if (slot) {
+      slot.forceCtrlSyncUntil = performance.now() + durationMs;
+    }
   }
 
   burstPing() {
@@ -2184,7 +2274,7 @@ export class OnlineSession {
           },
         });
         this.attachGuestToHostConnection(streamConn, true);
-        this.send({ type: 'cmd', action: 'resync_me' });
+        this.send({ type: 'cmd', action: 'resync_me' }, undefined, true);
       }
     } else {
       this.burstPing();
@@ -2199,21 +2289,25 @@ export class OnlineSession {
     const now = performance.now();
 
     if (msg.type === 'sync') {
-      msg.seq = ++this.syncSeq;
+      msg.seq = this.syncSeq + 1;
     }
 
     if (this.role === 'host') {
       const sendToSlot = (slot: GuestSlot): boolean => {
         if (!slot.conn.open) return false;
         const hasOpenStream = Boolean(slot.streamConn?.open);
-        if (msg.type === 'sync' && !hasOpenStream) {
-          // Never choke reliable ctrlConn when streamConn is rebuilding; throttle fallback per slot
-          if (getBufferedAmount(slot.conn) > 768 || now - slot.lastCtrlSyncFallbackAt < 340) {
+        const useCtrlFallback = Boolean(slot.forceCtrlSyncUntil && slot.forceCtrlSyncUntil > now);
+        const targetConn =
+          isStreamMsg && hasOpenStream && !useCtrlFallback ? slot.streamConn! : slot.conn;
+        if (msg.type === 'sync' && targetConn === slot.conn && !reliable) {
+          if (
+            getBufferedAmount(slot.conn) > 24576 ||
+            (!useCtrlFallback && now - slot.lastCtrlSyncFallbackAt < 110)
+          ) {
             return false;
           }
           slot.lastCtrlSyncFallbackAt = now;
         }
-        const targetConn = isStreamMsg && hasOpenStream ? slot.streamConn! : slot.conn;
         if (msg.type === 'sync' && getBufferedAmount(targetConn) > syncLimit) {
           return false;
         }
@@ -2227,11 +2321,18 @@ export class OnlineSession {
 
       if (targetPlayerId !== undefined) {
         const slot = this.guests.get(targetPlayerId);
-        return slot ? sendToSlot(slot) : false;
+        const ok = slot ? sendToSlot(slot) : false;
+        if (ok && msg.type === 'sync') {
+          this.syncSeq += 1;
+        }
+        return ok;
       }
       let sentAny = false;
       for (const slot of this.guests.values()) {
         if (sendToSlot(slot)) sentAny = true;
+      }
+      if (sentAny && msg.type === 'sync') {
+        this.syncSeq += 1;
       }
       return sentAny;
     }
@@ -2239,7 +2340,7 @@ export class OnlineSession {
     const hasOpenStream = Boolean(this.hostStreamConn?.open);
     const targetConn = isStreamMsg && hasOpenStream ? this.hostStreamConn! : this.hostConn;
     if (!targetConn || !targetConn.open) return false;
-    const cap = hasOpenStream ? inputLimit : 768;
+    const cap = hasOpenStream ? inputLimit : 4096;
     if (!reliable && msg.type === 'input' && getBufferedAmount(targetConn) > cap) return false;
     try {
       targetConn.send(msg);
@@ -2400,6 +2501,20 @@ export class OnlineSession {
         // Auto-recover dropped unreliable stream channel without interrupting gameplay
         if (this.hostConn?.open && (!this.hostStreamConn || !this.hostStreamConn.open) && now - this.lastStreamHealAt > 1800) {
           this.dialGuestStream();
+        }
+        // Watchdog: if Guest stops receiving sync frames while stream stays silently stuck (e.g. oversized frame), request reliable resync
+        if (
+          this.hostConn?.open &&
+          this.syncMonitorActive &&
+          this.lastSyncReceivedAt > 0 &&
+          now - this.lastSyncReceivedAt > 1200 &&
+          now - this.lastAutoResyncSentAt > 1400
+        ) {
+          this.lastAutoResyncSentAt = now;
+          this.send({ type: 'cmd', action: 'resync_me' }, undefined, true);
+          if (now - this.lastSyncReceivedAt > 2200 && now - this.lastStreamHealAt > 2400) {
+            this.dialGuestStream();
+          }
         }
         // Steady bidirectional keepalive ping every 1.8s keeps NAT & WebRTC sessions warm
         if (this.hostConn?.open && now - this.lastPingKeepaliveAt >= 1800) {
@@ -2819,11 +2934,23 @@ export class OnlineSession {
       this.hostStreamConn = conn;
       conn.on('data', (raw) => {
         if (this.destroyed || !raw || typeof raw !== 'object') return;
-        this.hostLastHeardAt = performance.now();
+        const now = performance.now();
+        this.hostLastHeardAt = now;
         const msg = raw as OnlineMessage;
-        if (msg.type === 'sync' && typeof msg.seq === 'number') {
-          if (msg.seq <= this.lastReceivedSyncSeq && this.lastReceivedSyncSeq - msg.seq < 25) return;
-          this.lastReceivedSyncSeq = msg.seq;
+        if (msg.type === 'sync') {
+          if (typeof msg.seq === 'number') {
+            if (
+              msg.seq !== 1 &&
+              msg.seq <= this.lastReceivedSyncSeq &&
+              this.lastReceivedSyncSeq - msg.seq < 25 &&
+              now - this.lastSyncReceivedAt < 750
+            ) {
+              return;
+            }
+            this.lastReceivedSyncSeq = msg.seq;
+          }
+          this.lastSyncReceivedAt = now;
+          this.syncMonitorActive = true;
         }
         if ('type' in msg) {
           this.callbacks.onMessage(msg, 1);
@@ -2888,7 +3015,8 @@ export class OnlineSession {
 
     conn.on('data', (raw) => {
       if (this.destroyed || this.hostConn !== conn || !raw || typeof raw !== 'object') return;
-      this.hostLastHeardAt = performance.now();
+      const now = performance.now();
+      this.hostLastHeardAt = now;
       const msg = raw as OnlineMessage;
       if (msg.type === 'ping') {
         try {
@@ -2916,9 +3044,20 @@ export class OnlineSession {
         this.callbacks.onAssignedSlot?.(msg.playerId);
         return;
       }
-      if (msg.type === 'sync' && typeof msg.seq === 'number') {
-        if (msg.seq <= this.lastReceivedSyncSeq && this.lastReceivedSyncSeq - msg.seq < 25) return;
-        this.lastReceivedSyncSeq = msg.seq;
+      if (msg.type === 'sync') {
+        if (typeof msg.seq === 'number') {
+          if (
+            msg.seq !== 1 &&
+            msg.seq <= this.lastReceivedSyncSeq &&
+            this.lastReceivedSyncSeq - msg.seq < 25 &&
+            now - this.lastSyncReceivedAt < 750
+          ) {
+            return;
+          }
+          this.lastReceivedSyncSeq = msg.seq;
+        }
+        this.lastSyncReceivedAt = now;
+        this.syncMonitorActive = true;
       }
       if ('type' in msg) {
         this.callbacks.onMessage(msg, 1);

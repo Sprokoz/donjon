@@ -7,6 +7,7 @@ import {
   CaseRollOutcome,
   COSMETIC_CASE_COST,
   COSMETICS_CATALOG,
+  EMPTY_CASE_CHANCE,
   getCosmeticDef,
   getSkillEffectDef,
   ItemRarity,
@@ -133,6 +134,16 @@ const SkillEffectBadgeCanvas: React.FC<{
 function ItemVisualBadge({ item, size = 'md' }: { item: CaseItem; size?: 'sm' | 'md' | 'lg' }) {
   const dim = size === 'lg' ? 'w-14 h-14' : size === 'sm' ? 'w-9 h-9' : 'w-11 h-11';
   const pxSize = size === 'lg' ? 56 : size === 'sm' ? 36 : 44;
+  if (item.kind === 'empty') {
+    const iconDim = size === 'lg' ? 'w-7 h-7' : size === 'sm' ? 'w-4 h-4' : 'w-5 h-5';
+    return (
+      <div
+        className={`${dim} rounded-lg shrink-0 border border-slate-600/80 bg-slate-900/90 flex items-center justify-center text-slate-400`}
+      >
+        <PackageOpen className={`${iconDim} opacity-60`} />
+      </div>
+    );
+  }
   if (item.kind === 'cosmetic') {
     const c = item.def;
     return (
@@ -210,9 +221,13 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
       stopSpinLoop();
       setIsSpinning(false);
       setSpinFinished(true);
-      setInspectedItem(outcome.winner);
-      if (!sfxMuted) {
-        soundEngine.playCaseWin(outcome.winner.def.rarity);
+      if (outcome.winner.kind !== 'empty') {
+        setInspectedItem(outcome.winner);
+        if (!sfxMuted) {
+          soundEngine.playCaseWin(outcome.winner.def.rarity);
+        }
+      } else if (!sfxMuted) {
+        soundEngine.playUiClick();
       }
     },
     [sfxMuted, stopSpinLoop]
@@ -233,7 +248,7 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
         if (!nextCosmetics.includes(outcome.winner.def.id)) {
           nextCosmetics.push(outcome.winner.def.id);
         }
-      } else {
+      } else if (outcome.winner.kind === 'skill_effect') {
         if (!nextEffects.includes(outcome.winner.def.id)) {
           nextEffects.push(outcome.winner.def.id);
         }
@@ -315,7 +330,7 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
   };
 
   const handleEquipWinner = () => {
-    if (!rollOutcome) return;
+    if (!rollOutcome || rollOutcome.winner.kind === 'empty') return;
     if (rollOutcome.winner.kind === 'cosmetic') {
       onUpdateProfile({ ...profile, equippedCosmetic: rollOutcome.winner.def.id });
     } else {
@@ -324,7 +339,7 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
   };
 
   const isWinnerEquipped = useMemo(() => {
-    if (!rollOutcome) return false;
+    if (!rollOutcome || rollOutcome.winner.kind === 'empty') return false;
     return rollOutcome.winner.kind === 'cosmetic'
       ? profile.equippedCosmetic === rollOutcome.winner.def.id
       : profile.equippedSkillEffect === rollOutcome.winner.def.id;
@@ -449,7 +464,9 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
                       disabled={isSpinning || profile.souls < COSMETIC_CASE_COST}
                       className="px-4 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-500 text-white border border-sky-400/40 disabled:border-slate-700 cursor-pointer whitespace-nowrap"
                     >
-                      {profile.souls < COSMETIC_CASE_COST ? 'Need 1,000 Souls' : 'Unbox Cosmetic (1,000)'}
+                      {profile.souls < COSMETIC_CASE_COST
+                        ? `Need ${COSMETIC_CASE_COST.toLocaleString()} Souls`
+                        : `Unbox Cosmetic (${COSMETIC_CASE_COST.toLocaleString()})`}
                     </button>
                     <button
                       onClick={() => setActiveCaseKind('cosmetic')}
@@ -494,7 +511,9 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
                       disabled={isSpinning || profile.souls < SKILL_EFFECT_CASE_COST}
                       className="px-4 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider bg-fuchsia-600 hover:bg-fuchsia-500 disabled:bg-slate-800 disabled:text-slate-500 text-white border border-fuchsia-400/40 disabled:border-slate-700 cursor-pointer whitespace-nowrap"
                     >
-                      {profile.souls < SKILL_EFFECT_CASE_COST ? 'Need 10,000 Souls' : 'Unbox Skill VFX (10,000)'}
+                      {profile.souls < SKILL_EFFECT_CASE_COST
+                        ? `Need ${SKILL_EFFECT_CASE_COST.toLocaleString()} Souls`
+                        : `Unbox Skill VFX (${SKILL_EFFECT_CASE_COST.toLocaleString()})`}
                     </button>
                     <button
                       onClick={() => setActiveCaseKind('skill_effect')}
@@ -555,11 +574,16 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
                       }}
                     >
                       {rollOutcome.reelItems.map((item, idx) => {
-                        const rMeta = RARITY_META[item.def.rarity];
+                        const isEmpty = item.kind === 'empty';
+                        const rMeta = isEmpty
+                          ? { label: 'EMPTY', color: '#94a3b8', border: '#475569', bg: 'rgba(15, 23, 42, 0.94)' }
+                          : RARITY_META[item.def.rarity];
                         const isWinnerSlot = spinFinished && idx === rollOutcome.winningIndex;
+                        const tileKey = isEmpty ? `empty-${idx}` : `${item.def.id}-${idx}`;
+                        const tileName = isEmpty ? 'Oops! Bad Luck!' : item.def.name;
                         return (
                           <div
-                            key={`${item.def.id}-${idx}`}
+                            key={tileKey}
                             style={{
                               width: `${CARD_W}px`,
                               minWidth: `${CARD_W}px`,
@@ -578,7 +602,7 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
                             </span>
                             <ItemVisualBadge item={item} size="sm" />
                             <span className="text-[11px] font-bold text-slate-100 truncate w-full text-center">
-                              {item.def.name}
+                              {tileName}
                             </span>
                           </div>
                         );
@@ -591,60 +615,94 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
                       Select a case above to spin the CS-style crate reel
                     </div>
                     <div className="text-[11px] text-slate-500 mt-1">
-                      Slayer runs clearing Boss 1 average ~700 Souls — duplicates automatically refund Souls!
+                      High-risk crates: {Math.round(EMPTY_CASE_CHANCE * 100)}% chance of an empty box · Duplicates refund Souls!
                     </div>
                   </div>
                 )}
 
                 {/* Result Banner */}
                 {rollOutcome && spinFinished && (
-                  <div
-                    className="rounded-lg border p-3.5 flex flex-wrap items-center justify-between gap-3"
-                    style={{
-                      backgroundColor: RARITY_META[rollOutcome.winner.def.rarity].bg,
-                      borderColor: RARITY_META[rollOutcome.winner.def.rarity].color,
-                    }}
-                  >
-                    <div className="flex items-center gap-3">
-                      <ItemVisualBadge item={rollOutcome.winner} size="lg" />
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="text-[10px] font-extrabold uppercase tracking-wider"
-                            style={{ color: RARITY_META[rollOutcome.winner.def.rarity].color }}
-                          >
-                            {RARITY_META[rollOutcome.winner.def.rarity].label}
-                          </span>
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-950/70 text-slate-200">
-                            {rollOutcome.isDuplicate
-                              ? `DUPLICATE · +${rollOutcome.refundSouls.toLocaleString()} SOULS REFUNDED`
-                              : 'NEW UNLOCK!'}
-                          </span>
+                  rollOutcome.winner.kind === 'empty' ? (
+                    <div className="rounded-lg border border-slate-600/90 bg-slate-950/90 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <ItemVisualBadge item={rollOutcome.winner} size="lg" />
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-400">
+                              EMPTY BOX
+                            </span>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-900 text-slate-400">
+                              NO ITEM UNLOCKED
+                            </span>
+                          </div>
+                          <div className="text-sm sm:text-base font-extrabold text-slate-100 mt-0.5">
+                            Oops! Bad Luck!
+                          </div>
+                          <div className="text-xs text-slate-400">
+                            The crate was empty this time. Better luck on your next roll!
+                          </div>
                         </div>
-                        <div className="text-sm sm:text-base font-extrabold text-white mt-0.5">
-                          {rollOutcome.winner.def.name}
-                        </div>
-                        <div className="text-xs text-slate-300">{rollOutcome.winner.def.description}</div>
+                      </div>
+
+                      <div className="flex items-center gap-2 ml-auto">
+                        <button
+                          onClick={() => startCaseRoll(rollOutcome.kind)}
+                          disabled={profile.souls < rollOutcome.cost}
+                          className="px-3.5 py-2 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-800 disabled:text-slate-500 text-white border border-amber-400/40 cursor-pointer whitespace-nowrap"
+                        >
+                          Roll Again ({rollOutcome.cost.toLocaleString()})
+                        </button>
                       </div>
                     </div>
+                  ) : (
+                    <div
+                      className="rounded-lg border p-3.5 flex flex-wrap items-center justify-between gap-3"
+                      style={{
+                        backgroundColor: RARITY_META[rollOutcome.winner.def.rarity].bg,
+                        borderColor: RARITY_META[rollOutcome.winner.def.rarity].color,
+                      }}
+                    >
+                      <div className="flex items-center gap-3">
+                        <ItemVisualBadge item={rollOutcome.winner} size="lg" />
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="text-[10px] font-extrabold uppercase tracking-wider"
+                              style={{ color: RARITY_META[rollOutcome.winner.def.rarity].color }}
+                            >
+                              {RARITY_META[rollOutcome.winner.def.rarity].label}
+                            </span>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-950/70 text-slate-200">
+                              {rollOutcome.isDuplicate
+                                ? `DUPLICATE · +${rollOutcome.refundSouls.toLocaleString()} SOULS REFUNDED`
+                                : 'NEW UNLOCK!'}
+                            </span>
+                          </div>
+                          <div className="text-sm sm:text-base font-extrabold text-white mt-0.5">
+                            {rollOutcome.winner.def.name}
+                          </div>
+                          <div className="text-xs text-slate-300">{rollOutcome.winner.def.description}</div>
+                        </div>
+                      </div>
 
-                    <div className="flex items-center gap-2 ml-auto">
-                      <button
-                        onClick={handleEquipWinner}
-                        disabled={isWinnerEquipped}
-                        className="px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-emerald-300 text-white border border-emerald-400/40 cursor-pointer whitespace-nowrap"
-                      >
-                        {isWinnerEquipped ? 'Equipped' : 'Equip Now'}
-                      </button>
-                      <button
-                        onClick={() => startCaseRoll(rollOutcome.kind)}
-                        disabled={profile.souls < rollOutcome.cost}
-                        className="px-3.5 py-2 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-800 disabled:text-slate-500 text-white border border-amber-400/40 cursor-pointer whitespace-nowrap"
-                      >
-                        Roll Again ({rollOutcome.cost.toLocaleString()})
-                      </button>
+                      <div className="flex items-center gap-2 ml-auto">
+                        <button
+                          onClick={handleEquipWinner}
+                          disabled={isWinnerEquipped}
+                          className="px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-emerald-300 text-white border border-emerald-400/40 cursor-pointer whitespace-nowrap"
+                        >
+                          {isWinnerEquipped ? 'Equipped' : 'Equip Now'}
+                        </button>
+                        <button
+                          onClick={() => startCaseRoll(rollOutcome.kind)}
+                          disabled={profile.souls < rollOutcome.cost}
+                          className="px-3.5 py-2 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-800 disabled:text-slate-500 text-white border border-amber-400/40 cursor-pointer whitespace-nowrap"
+                        >
+                          Roll Again ({rollOutcome.cost.toLocaleString()})
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )
                 )}
 
                 {/* Crate Contents & Rarity Odds */}
@@ -655,11 +713,15 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
                       activeCaseKind === 'cosmetic'
                         ? { kind: 'cosmetic', def: COSMETICS_CATALOG[0] }
                         : { kind: 'skill_effect', def: SKILL_EFFECTS_CATALOG[0] };
+                    const nonEmptyWinner =
+                      rollOutcome && spinFinished && rollOutcome.kind === activeCaseKind && rollOutcome.winner.kind !== 'empty'
+                        ? rollOutcome.winner
+                        : null;
                     const shownItem =
                       inspectedItem && inspectedItem.kind === activeCaseKind
                         ? inspectedItem
-                        : rollOutcome && spinFinished && rollOutcome.kind === activeCaseKind
-                        ? rollOutcome.winner
+                        : nonEmptyWinner
+                        ? nonEmptyWinner
                         : fallbackPoolItem;
                     const shownRarity = RARITY_META[shownItem.def.rarity];
                     const shownCos = shownItem.kind === 'cosmetic' ? shownItem.def.id : profile.equippedCosmetic;
@@ -709,12 +771,18 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
                         : `Skill Effects Case Pool (${SKILL_EFFECTS_CATALOG.length})`}
                     </span>
                     <div className="flex flex-wrap items-center gap-3">
+                      <span className="font-bold tabular-nums text-slate-400">
+                        Empty Box: {Math.round(EMPTY_CASE_CHANCE * 100)}%
+                      </span>
                       {(() => {
                         const activeCatalog = activeCaseKind === 'cosmetic' ? COSMETICS_CATALOG : SKILL_EFFECTS_CATALOG;
                         const activeRarities = RARITY_ORDER.filter((r) => activeCatalog.some((e) => e.rarity === r));
                         const totalW = activeRarities.reduce((acc, r) => acc + RARITY_META[r].weight, 0);
                         return activeRarities.map((r) => {
-                          const pct = totalW > 0 ? Math.round(((RARITY_META[r].weight / totalW) * 100) * 10) / 10 : 0;
+                          const pct =
+                            totalW > 0
+                              ? Math.round((RARITY_META[r].weight / totalW) * (1 - EMPTY_CASE_CHANCE) * 1000) / 10
+                              : 0;
                           return (
                             <span key={r} className="font-bold tabular-nums" style={{ color: RARITY_META[r].color }}>
                               {RARITY_META[r].label}: {pct}%
@@ -732,7 +800,8 @@ export const SoulShopModal: React.FC<SoulShopModalProps> = ({
                         activeCaseKind === 'cosmetic'
                           ? profile.unlockedCosmetics.includes(entry.id as never)
                           : profile.unlockedSkillEffects.includes(entry.id as never);
-                      const isInspected = inspectedItem?.def.id === entry.id;
+                      const isInspected =
+                        inspectedItem && inspectedItem.kind !== 'empty' && inspectedItem.def.id === entry.id;
                       const itemObj: CaseItem =
                         activeCaseKind === 'cosmetic'
                           ? { kind: 'cosmetic', def: entry as (typeof COSMETICS_CATALOG)[number] }

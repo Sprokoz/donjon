@@ -19,7 +19,7 @@ export const RARITY_META: Record<ItemRarity, RarityMeta> = {
     color: '#60a5fa',
     bg: 'rgba(30, 58, 138, 0.32)',
     border: 'rgba(96, 165, 250, 0.55)',
-    weight: 45.5,
+    weight: 62,
     refundRatio: 0.3,
   },
   rare: {
@@ -28,7 +28,7 @@ export const RARITY_META: Record<ItemRarity, RarityMeta> = {
     color: '#a855f7',
     bg: 'rgba(88, 28, 135, 0.34)',
     border: 'rgba(168, 85, 247, 0.6)',
-    weight: 28,
+    weight: 23,
     refundRatio: 0.4,
   },
   epic: {
@@ -37,7 +37,7 @@ export const RARITY_META: Record<ItemRarity, RarityMeta> = {
     color: '#ec4899',
     bg: 'rgba(131, 24, 67, 0.35)',
     border: 'rgba(236, 72, 153, 0.65)',
-    weight: 17,
+    weight: 10,
     refundRatio: 0.5,
   },
   legendary: {
@@ -46,7 +46,7 @@ export const RARITY_META: Record<ItemRarity, RarityMeta> = {
     color: '#ef4444',
     bg: 'rgba(127, 29, 29, 0.38)',
     border: 'rgba(239, 68, 68, 0.72)',
-    weight: 7,
+    weight: 3.8,
     refundRatio: 0.65,
   },
   mythic: {
@@ -55,7 +55,7 @@ export const RARITY_META: Record<ItemRarity, RarityMeta> = {
     color: '#fbbf24',
     bg: 'rgba(120, 53, 15, 0.42)',
     border: 'rgba(251, 191, 36, 0.85)',
-    weight: 2,
+    weight: 1.0,
     refundRatio: 0.8,
   },
   secret: {
@@ -64,13 +64,14 @@ export const RARITY_META: Record<ItemRarity, RarityMeta> = {
     color: '#f0abfc',
     bg: 'rgba(88, 28, 135, 0.5)',
     border: 'rgba(103, 232, 249, 0.92)',
-    weight: 0.5,
+    weight: 0.2,
     refundRatio: 0.9,
   },
 };
 
-export const COSMETIC_CASE_COST = 1000;
-export const SKILL_EFFECT_CASE_COST = 10000;
+export const COSMETIC_CASE_COST = 10000;
+export const SKILL_EFFECT_CASE_COST = 50000;
+export const EMPTY_CASE_CHANCE = 0.25;
 
 export interface CosmeticDef {
   id: CosmeticId;
@@ -1005,7 +1006,8 @@ export type CaseKind = 'cosmetic' | 'skill_effect';
 
 export type CaseItem =
   | { kind: 'cosmetic'; def: CosmeticDef }
-  | { kind: 'skill_effect'; def: SkillEffectDef };
+  | { kind: 'skill_effect'; def: SkillEffectDef }
+  | { kind: 'empty' };
 
 export interface CaseRollOutcome {
   kind: CaseKind;
@@ -1040,25 +1042,31 @@ export function buildCaseRoll(kind: CaseKind, profile: SoulsProfile): CaseRollOu
   const reelCount = 48;
   const winningIndex = 39;
 
-  const pickItem = (): CaseItem =>
+  const pickNonEmptyItem = (): CaseItem =>
     kind === 'cosmetic'
       ? { kind: 'cosmetic', def: pickWeightedItem(COSMETICS_CATALOG) }
       : { kind: 'skill_effect', def: pickWeightedItem(SKILL_EFFECTS_CATALOG) };
 
-  const winner = pickItem();
+  const pickTileItem = (): CaseItem =>
+    Math.random() < EMPTY_CASE_CHANCE ? { kind: 'empty' } : pickNonEmptyItem();
+
+  const winner = pickTileItem();
   const reelItems: CaseItem[] = [];
   for (let i = 0; i < reelCount; i++) {
-    reelItems.push(i === winningIndex ? winner : pickItem());
+    reelItems.push(i === winningIndex ? winner : pickTileItem());
   }
 
   const isDuplicate =
-    winner.kind === 'cosmetic'
+    winner.kind === 'empty'
+      ? false
+      : winner.kind === 'cosmetic'
       ? profile.unlockedCosmetics.includes(winner.def.id)
       : profile.unlockedSkillEffects.includes(winner.def.id);
 
-  const refundSouls = isDuplicate
-    ? Math.round(cost * RARITY_META[winner.def.rarity].refundRatio)
-    : 0;
+  const refundSouls =
+    winner.kind === 'empty' || !isDuplicate
+      ? 0
+      : Math.round(cost * RARITY_META[winner.def.rarity].refundRatio);
 
   return {
     kind,
